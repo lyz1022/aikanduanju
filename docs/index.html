@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Docker 配置生成器 · 爱看短剧</title>
+<meta name="description" content="为爱看短剧生成 Docker Compose 配置。选择电脑或 NAS，按需设置端口、CPU、硬解与视频目录，直接下载 compose.yaml。">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCI+PGcgZmlsbD0iI2RiMzgyYSI+PHBhdGggZD0iTTIgMTRoMzZ2MThhNSA1IDAgMCAxLTUgNUg3YTUgNSAwIDAgMS01LTVaIi8+PHJlY3Qgd2lkdGg9IjM2IiBoZWlnaHQ9IjguOCIgeD0iMC4zIiB5PSI2LjUiIHJ4PSIzLjQiIHRyYW5zZm9ybT0icm90YXRlKC0xMCAxIDE0KSIvPjwvZz48ZyBmaWxsPSIjZmZmIj48cGF0aCBkPSJtNyA4IDQtLjc1IDQuNCA0LjQtNCAuOHptMTAtMS44IDQtLjcgNC40IDQuNC00IC43NXptMTAtMS43IDQtLjcgNCA0LjMtNCAuOHpNMTYgMjBhMSAxIDAgMCAxIDEuNS0uOWwxMCA1LjRhMSAxIDAgMCAxIDAgMS45bC0xMCA1LjRhMSAxIDAgMCAxLTEuNS0uOVoiLz48L2c+PC9zdmc+">
+<style>
+  :root {
+    --paper:#faf9f5; --ink:#1d302d; --green:#15574c; --red:#c33929;
+    --muted:#596863; --rule:#d8dfd9; --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+    --serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",serif;
+  }
+  * { box-sizing:border-box }
+  [hidden] { display:none !important }
+  body {
+    margin:0; background:var(--paper); color:var(--ink);
+    font:15px/1.6 "PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  h1,h2,p,pre,fieldset,legend { padding:0; margin:0; border:0 }
+  a { color:inherit; text-decoration:none }
+  a:hover,#restore:hover { text-decoration:underline; text-underline-offset:4px }
+  a:focus-visible,button:focus-visible,summary:focus-visible,.modes input:focus-visible + span {
+    outline:3px solid #3284b1; outline-offset:3px;
+  }
+  input,button,select { font:inherit; color:inherit }
+  button,summary,select { cursor:pointer }
+  button { border:none; background:none; padding:0 }
+  button:disabled { opacity:.5; cursor:not-allowed }
+  code { font-family:var(--mono) }
+  .icon { width:19px; height:19px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+  .wrap { width:min(1100px,91%); margin-inline:auto }
+  header,nav,nav a,.brand,.intro,.release,.bar,h2,button,.modes span,summary,.actions,.privacy,footer {
+    display:flex; align-items:center; gap:9px;
+  }
+  header,footer,.intro,.bar,summary { justify-content:space-between }
+  header { height:71px; border-bottom:1px solid var(--rule) }
+  .brand { font:900 23px var(--serif); letter-spacing:.04em }
+  .brand svg { width:34px; height:34px }
+  nav { font-size:14px; font-weight:600; gap:25px; color:#3a554e }
+  nav a { gap:2px }
+  nav .icon { width:16px }
+  .intro { margin:27px 0 21px }
+  h1 { font:800 clamp(32px,3.3vw,46px)/1.22 var(--serif); letter-spacing:-.025em }
+  .intro p { margin-top:9px; color:var(--muted); font-size:16px }
+  .scene { width:235px; margin-right:18px }
+  .release {
+    background:#f6ede0; color:#77502b; border-radius:7px; padding:11px 15px;
+    font-size:14px; align-items:baseline;
+  }
+  .release svg { width:17px; height:17px; position:relative; top:3px }
+  .release code,.help code { font-size:.96em; overflow-wrap:anywhere }
+  .workspace {
+    display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);
+    gap:22px; align-items:start; margin-top:22px;
+  }
+  .settings,.preview { border-radius:14px; overflow:hidden }
+  .settings { background:#fff; border:1px solid var(--rule); padding:25px 27px }
+  legend,label,summary { display:block; font-weight:650 }
+  .modes,.row { display:grid; gap:14px; grid-template-columns:1.6fr 1fr }
+  .modes {
+    grid-template-columns:1fr 1fr; background:#eff2ee; padding:4px;
+    border-radius:10px; gap:3px; margin-top:8px;
+  }
+  .modes label { position:relative; min-width:0 }
+  .modes span { justify-content:center; font-size:14px; border-radius:7px; color:#53665e; padding:9px 0 }
+  .modes input { position:absolute; opacity:0; width:100%; height:100%; margin:0; cursor:pointer }
+  .modes input:hover + span { background:#e3e9e2 }
+  .modes input:checked + span { color:white; background:var(--green) }
+  .row { margin-top:19px }
+  .row label,fieldset { min-width:0 }
+  input[type=text],select {
+    display:block; width:100%; height:43px; border:1px solid #b8c7bf; border-radius:7px;
+    background:#fff; font:16px var(--mono); margin-top:7px; padding:0 11px;
+  }
+  input[readonly] { background:#f6f7f4; color:#57635e }
+  input::placeholder { font:14px system-ui,sans-serif; color:#697973 }
+  select { font-family:inherit; font-size:15px; padding-inline:8px }
+  input:focus,select:focus { outline:2px solid #90c0b4; outline-offset:1px; border-color:var(--green) }
+  input[aria-invalid=true] { border-color:var(--red) }
+  .help,small,.privacy,footer,#feedback { font-size:13px; color:var(--muted); font-weight:400 }
+  .help { margin-top:7px }
+  details { margin:19px 0; border-block:1px solid var(--rule) }
+  summary { display:flex; list-style:none; padding:15px 0; color:var(--green) }
+  summary::-webkit-details-marker { display:none }
+  summary small { margin-left:14px }
+  details[open] summary .icon { transform:rotate(180deg) }
+  details[open] small { display:none }
+  .tuning { grid-template-columns:.84fr 1.16fr; margin:0 }
+  .advanced-body { padding-bottom:16px }
+  .advanced-body>label,#device { margin-top:15px }
+  #accel-help { margin-top:2px }
+  #result,#problem { font-size:14px; min-height:48px; display:flex; align-items:center; padding:12px; border-radius:7px }
+  #result { background:#ecf4ef; color:#1d594b; flex-wrap:wrap; gap:3px 12px }
+  #address { font:600 14px var(--mono); overflow-wrap:anywhere }
+  #problem { color:#932c20; background:#fff0ed }
+  .actions { margin-top:19px; gap:18px }
+  #download {
+    background:var(--red); color:white; height:48px; border-radius:8px; font-weight:650;
+    justify-content:center; flex:1; font-size:16px;
+  }
+  #download:enabled:hover { background:#a9281d }
+  #restore { font-size:14px; color:var(--muted); min-height:44px; padding:0 4px }
+  .preview {
+    background:#102e2b; color:#f2f7f4; position:sticky; top:20px; display:flex;
+    flex-direction:column; height:445px;
+  }
+  .bar { flex:none; padding:12px 20px; border-bottom:1px solid #34514d; background:#173b36 }
+  h2 { font:600 15px var(--mono) }
+  h2 svg { color:#a3cfc1 }
+  #count { color:#adc8be; font:400 12px system-ui,sans-serif }
+  #copy { font-size:13px; padding:7px 12px; border:1px solid #57776f; border-radius:7px; gap:6px }
+  #copy:enabled:hover { background:#2e574e }
+  #copy svg { width:16px }
+  pre {
+    padding:17px 20px 25px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
+    scrollbar-color:#658c84 transparent; tab-size:2; font:12.5px/1.75 var(--mono);
+    overscroll-behavior-x:contain; flex:1;
+  }
+  .key { color:#93dece }
+  .value { color:#ffce99 }
+  .comment { color:#a1b9b2 }
+  #empty { margin:auto; padding:28px; color:#d0ddd8; text-align:center }
+  #feedback:not(:empty) { text-align:center; padding:9px; color:var(--green); font-size:14px }
+  .privacy { justify-content:center; gap:6px; margin:19px 0 30px }
+  .privacy svg { width:16px }
+  footer { border-top:1px solid var(--rule); padding:16px 0 25px }
+  @media(min-width:921px) {
+    .preview { height:auto; contain:size; align-self:stretch; max-height:calc(100vh - 40px) }
+    pre { min-height:0 }
+  }
+  @media(max-width:920px) {
+    .wrap { max-width:670px }
+    .workspace { grid-template-columns:1fr; gap:16px }
+    .preview { position:static; height:min(490px,70vh) }
+    .scene { width:180px; margin:0 }
+  }
+  @media(max-width:620px) {
+    .wrap { width:calc(100% - 32px) }
+    header { height:60px }
+    nav { gap:16px; font-size:13px }
+    .brand { font-size:20px; gap:5px }
+    .brand svg { width:29px; height:29px }
+    .scene { display:none }
+    .intro { margin:22px 0 15px }
+    .intro p { font-size:14px }
+    .release { font-size:13px; padding:9px 10px; gap:6px }
+    .workspace { margin-top:15px }
+    .settings { padding:18px 16px }
+    .row { gap:10px; margin-top:15px }
+    .tuning { margin-top:0 }
+    .modes span { gap:5px }
+    label,legend,summary { font-size:14px }
+    summary { padding:13px 0 }
+    summary small { margin-left:9px; font-size:12px }
+    details { margin:15px 0 }
+    .actions { margin-top:15px; gap:10px }
+    #download { font-size:14px; gap:6px }
+    #address { font-size:13px; line-height:1.6 }
+    .bar { padding:9px 14px }
+    pre { font-size:12px; padding:14px 14px 19px }
+    .privacy { align-items:flex-start; margin-bottom:21px }
+  }
+  @media(max-width:370px) {
+    .settings { padding:14px 12px }
+    #count,.modes .icon,#download .icon { display:none }
+    .modes span { font-size:13px }
+    summary small { display:block; margin:3px 0 0 }
+    .actions { gap:6px }
+    #restore,#download { font-size:13px }
+    .tuning { grid-template-columns:1fr }
+  }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <a class="brand" href="https://github.com/lyz1022/aikanduanju"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><g fill="#db382a"><path d="M2 14h36v18a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><rect width="36" height="8.8" x="0.3" y="6.5" rx="3.4" transform="rotate(-10 1 14)"/></g><g fill="#fff"><path d="m7 8 4-.75 4.4 4.4-4 .8zm10-1.8 4-.7 4.4 4.4-4 .75zm10-1.7 4-.7 4 4.3-4 .8zM16 20a1 1 0 0 1 1.5-.9l10 5.4a1 1 0 0 1 0 1.9l-10 5.4a1 1 0 0 1-1.5-.9Z"/></g></svg>爱看短剧</a>
+  <nav aria-label="项目导航">
+    <a href="https://github.com/lyz1022/aikanduanju#如何部署">部署教程</a>
+    <a href="https://github.com/lyz1022/aikanduanju">GitHub <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+  </nav>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <div>
+      <h1>Docker 配置生成器</h1>
+      <p>选择使用方式，生成可直接导入的 Compose 文件。</p>
+    </div>
+    <svg aria-hidden="true" class="scene" viewBox="0 0 268 98" fill="none" stroke="#224e47" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M3 89h261" stroke="#c9d7cf"/>
+      <path d="M11 81V29L27 15h46l-17 14v52z" fill="#e4efe7"/>
+      <path d="M56 29 73 15v53L56 81Z" fill="#aec9bc"/>
+      <rect x="11" y="29" width="45" height="54" rx="3" fill="#fffdf8"/>
+      <path d="M17 84v4m33-4v4M19 42v29m6-29v29m6-29v29M60 32l8-7"/>
+      <circle cx="45" cy="42" r="3" fill="#dd4836" stroke="none"/><path d="M43 67h4m-4 5h4"/>
+      <path d="M80 51h43" stroke-dasharray="3 5"/><path d="m116 46 6 5-6 5"/>
+      <rect x="130" y="15" width="115" height="64" rx="5" fill="#fffcf4"/>
+      <rect x="135.5" y="20.5" width="104" height="53" rx="2.5" fill="#194f45"/>
+      <path d="m144 88 8-9m77 9-8-9"/><circle cx="187" cy="47" r="16" fill="#eb6249" stroke="none"/>
+      <path d="m183 39 12 8-12 8Z" fill="#fff" stroke="none"/>
+      <path d="M251 14l6-6m-4 14 9-1M242 8l1-6" stroke="#dc4633"/>
+    </svg>
+  </div>
+  <p class="release"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg><span><strong>镜像尚未发布。</strong>现在可以生成配置。启动前需先导入本地镜像 <code>aikanduanju:2.4.0</code>。</span></p>
+  <noscript>请启用浏览器的 JavaScript，或前往<a href="https://github.com/lyz1022/aikanduanju#如何部署">部署教程</a>复制完整配置。</noscript>
+  <div class="workspace">
+    <section class="settings" aria-label="部署设置">
+      <form id="settings" autocomplete="off" novalidate>
+        <fieldset>
+          <legend>使用方式</legend>
+          <div class="modes">
+            <label><input type="radio" name="mode" value="local" id="local" checked><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>仅本机</span></label>
+            <label><input type="radio" name="mode" value="lan" id="lan"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.8M7 17.5h.8M12 6.5h5M12 17.5h5"/></svg>NAS / 局域网</span></label>
+          </div>
+        </fieldset>
+        <div class="row">
+          <label id="local-address">本机地址<input value="127.0.0.1" type="text" readonly></label>
+          <label id="lan-address" hidden>局域网 IP<input type="text" id="host" spellcheck="false" autocapitalize="off" placeholder="例如 10.0.0.88" aria-describedby="ip-help problem"></label>
+          <label>网页端口<input type="text" id="port" inputmode="numeric" value="18787" aria-describedby="problem"></label>
+        </div>
+        <p class="help" id="ip-help">要让手机、平板或电视访问，请选「NAS / 局域网」。</p>
+        <details id="advanced">
+          <summary><span>可选设置<small id="summary">2 核 · 软件解码 · 默认存储</small></span><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="advanced-body">
+            <div class="row tuning">
+              <label>CPU 配额（核）<input type="text" id="cores" inputmode="decimal" value="2" aria-describedby="cpu-help problem"></label>
+              <label>解码方式<select id="decode" aria-describedby="accel-help"><option value="software">软件解码</option><option value="vaapi">Intel 硬件解码</option><option value="off">仅硬件编码</option></select></label>
+            </div>
+            <p class="help" id="cpu-help">建议双核。可填 1.5 等小数，填 0 不额外限核。</p>
+            <p class="help" id="accel-help">兼容 Intel 核显的 Linux 设备建议开启硬件解码。</p>
+            <div id="device" hidden>
+              <label>渲染设备组号（GID）<input type="text" id="gid" inputmode="numeric" placeholder="填写设备实际组号" aria-describedby="gid-help problem"></label>
+              <p class="help" id="gid-help">在主机运行 <code>stat -c '%g' /dev/dri/renderD128</code> 查询。找不到设备时请选择软件解码。</p>
+            </div>
+            <label>视频文件夹（选填）<input type="text" id="media" spellcheck="false" autocapitalize="off" placeholder="例如 /media/shorts" aria-describedby="media-help problem"></label>
+            <p class="help" id="media-help">留空使用 Docker 数据卷。单独保存时，请填主机上已建好的专用目录，允许 UID 1000 写入。</p>
+          </div>
+        </details>
+        <p id="problem" role="alert" hidden></p>
+        <div id="result" aria-live="polite">
+          <span>启动后访问</span>
+          <output id="address"></output>
+        </div>
+        <div class="actions">
+          <button type="button" id="download" disabled><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载 compose.yaml</button>
+          <button type="button" id="restore">恢复默认</button>
+        </div>
+      </form>
+    </section>
+    <section class="preview" aria-label="配置预览">
+      <div class="bar">
+        <h2><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 13h6m-6 4h4"/></svg>compose.yaml <span id="count"></span></h2>
+        <button type="button" id="copy" disabled><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M4 16H3V3h12v1"/></svg><span>复制配置</span></button>
+      </div>
+      <pre tabindex="0" aria-label="完整 YAML 配置"><code id="code"></code></pre>
+      <p id="empty" hidden>填写部署设置后，这里会显示完整配置。</p>
+    </section>
+  </div>
+  <p role="status" id="feedback"></p>
+  <p class="privacy"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5z"/><path d="m8 11 3 3 5-5"/></svg>配置在当前浏览器内生成，填写的内容不会上传。</p>
+</main>
+<footer class="wrap"><span>爱看短剧 · <a href="https://github.com/lyz1022">lyz1022</a></span><a href="https://github.com/lyz1022/aikanduanju#常见问题与处理办法">常见问题 ↗</a></footer>
+<script>
+(() => {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const form = byId('settings');
+  const host = byId('host'), port = byId('port'), cores = byId('cores');
+  const decode = byId('decode'), gid = byId('gid'), media = byId('media');
+  const download = byId('download'), copy = byId('copy'), code = byId('code');
+  const feedback = byId('feedback'), problem = byId('problem');
+  let yaml = '';
+
+  function isLanAddress(value) {
+    const parts = value.split('.');
+    if (parts.length !== 4 || parts.some(n => !/^(0|[1-9]\d{0,2})$/.test(n) || Number(n) > 255)) return false;
+    const [a, b] = parts.map(Number);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+
+  // Keep the default output identical to the example in README.md.
+  function compose({ip, webPort, quota, directory, acceleration, group}) {
+    const cpu = Number.isInteger(quota) ? quota.toFixed(1) : String(quota);
+    const lines = [
+      'services:',
+      '  aikanduanju:',
+      '    image: aikanduanju:2.4.0  # 导入后核对名称和标签',
+      '    pull_policy: never         # 只用本地镜像',
+      '    restart: unless-stopped',
+      '    cpus: ' + cpu + '                  # 建议双核，可改为 1、1.5、4 等，填 0 不额外限核',
+      '',
+      '    ports:'
+    ];
+    if (ip === '127.0.0.1') lines.push('      # NAS 用户改这里。把 127.0.0.1 换成 NAS 的局域网 IP');
+    lines.push(
+      '      # 端口冲突只改中间的 ' + webPort + '，保留最后的 8787',
+      '      - "' + ip + ':' + webPort + ':8787"',
+      '',
+      '    volumes:',
+      '      - "aikan-data:/app/data"  # 保存账号、进度和视频，默认不用改'
+    );
+    if (directory) {
+      lines.push('      - ' + JSON.stringify(directory + ':/app/data/downloads'));
+    } else {
+      lines.push(
+        '      # 可选。想把视频单独存到 NAS，先建好文件夹，允许 UID 1000 写入',
+        '      # 去掉下一行开头的 # 并把 /media/shorts 换成实际绝对路径',
+        '      # - "/media/shorts:/app/data/downloads"'
+      );
+    }
+    lines.push('', '    environment:', '      TZ: Asia/Shanghai');
+    if (acceleration === 'software') {
+      lines.push(
+        '      # 可选硬解。兼容 Intel 核显时，先把 109 换成渲染设备的实际组号',
+        '      # 再去掉下面 5 行开头的 # 和一个空格。暂不清楚就保留注释',
+        '      # LIBVA_DRIVER_NAME: iHD',
+        '      # TRANSCODE_ENCODER: vaapi',
+        '      # TRANSCODE_HEVC_HWACCEL: vaapi',
+        '    # devices: ["/dev/dri/renderD128:/dev/dri/renderD128:rw"]',
+        '    # group_add: ["109"]'
+      );
+    } else {
+      lines.push(
+        '      LIBVA_DRIVER_NAME: iHD',
+        '      TRANSCODE_ENCODER: vaapi',
+        '      TRANSCODE_HEVC_HWACCEL: "' + acceleration + '"',
+        '    devices: ["/dev/dri/renderD128:/dev/dri/renderD128:rw"]',
+        '    group_add: ["' + group + '"]'
+      );
+    }
+    lines.push(
+      '',
+      '    read_only: true',
+      '    tmpfs: ["/tmp"]',
+      '    cap_drop: ["ALL"]',
+      '    security_opt: ["no-new-privileges:true"]',
+      '    logging:',
+      '      driver: json-file',
+      '      options:',
+      '        max-size: "10m"',
+      '        max-file: "3"',
+      '',
+      'volumes:',
+      '  aikan-data:',
+      ''
+    );
+    return lines.join('\n');
+  }
+
+  // Only text nodes are used for field values, even for paths containing markup.
+  function showCode(text) {
+    const fragment = document.createDocumentFragment();
+    text.split(/("[^"\n]*"|#[^\n]*|^ *[\w-]+(?=:))/gm).forEach((part, index) => {
+      if (index % 2 === 0) return fragment.append(part);
+      const span = document.createElement('span');
+      span.className = part.startsWith('#') ? 'comment' : part.startsWith('"') ? 'value' : 'key';
+      span.textContent = part;
+      fragment.append(span);
+    });
+    code.replaceChildren(fragment);
+    byId('count').textContent = text ? '共 ' + (text.split('\n').length - 1) + ' 行' : '';
+    code.parentElement.hidden = !text;
+    byId('empty').hidden = Boolean(text);
+  }
+
+  function invalid(field, message) {
+    field.setAttribute('aria-invalid', 'true');
+    problem.textContent = message;
+    problem.hidden = false;
+    byId('result').hidden = true;
+    byId('address').textContent = '';
+    download.disabled = copy.disabled = true;
+    yaml = '';
+    showCode('');
+  }
+
+  function update() {
+    const lan = byId('lan').checked;
+    const ip = lan ? host.value.trim() : '127.0.0.1';
+    const webPort = Number(port.value);
+    const quota = Number(cores.value);
+    const directory = media.value.trim();
+    const acceleration = decode.value;
+    const hardware = acceleration !== 'software';
+    byId('lan-address').hidden = !lan;
+    byId('local-address').hidden = lan;
+    byId('ip-help').textContent = lan
+      ? '在主机的网络设置中查看 IPv4 地址。请勿将服务端口开放到公网。'
+      : '要让手机、平板或电视访问，请选「NAS / 局域网」。';
+    byId('device').hidden = !hardware;
+    byId('summary').textContent = [
+      quota === 0 ? '不限核' : cores.value + ' 核',
+      decode.selectedOptions[0].textContent,
+      directory ? '指定目录' : '默认存储'
+    ].join(' · ');
+    for (const field of [host, port, cores, media, gid]) field.removeAttribute('aria-invalid');
+    feedback.textContent = '';
+    copy.querySelector('span').textContent = '复制配置';
+    if (lan && !ip) return invalid(host, '请填写 NAS 或电脑的局域网 IP，例如 10.0.0.88。');
+    if (lan && !isLanAddress(ip)) {
+      return invalid(host, '请填写 10、172.16 至 172.31 或 192.168 网段的 IPv4 地址，不带协议和端口。');
+    }
+    if (!/^\d{1,5}$/.test(port.value) || webPort < 1 || webPort > 65535) {
+      return invalid(port, '网页端口请填 1 到 65535 之间的整数。');
+    }
+    if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(cores.value)) {
+      return invalid(cores, 'CPU 配额请填 0 或正数，最多保留三位小数。');
+    }
+    if (hardware && (!/^\d{1,10}$/.test(gid.value) || Number(gid.value) > 4294967294)) {
+      return invalid(gid, '请填写渲染设备的实际组号，或选择软件解码。');
+    }
+    if (directory && (!/^\/[^/]/.test(directory) || /[\\:$"\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(directory)
+        || directory.split('/').some(part => part === '.' || part === '..'))) {
+      return invalid(media, '视频目录需以 / 开头，不能是根目录，不能包含 ..、双引号、冒号、反斜杠或 $。');
+    }
+    yaml = compose({ip, webPort, quota, directory, acceleration, group: Number(gid.value)});
+    showCode(yaml);
+    problem.hidden = true;
+    problem.textContent = '';
+    byId('result').hidden = false;
+    byId('address').textContent = 'http://' + ip + ':' + webPort;
+    download.disabled = copy.disabled = false;
+  }
+
+  form.addEventListener('submit', event => event.preventDefault());
+  form.addEventListener('input', update);
+  byId('restore').addEventListener('click', () => {
+    form.reset();
+    byId('advanced').open = false;
+    update();
+    code.parentElement.scrollTop = 0;
+  });
+  download.addEventListener('click', () => {
+    if (!yaml) return;
+    const url = URL.createObjectURL(new Blob([yaml], {type: 'text/yaml;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'compose.yaml';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    feedback.textContent = '请在浏览器的下载列表中查看 compose.yaml。';
+  });
+  copy.addEventListener('click', async () => {
+    if (!yaml) return;
+    const text = yaml;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (text !== yaml) return;
+      copy.querySelector('span').textContent = '已复制';
+      feedback.textContent = '已复制完整配置，可粘贴到 Docker 的 Compose 项目中。';
+    } catch {
+      if (text !== yaml) return;
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      copy.querySelector('span').textContent = '请手动复制';
+      feedback.textContent = '浏览器未允许自动复制。已选中完整配置，请使用系统复制功能。';
+    }
+  });
+  update();
+})();
+</script>
+</body>
+</html>
