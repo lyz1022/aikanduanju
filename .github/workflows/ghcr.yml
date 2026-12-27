@@ -1,0 +1,78 @@
+name: Publish Docker images
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-aikanduanju
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'lyz1022/aikanduanju' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && !github.event.release.prerelease))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ghcr.io/lyz1022/aikanduanju
+    steps:
+      - name: Verify both archives of the latest stable release
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
+          tag=$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name' release.json)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == release && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Skipping a release other than the latest stable release."
+            exit 0
+          fi
+          version=${tag#v}
+          for arch in amd64 arm64; do
+            file="aikanduanju-$version-linux-$arch.tar"
+            digest=$(jq -er --arg name "$file" '.assets[] | select(.name == $name and .state == "uploaded") | .digest' release.json)
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+            printf '%s  %s\n' "${digest#sha256:}" "$file" | sha256sum --check -
+            tar -xOf "$file" manifest.json | jq -e --arg tag "aikanduanju:$version" 'length == 1 and .[0].RepoTags == [$tag]'
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Push release images and publish the multi-platform manifest
+        if: steps.release.outputs.version != ''
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/ghcr-config"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          for arch in amd64 arm64; do
+            docker image load -i "aikanduanju-$VERSION-linux-$arch.tar"
+            local_image="aikanduanju:$VERSION"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$local_image")" = "linux/$arch"
+            docker image tag "$local_image" "$IMAGE:$VERSION-$arch"
+            docker image push "$IMAGE:$VERSION-$arch"
+            docker image rm "$local_image"
+          done
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          check_platforms() {
+            docker buildx imagetools inspect "$1" --raw | jq -e \
+              '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
+          }
+          check_platforms "$IMAGE:$VERSION"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$VERSION"
+          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$VERSION"
+          check_platforms "$IMAGE:latest"
+          echo "Published $IMAGE:$VERSION and $IMAGE:latest" >> "$GITHUB_STEP_SUMMARY"
