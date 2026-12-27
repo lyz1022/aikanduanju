@@ -416,19 +416,40 @@
 
 ## 如何部署
 
+**推荐使用「自动拉取」**。Docker 会自动匹配设备架构，无需登录 GitHub 或手动下载镜像。
+
 ### 1. 在生成器里填入 NAS 地址
 
-打开 **[Docker 配置生成器](https://lyz1022.github.io/aikanduanju/)**，保留「自动拉取」。用 NAS 时选择「NAS / 局域网」，填写 NAS 的局域网 IP。只在电脑上观看时保留「仅本机」。
-
-默认双核和 Docker 数据卷。展开「可选设置」可更改 CPU、硬件解码、视频目录和镜像版本。设置只在浏览器里处理。
+打开 **[配置生成器](https://lyz1022.github.io/aikanduanju/)**，保留「自动拉取」。选择「NAS / 局域网」，填入 NAS「网络设置」里的局域网 IP，其余选项保持默认即可。
 
 ### 2. 复制配置到 NAS
 
-点击「复制配置」。在 NAS 的 Docker 管理界面新建 Compose 项目，项目名填写 `aikanduanju`，粘贴整段配置。**不需要提前导入镜像、选择架构或在 NAS 上编译。** [直接前往第 3 步](#3-启动并打开网页)。
+点击「复制配置」。打开 NAS 的 Docker 管理界面，新建 Compose 项目，项目名填 `aikanduanju`，粘贴刚才复制的配置。
+
+### 3. 启动并打开网页
+
+点击「部署」或「启动」。容器运行后，用同一局域网里的手机或电脑打开生成器给出的「启动后访问」地址。例如，NAS 的 IP 是 `10.0.0.88`，就打开 `http://10.0.0.88:18787`。
+
+### 首次登录与家庭账号
+
+**管理员账号** `admin`　·　**初始密码** `adminadmin`（全部小写）
+
+首次登录请点「现在修改」，输入当前密码和两遍新密码（6 至 64 位），再点「保存新密码」。已有片库请用原账号和密码。请勿将端口直接开放到公网。
+
+给家人开通账号时，进入「个人设置 → 账号管理 → 管理 → 创建账号」。电视客户端发布后，按[电视连接与账号管理](#电视连接与账号管理)创建电视账号。
+
+### 以后如何更新
+
+更新前先备份数据和视频。在原 Compose 项目中拉取最新镜像并重新部署，保留项目名、数据卷和挂载目录。默认的 `latest` 跟随最新正式版，无需更换配置链接。只重启容器不会下载新镜像。
+
+<details>
+<summary>查看完整 Compose 配置和固定链接</summary>
 
 支持 URL 导入的管理器可以使用 **[固定配置链接](https://lyz1022.github.io/aikanduanju/compose.yaml)**。该文件只含默认设置。NAS 用户需在启动前把 `ports` 下的 `127.0.0.1` 改成实际局域网 IP。生成器里填写的地址不会写入公共链接。
 
 也可直接复制以下完整配置。假如 NAS 地址是 `10.0.0.88`，只需将端口映射那行改为 `- "10.0.0.88:18787:8787"`，保留行首空格。
+
+只在电脑本机观看时，选择「仅本机」，启动后访问 `http://127.0.0.1:18787`。
 
 ```yaml
 services:
@@ -473,42 +494,24 @@ volumes:
   aikan-data:
 ```
 
-### 3. 启动并打开网页
+</details>
 
-点击「部署」或「启动」，等待 Docker 拉取匹配设备的镜像，直至容器显示运行中。在浏览器打开生成器里「启动后访问」显示的地址。
+<details>
+<summary>自动拉取遇到问题时，查看其他部署方式</summary>
 
-- **NAS 上运行。** 用连上家里 Wi-Fi 的手机打开浏览器。按上面的例子，访问地址是 `http://10.0.0.88:18787`。请换成你的 NAS 地址，浏览器里不用填最后的 `8787`。
-- **电脑本机运行。** 保留默认配置时，打开 `http://127.0.0.1:18787`。
+以下前三种方式可在[配置生成器](https://lyz1022.github.io/aikanduanju/)中选择。
 
-### 首次登录与家庭账号
+- **终端导入。** 有 SSH 或终端时，点击「复制部署命令」，在 Docker 主机上粘贴运行。命令会识别架构、下载并校验镜像，然后导入并启动。
+- **手动导入。** 2.4.0 的 [AMD64 镜像](https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-amd64.tar)、[ARM64 镜像](https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-arm64.tar)和[本地镜像配置](https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/compose.yaml)配套使用。导入对应的 `.tar` 文件，无需解压。[校验值](https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/SHA256SUMS.txt)
+- **在线构建。** 支持从 Git 仓库构建镜像的主机可选「在线构建」。[在线构建配置](https://lyz1022.github.io/aikanduanju/compose-online.yaml)固定到 2.4.0 的源码，首次启动需联网构建。
+- **本地源码构建。** 在[最新正式版](https://github.com/lyz1022/aikanduanju/releases/latest)下载源代码，解压后在根目录执行 `docker compose up -d --build`。源码根目录的 `compose.yaml` 默认访问端口为 `8787`，生成器配置默认使用 `18787`。
 
-| 登录项目 | 全新安装的初始值 |
-| --- | --- |
-| 管理员账号 | `admin` |
-| 初始密码 | `adminadmin`（连续输入两次 admin，全部小写） |
+</details>
 
-1. **打开登录页。** 生成器的默认本机地址是 `http://127.0.0.1:18787`。使用 NAS 时，在同一家庭网络内打开生成器显示的局域网地址。首次登录请限制在自己可以访问的网络中。
-2. **修改密码。** 输入上表中的账号和密码。看到「建议修改密码」后点「现在修改」，填入当前密码、新密码和确认新密码，点击「保存新密码」。新密码为 6 至 64 位，需与原密码不同。若选择了「稍后再说」，可以在「个人设置」中点击「修改密码」。
-3. **给家人创建账号。** 用管理员账号进入「个人设置 → 账号管理 → 管理 → 创建账号」，为每个人设置账号名、初始密码、可看的平台和下载权限。家人使用自己的账号登录，就能分开保存观看进度。
+<details>
+<summary>开启硬件解码（可选）</summary>
 
-初始密码只适用于全新安装。重建容器时如果沿用同一数据卷，请继续使用自己设置的账号密码。请勿把服务端口直接开放到公网。
-
-**电视接入。** 客户端发布后，按[电视连接与账号管理](#电视连接与账号管理)创建电视账号。电视填写手机浏览器使用的同一个地址和端口。
-
-### 以后如何更新
-
-**配置只需保存一次。** `ghcr.io/lyz1022/aikanduanju:latest` 指向最新正式版。发布新版本后，在原 Compose 项目里选择「拉取最新镜像」并重新部署。运行中的容器不会自行切换版本，单独重启也不会拉取新镜像。
-
-- **保留自己的设置。** 更新前备份数据和视频，保持项目名、数据卷、端口和挂载目录不变。无需重新下载默认配置。
-- **使用终端更新。** 在保存生成器配置的目录运行 `docker compose -p aikanduanju pull`，再运行 `docker compose -p aikanduanju up -d`。如果项目名不同，请替换为原项目名。
-- **希望锁定版本。** 在「可选设置 → 镜像版本」填 `2.4.0`，或将镜像改成 `ghcr.io/lyz1022/aikanduanju:2.4.0`。清空版本输入即可恢复跟随 `latest`。
-- **已经通过本地镜像安装。** 保留原有配置，只把 `image` 改为 `ghcr.io/lyz1022/aikanduanju:latest`，将 `pull_policy: never` 改为 `pull_policy: always`。曾使用在线构建的项目还需移除对应的 `build` 配置。请在原项目中重新部署。
-
-[配置生成器](https://lyz1022.github.io/aikanduanju/) · [固定 Compose 文件](https://lyz1022.github.io/aikanduanju/compose.yaml) · [查看镜像版本](https://github.com/lyz1022/aikanduanju/pkgs/container/aikanduanju) · [最新正式版说明](https://github.com/lyz1022/aikanduanju/releases/latest)
-
-### 开启硬件解码（可选）
-
-默认配置不要求显卡。兼容 Intel 核显的 Linux amd64 主机可运行 `stat -c '%g' /dev/dri/renderD128` 查询组号，用结果替换示例中的 `109`，按注释启用核显配置并重新部署。若找不到该设备，先使用默认配置。
+有兼容的 Intel 核显时，建议在生成器的「可选设置」中选择「Intel 硬件解码」。在 Linux amd64 主机上运行 `stat -c '%g' /dev/dri/renderD128` 查询组号，填入「渲染设备组号」，再复制配置并重新部署。手动编辑时，用实际组号替换示例中的 `109` 并按注释启用核显配置。找不到设备时可继续使用默认设置。
 
 在网页「个人设置 → 硬件加速 → 管理」点击「检测设备」，查看 HEVC 解码结果。只想使用硬件编码时，将 `TRANSCODE_HEVC_HWACCEL` 的值改为 `"off"`，保留其他核显设置。
 
@@ -516,11 +519,18 @@ volumes:
 
 *图中是模拟设备。实际支持的格式取决于核显和驱动。*
 
-### 其他安装方式与日常维护
+</details>
 
-- **手动或终端导入。** 在[配置生成器](https://lyz1022.github.io/aikanduanju/)中选择「手动导入」或「终端导入」。2.4.0 的 [AMD64 镜像](https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-amd64.tar)、[ARM64 镜像](https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-arm64.tar)和[本地镜像配置](https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/compose.yaml)配套使用。手动导入选对应的 `.tar` 文件，无需解压。[校验值](https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/SHA256SUMS.txt)
-- **在线构建。** 支持从 Git 仓库构建镜像的主机可选「在线构建」。[在线构建配置](https://lyz1022.github.io/aikanduanju/compose-online.yaml)固定到 2.4.0 的源码，首次启动需联网构建。
-- **本地源码构建。** 在[最新正式版](https://github.com/lyz1022/aikanduanju/releases/latest)下载源代码，解压后在根目录执行 `docker compose up -d --build`。源码根目录的 `compose.yaml` 默认访问端口为 `8787`，生成器配置默认使用 `18787`。
+<details>
+<summary>使用终端更新、锁定版本或切换已有项目</summary>
+
+- **使用终端更新。** 在保存生成器配置的目录运行 `docker compose -p aikanduanju pull`，再运行 `docker compose -p aikanduanju up -d`。如果项目名不同，请替换为原项目名。
+- **希望锁定版本。** 在「可选设置 → 镜像版本」填 `2.4.0`，或将镜像改成 `ghcr.io/lyz1022/aikanduanju:2.4.0`。清空版本输入即可恢复跟随 `latest`。
+- **已经通过本地镜像安装。** 保留原有配置，只把 `image` 改为 `ghcr.io/lyz1022/aikanduanju:latest`，将 `pull_policy: never` 改为 `pull_policy: always`。曾使用在线构建的项目还需移除对应的 `build` 配置。请在原项目中重新部署。
+
+[配置生成器](https://lyz1022.github.io/aikanduanju/) · [固定 Compose 文件](https://lyz1022.github.io/aikanduanju/compose.yaml) · [查看镜像版本](https://github.com/lyz1022/aikanduanju/pkgs/container/aikanduanju) · [最新正式版说明](https://github.com/lyz1022/aikanduanju/releases/latest)
+
+</details>
 
 [部署与维护](docs/2026-12-27-Docker部署与维护.md) · [每日备份与恢复](docs/2026-12-26-爱看短剧2.4日备与离线恢复.md) · [开发与测试](docs/2026-12-27-开发与测试.md)
 
