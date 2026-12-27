@@ -61,7 +61,7 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages --disable-pip-
 
 # 许可、声明和运行代码
 COPY LICENSE THIRD-PARTY-NOTICES.md ./
-COPY server ./server
+COPY --exclude=tests --exclude=selftest.mjs --exclude=node_modules server/ ./server/
 COPY sources ./sources
 COPY web ./web
 
