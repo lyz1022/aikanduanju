@@ -1,0 +1,22 @@
+#familyPanel [hidden]{display:none!important}
+#familyPanel form,#familyBody{margin-top:12px}
+#familyBody summary{cursor:pointer;font-weight:600;line-height:2.7}
+#familyBody details+details{border-top:1px solid var(--line)}
+#familyBody details{padding:5px 0 9px}
+.family-row,.family-grid,.family-grants{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:9px 0}
+.family-row .input,.family-grid .select,.family-row .select{width:auto;max-width:100%;flex:1 1 180px}
+.family-grants{flex-basis:100%;color:var(--muted)}
+.family-grants label{display:flex;align-items:center;gap:6px}
+.family-grants input{accent-color:var(--brand)}
+.ak-no-admin :is(#akSettingsLinks,[aria-labelledby=siteAccessHeading],.poster-prefs,#playDiagSettings,#btnManage,[data-profile-action=btnManage],#btnLibrary,[data-profile-action=btnLibrary],#updateAllSources,#updateScope,#sourceStatus,#dLinked,#btnImport,#btnCheckSourceUpdates),
+.ak-no-admin .ak-admin-follow,
+.ak-no-taskView :is(#navTasks,#btnDownloads,[data-profile-action=btnDownloads]),
+.ak-no-offline #btnOffline,
+html[data-account-only=true].ak-limited #btnOffline,
+.ak-no-download :is(#dDownload,.ep-download,.ep-dl,.epdl:not(.done)),
+.ak-no-subscribe :is(#navSubs,#dSubscribe,[data-profile-action=navSubs]),
+.ak-family :is(#btnRegister,[data-profile-action=btnRegister],#btnDeleteAccount,[data-profile-action=btnDeleteAccount]),
+.ak-limited :is(#menuSource,#btnHome,#btnRecommend,#btnForYou,#btnFavs,#btnFollows,.rec-prefs,[aria-labelledby=adultContentHeading],#searchSuggestions,[data-profile-action=btnFavs],[data-profile-action=btnFollows],#btnMenuHistory,.of-recommendations,#playDevices),
+.ak-no-progress :is(#btnHistory,[data-profile-action=btnHistory]){display:none!important}
+.ak-limited .nav{justify-content:center}
+.ak-limited #brand{cursor:pointer}

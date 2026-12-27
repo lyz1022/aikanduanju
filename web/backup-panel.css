@@ -1,0 +1,33 @@
+#backupSettings[hidden],#backupBody [hidden],#backupBody[hidden]{display:none}
+#backupSettings button,#backupSettings input:not([type=checkbox]),#backupSettings select{min-height:44px;min-width:44px}
+#backupSettings .update-heading>div{flex:1 1 12em}
+#backupAuth,#backupRules,#backupActions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#backupAuth,#backupRules,#backupActions{margin-top:16px}
+#backupSettings label{min-width:0;color:var(--text);font-size:.9rem;line-height:1.5}
+#backupRules label:not(:first-child){flex:1 1 9em}
+#backupAuth input{flex:1 1 12em}
+#backupSettings input:not([type=checkbox]),#backupSettings select{box-sizing:border-box;max-width:100%;padding:8px 12px;font-size:1rem;color:var(--text);border:1px solid var(--line);background:var(--panel);border-radius:9px}
+#backupSettings select,#backupRules input:not([type=checkbox]){display:block;width:100%;margin-top:6px}
+#backupRules label:first-child{display:flex;align-items:center;min-height:44px;gap:8px;flex:0 0 100%}
+#backupRules input[type=checkbox]{width:20px;height:20px;accent-color:var(--solid)}
+#backupRules button{align-self:flex-end}
+#backupList{list-style:none;margin:12px 0 0;padding:0;font-variant-numeric:tabular-nums}
+#backupList li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;border-top:1px solid var(--line);padding:12px 0}
+#backupList li>div{min-width:0;overflow-wrap:anywhere}
+#backupList :is(strong,.hint){font-size:.875rem}
+#backupSettings :focus-visible{outline:2px solid var(--brand);outline-offset:3px}
+#backupGuide{margin-top:14px;font-size:.875rem;line-height:1.65;overflow-wrap:anywhere}
+#backupGuide summary{cursor:pointer;color:var(--text);font-weight:600;padding:11px 0;min-height:44px}
+#backupGuide dl{margin:.65em 0;padding-inline-start:.85em;border-inline-start:2px solid var(--line)}
+#backupGuide dt{font-weight:600;margin:.45em 0 .1em}
+#backupGuide dd{margin:0;color:var(--muted)}
+#backupEnterDialog{width:min(30rem,calc(100% - 28px));overflow-wrap:anywhere}
+#backupEnterTitle:focus{outline:none}
+#backupEnterScope{margin:8px 0 18px}
+#backupEnterDialog .bk-code{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:6px 0 10px}
+#backupEnterDialog .bk-agree{display:flex;align-items:center;gap:9px;min-height:44px;margin-top:10px;cursor:pointer}
+#backupEnterDialog .bk-agree input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--solid)}
+#backupRecoveryCode{font-family:ui-monospace,monospace}
+#backupEnterStatus{margin:12px 0 0;color:var(--text);font-size:.9rem}
+#backupEnterStatus:empty{display:none}
+#backupEnterDialog button:disabled{cursor:default}

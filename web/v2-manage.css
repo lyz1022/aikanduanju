@@ -1,0 +1,293 @@
+/* 顶栏下的独立管理视图，保留原有导航栈与下载轮询，折叠只影响列表。 */
+html[data-management]{overflow:hidden}
+#downloadsModal.am-page,#subscriptionsModal.am-page{
+  --am-gap:clamp(14px,2.2vw,26px);inset:var(--ak-head,var(--nav-height)) 0 0;z-index:16;
+  background:var(--bg);padding:0;overflow:hidden;overscroll-behavior:contain;backdrop-filter:none}
+#downloadsModal.am-page .modal-box,#subscriptionsModal.am-page .modal-box{
+  display:flex;flex-direction:column;width:min(var(--ak-width,93%),1100px);
+  border:0;border-radius:0;box-shadow:none;max-height:100%;height:100%;overflow:hidden;
+  margin:auto;padding:clamp(22px,4vh,46px) 0 max(12px,env(safe-area-inset-bottom));background:none}
+.am-page [hidden]{display:none!important}
+.am-head,.am-heading,.am-tools,.am-bar,.am-tabs,.am-search,.am-indicator{display:flex;align-items:center}
+.am-head,.am-bar{flex:none;gap:12px;justify-content:space-between}
+.am-head{margin-bottom:20px}
+.am-heading{gap:14px;flex-wrap:wrap}
+.am-page .am-heading h3{font-size:clamp(23px,2.5vw,30px);font-weight:700;letter-spacing:-.02em;margin:0}
+.am-summary{color:var(--muted);font-size:13px;font-weight:400;line-height:1.6}
+.am-page .am-tools.modal-actions{gap:4px;flex-wrap:nowrap;margin:0;padding:0;border:0}.am-summary:empty:before{content:"\00a0"}
+.am-page .am-tools .btn{display:inline-flex;align-items:center;gap:6px;font-size:14px;padding:0 12px;border-radius:8px;min-height:36px;white-space:nowrap;margin:0 5px 0 0}
+.am-page .am-tools .am-icon{border:0;color:var(--muted);background:none;width:36px;margin:0;padding:0}
+.am-tools .icon,.am-search .icon{width:17px;height:17px}
+.am-bar{margin-bottom:16px}.am-tabs{gap:7px}
+.am-tab{min-height:36px;color:var(--muted);font-size:14px;background:none;border:0;border-radius:8px;font-weight:500;white-space:nowrap;padding:0 12px}
+.am-tab:hover{color:var(--brand)}
+.am-tab[aria-pressed=true]{color:var(--brand);background:var(--tint);font-weight:640}
+.am-search{width:min(32%,245px);padding:0 12px;gap:8px;height:40px;background:var(--panel);border:1px solid var(--line);border-radius:10px;color:var(--muted)}
+.am-search:focus-within{outline:2px solid var(--brand);outline-offset:1px}
+.am-search input{background:none;color:var(--text-strong);min-width:0;flex:1;border:0;outline:0;padding:0;font-size:14px}
+#downloadsModal.am-page #dlList,#subscriptionsModal.am-page #subsList{
+  gap:0;flex:1;min-height:0;margin:0;padding:0;background:var(--panel);overflow:auto;
+  scrollbar-color:var(--line) transparent;scrollbar-width:thin;scroll-padding-top:46px;
+  position:relative;overscroll-behavior:contain;border:1px solid var(--line);border-radius:15px}
+#downloadsModal.am-page #dlDirHint,#subscriptionsModal.am-page #subsScope{
+  display:flex;align-items:center;justify-content:space-between;order:4;gap:6px;overflow-wrap:anywhere;
+  font-size:12px;line-height:1.4;margin:0;min-height:36px;flex:none;color:var(--muted)}
+#subscriptionsModal.am-page #subsScope:empty{display:none}
+#subscriptionsModal.am-page #subsList{scroll-padding-top:var(--am-sticky-padding,0px)}
+.am-page .srcloading>.btn,.am-page .sub-empty>.btn{margin-left:10px}
+.am-page #dlList .dl-date{position:sticky;top:0;z-index:1;gap:12px;background:var(--panel2);height:46px;
+  padding:0 var(--am-gap);border:0;font-size:14px;font-weight:640;white-space:nowrap}
+.am-page #dlList .dl-date small{margin-left:0;overflow:hidden;text-overflow:ellipsis}
+.am-page #dlList .dl-date svg{margin-left:auto}
+.am-page #dlList .download-day+.download-day{border-top:1px solid var(--line)}
+.am-page #dlList .dlrow,.am-page #subsList .sub-row{
+  display:grid;align-items:center;margin:0 var(--am-gap);padding:16px 0;border:0;
+  border-radius:0;gap:0 16px;background:none}
+.am-page #dlList .dlrow{grid-template-columns:48px minmax(0,1fr) 21% minmax(144px,auto)}
+.am-page #dlList .dlrow+.dlrow,.am-page #subsList .sub-row+.sub-row:not(.am-subchild){border-top:1px solid var(--line)}
+.am-page #dlList .dlrow .histcover{height:64px;width:48px;border-radius:6px;grid-row:1}
+.am-page #dlList .dlacts{grid-column:4;gap:5px;flex-wrap:nowrap;justify-content:flex-end}
+.am-page #dlList .dlacts .btn,.am-page #subsList .sub-actions .btn{min-height:36px;font-size:14px;max-width:none;border-radius:8px;white-space:nowrap}
+.am-page #dlList .dlacts .btn:not(.dl-more){padding:4px 11px}
+.am-page #dlList .histtitle,.am-page #subsList .sub-name{display:block;line-height:1.5;font-size:16px;font-weight:640;color:var(--text-strong)}
+.am-page #dlList .dlrow:hover .histtitle,.am-page #subsList .sub-name:hover{color:var(--brand)}
+.am-page #dlList .dlmeta,.am-page #subsList .sub-info{margin-top:6px;color:var(--muted);font-size:13px;line-height:1.6;
+  white-space:normal;word-break:normal;overflow-wrap:anywhere;display:block;overflow:visible}
+.am-indicator{display:grid;grid-template-columns:1fr auto;column-gap:7px;align-items:center;min-width:0}
+.am-page #dlList .dlbadge,.am-page #subsList .sub-status{grid-column:1/-1;white-space:normal;
+  display:inline-flex;align-items:center;gap:6px;line-height:1.5;font-size:13px;margin:0;padding:0}
+.am-page #dlList .dlbadge::before,.am-page #subsList .sub-status::before{content:"";display:block;border-radius:50%;width:6px;height:6px;background:currentColor;flex:none}
+.am-page #dlList .dlbadge.running{color:var(--brand)}
+.am-page #dlList .histtrack{margin:0;height:4px;max-width:none;background:var(--line)}
+.am-page #dlList .histfill{background:var(--solid)}
+.am-indicator small{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.am-page #dlList .dl-more-panel{
+  width:min(450px,calc(100vw - 28px));max-height:88vh;max-height:88dvh;overscroll-behavior:contain;
+  margin:auto;padding:clamp(16px,4vw,24px);border-radius:16px;border:1px solid var(--line);
+  box-shadow:0 18px 52px #0002;background:var(--panel);color:var(--text);font-size:14px;line-height:1.55}
+.am-page #dlList .dl-more-panel::backdrop{background:#110c0a54;backdrop-filter:blur(5px)}
+.am-page #dlList .dl-more-panel header,.am-page #dlList .dl-position{
+  display:flex;justify-content:space-between;align-items:center;gap:10px}
+.am-page #dlList .dl-more-panel h3{color:var(--text-strong);margin:0;font-size:19px}
+.am-page #dlList .dl-subject{margin:12px 0;font-weight:600;font-size:15px}
+.am-page #dlList .dl-format,.am-page #dlList .dl-help{color:var(--muted);margin:8px 0;font-size:13px}
+.am-page #dlList .dl-position{margin:16px 0 12px}
+.am-page #dlList .dl-position select{font-size:16px;color:var(--text);background:var(--bg);
+  border-radius:8px;padding:8px;border:1px solid var(--line);min-width:45%;height:40px}
+.am-page #dlList .dl-secondary:not(:empty){margin-top:18px;gap:10px;padding-top:15px;border-top:1px solid var(--line)}
+.am-page #dlList .dl-secondary .btn{min-height:38px;font-size:14px;padding-inline:14px}
+.am-page #dlList .dl-secondary .btn:disabled{opacity:.45;cursor:default}
+#downloadsModal.am-page #dlList .dlrow .btn.dl-square{width:36px;height:36px;padding:0;background:none;
+  color:var(--muted);display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:8px}
+#downloadsModal.am-page #dlList .dlrow .btn.dl-square:enabled:hover{background:var(--panel2);color:var(--text)}
+#downloadsModal.am-page #dlList .dlrow .btn.dl-square:disabled{opacity:.4;cursor:default}
+#downloadsModal .dl-square .icon{height:18px;width:18px}
+#downloadsModal .dl-more .icon{height:21px;width:21px}
+.am-page #dlList .retry-item{padding:10px;display:flex;gap:10px;justify-content:space-between;align-items:center}
+.am-page #dlList .retry-item>div{min-width:0;overflow-wrap:anywhere}
+.am-page #dlList .retry-item .btn{flex:none}
+.am-page #dlList .retry-item small{display:block;color:var(--muted);font-size:12px}
+.am-page #dlList .dl-child{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex:1 1 100%;min-width:0}
+.am-page #dlList .dl-child select{max-width:100%;color:var(--text);background:var(--bg);border:1px solid var(--line);
+  border-radius:8px;font-size:14px;padding:6px;min-height:44px}
+.am-page #dlList .dl-timeline{grid-column:2/-1;min-width:0;cursor:default;
+  color:var(--muted);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.am-page #dlList .dl-timeline summary{cursor:pointer;list-style:none;min-height:44px;align-items:center}
+.am-page #dlList .dl-timeline summary::-webkit-details-marker{display:none}
+.am-page #dlList .dl-timeline>summary{display:flex;width:fit-content;gap:5px;font-weight:550}
+.am-page #dlList .dl-timeline summary:hover,.am-page #dlList .dl-timeline[open]>summary{color:var(--brand)}
+.am-page #dlList .dl-timeline summary .icon{width:14px;height:14px}
+.am-page #dlList :is(.dl-timeline,.dl-record)[open]>summary .icon{transform:rotate(180deg)}
+.am-page #dlList .dl-timeline ol{margin:0;padding:0 14px;list-style:none;background:var(--panel2);border-radius:10px}
+.am-page #dlList .dl-timeline li{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:8px}
+.am-page #dlList .dl-timeline li+li{border-top:1px solid var(--line)}
+.am-page #dlList .dl-timeline ol:has(.btn) li{grid-template-columns:minmax(0,1fr) 90px}
+.am-page #dlList .dl-record summary{display:grid;grid-template-columns:16px minmax(6em,1fr) minmax(11em,1.35fr) 7em minmax(7em,1fr);
+  gap:10px;min-height:52px;font-variant-numeric:tabular-nums}
+.am-page #dlList .dl-record strong{font-weight:600;color:var(--text-strong)}
+.am-page #dlList .dl-record .dl-history-state{color:var(--text)}
+.am-page #dlList .dl-history-state.needs-help{color:var(--brand)}
+.am-page #dlList .dl-timeline .btn{min-height:44px;margin:4px 0;padding:2px 8px;font-size:13px;justify-self:end}
+.am-page #dlList .dl-record p{font-size:12px;color:var(--muted);margin:0 0 14px 26px;line-height:1.75}
+@media(max-width:860px){
+  .am-page #dlList .dl-timeline{grid-column:1/-1}
+  .am-page #dlList .dl-timeline ol{padding:0 10px}
+  .am-page #dlList .dl-timeline ol:has(.btn) li{grid-template-columns:minmax(0,1fr) 78px}
+  .am-page #dlList .dl-record summary{grid-template-columns:14px minmax(0,1fr) minmax(5em,auto);padding:9px 0;gap:2px 6px}
+  .am-page #dlList .dl-record summary .icon{grid-row:1/3}
+  .am-page #dlList .dl-record time{grid-column:2;grid-row:2}
+  .am-page #dlList .dl-record summary :is(time,span:last-child){font-size:12px}
+  .am-page #dlList .dl-record p{margin-inline-start:20px}
+  .am-page #dlList .dl-timeline .btn{font-size:12px;margin:7px 0}
+}
+/* 固定状态列与固定的右侧操作槽：展开详细区不参与行头的列宽和高度计算。 */
+.am-page #subsList{--am-toggle-width:104px;--am-primary-width:282px}
+.am-page #subsList .sub-row{grid-template-columns:54px minmax(0,1fr) minmax(112px,17%) var(--am-primary-width);align-items:start;row-gap:0}
+.am-page #subsList .sub-row .histcover{width:54px;height:72px;border-radius:6px;grid-column:1;grid-row:1;align-self:start}
+.am-page #subsList .sub-row>div:nth-child(2){grid-column:2;grid-row:1;min-width:0;align-self:center}
+.am-page #subsList .sub-row-head{display:block}
+.am-page #subsList .sub-name{text-align:left;overflow-wrap:anywhere;white-space:normal;min-width:0}
+.am-page #subsList .sub-status{grid-column:3;grid-row:1;align-self:start;align-items:flex-start;min-width:0;margin:12px 0 0;overflow-wrap:anywhere}
+.am-page #subsList .sub-status::before{margin-top:calc(.75em - 3px)}
+.am-page #subsList .sub-status{text-wrap:balance;font-variant-numeric:tabular-nums}
+.am-page #subsList .sub-progress{margin:4px 0 0;color:var(--muted);font-size:12px}
+.am-page #subsList .sub-progress progress{width:80px}
+.am-page #subsList .sub-actions{margin:0;flex-wrap:wrap;gap:6px;min-width:0}
+.am-page #subsList .sub-actions .btn{margin:0;padding:0 10px}
+.am-page #subsList .am-sub-primary{grid-column:4;grid-row:1;justify-content:flex-end;flex-wrap:nowrap;align-self:start;margin-top:8px}
+.am-page #subsList .am-sub-primary>.btn:not(.am-toggle):not(.am-series-check){flex:0 0 auto}
+.am-page #subsList :is(.am-toggle,.am-series-check){display:inline-flex;flex:0 0 var(--am-toggle-width);width:var(--am-toggle-width);min-height:36px;align-items:center;justify-content:center;gap:6px;text-align:center}
+.am-page #subsList .am-toggle .icon{width:14px;height:14px}
+.am-page #subsList :is(.am-season-detail,.am-series-check .icon,.am-season-caption){display:none}
+.am-page #subsList .am-toggle[aria-expanded=true] .icon{transform:rotate(180deg)}
+.am-page #subsList .am-sub-details{grid-column:2/-1;grid-row:2;min-width:0;margin-top:10px}
+.am-page #subsList .am-sub-secondary{justify-content:flex-start;margin-top:8px}
+.am-page #subsList .am-sub-details .sub-message{margin-top:4px}
+.am-page #subsList .am-season-note{color:var(--text);font-variant-numeric:tabular-nums}
+.am-page #subsList .am-season-note+.sub-message:not(.sub-error){color:var(--muted);font-size:12px}
+.am-page #subsList .am-subgroup{position:relative}
+.am-page #subsList>:is(.am-subgroup,.sub-row)+:is(.am-subgroup,.sub-row){border-top:1px solid var(--line)}
+.am-page #subsList .am-season-heading{position:sticky;top:0;z-index:2;background:var(--panel);border-bottom:1px solid var(--line)}
+.am-page #subsList .am-season-heading.am-sticky-unpinned{position:relative;z-index:auto}
+.am-page #subsList .am-summary-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:balance}
+.am-page #subsList .am-subchild{border-top:1px dashed var(--line)}
+.am-page #subsList .am-season-content>.am-subchild:first-child{border-top:0}
+.am-page #subsList .am-others{margin:4px var(--am-gap) 12px;min-height:44px}
+.am-page #dlList .dlbadge.retry-wait{color:var(--muted)}
+#subscriptionsModal .am-tabs{flex-wrap:wrap}
+#subscriptionsModal .am-tab{min-height:44px;min-width:44px}
+@media(max-width:870px){
+  .am-page .am-tools.modal-actions,.am-tabs{gap:2px}.am-tab{padding-inline:9px}
+  .am-page #dlList .dlrow,.am-page #subsList .sub-row{column-gap:10px}
+  .am-page #subsList{--am-toggle-width:90px;--am-primary-width:246px}
+  .am-page #dlList .dlrow{grid-template-columns:48px minmax(0,1fr) 20% minmax(132px,auto)}
+  .am-page #dlList .dlacts .btn,.am-page #subsList .sub-actions .btn{font-size:13px}
+  .am-page #dlList .dlacts .btn:not(.dl-more){padding-inline:8px}
+}
+@media(max-width:700px){
+  #downloadsModal.am-page .modal-box,#subscriptionsModal.am-page .modal-box{padding-top:14px;padding-bottom:env(safe-area-inset-bottom);width:calc(100% - 28px)}
+  .am-page{--am-gap:12px}.am-head,.am-heading{gap:2px}.am-head{margin-bottom:12px}
+  .am-page .am-heading h3{font-size:21px}.am-heading{display:block}.am-summary{font-size:12px}
+  .am-page .am-tools .btn{font-size:13px;padding:0 7px;gap:4px;min-height:34px;margin:0}
+  .am-page .am-tools .am-icon{width:32px}
+  .am-page .am-tools .btn:not(.am-icon) svg{display:none}
+  .am-bar{flex-direction:column-reverse;gap:10px;margin-bottom:10px}.am-tabs,.am-search{width:100%}
+  .am-tabs .am-tab{flex:1;padding:0 4px;font-size:13px}
+  #downloadsModal.am-page #dlDirHint,#subscriptionsModal.am-page #subsScope{font-size:11px;min-height:36px;height:36px;overflow:auto}
+  .am-page #dlList .dl-date{height:40px;font-size:13px;gap:6px}
+  .am-page #dlList .dl-date small{font-size:11px}
+  .am-page #dlList .dlrow{grid-template-columns:42px minmax(0,1fr) auto;gap:6px 9px;padding:13px 0;margin-inline:12px}
+  .am-page #subsList{--am-toggle-width:88px}
+  .am-page #subsList .sub-row{grid-template-columns:42px minmax(0,1fr);gap:8px 9px;padding:13px 0;margin-inline:12px}
+  .am-page #dlList .dlrow .histcover,.am-page #subsList .sub-row .histcover{width:42px;height:56px}
+  .am-page #dlList .histinfo{grid-column:2/-1}
+  .am-page #dlList .histtitle,.am-page #subsList .sub-name{font-size:15px}
+  .am-page #dlList .dlmeta,.am-page #subsList .sub-info{font-size:12px;margin-top:3px}
+  .am-page #dlList .am-indicator{grid-column:1/3;grid-row:2;display:flex;gap:5px}
+  .am-page #dlList .histtrack{flex:1}
+  .am-page #dlList .dlacts{grid-column:3;gap:2px}
+  .am-page #dlList .dlacts .btn:not(.dl-more){padding-inline:6px}
+  .am-page #dlList .dl-more-panel{grid-column:1/-1}
+  .am-page #dlList .dlbadge,.am-page #subsList .sub-status{font-size:12px;gap:4px}
+  .am-page #subsList .sub-status{grid-column:1/-1;grid-row:2;margin:0;align-self:start}
+  .am-page #subsList .am-sub-primary{grid-column:1/-1;grid-row:3;margin:0;gap:6px}
+  .am-page #subsList .am-sub-primary .btn{min-height:44px;padding-inline:8px}
+  .am-page #subsList .am-sub-details{grid-column:1/-1;grid-row:4;margin-top:0}
+  .am-page #subsList .am-sub-secondary .btn{min-height:40px}
+  .am-page #subsList .am-sub-primary:empty{display:none}
+}
+@media(max-height:510px){
+  #downloadsModal.am-page .modal-box,#subscriptionsModal.am-page .modal-box{padding:4px 0}
+  .am-page .am-heading h3{font-size:17px}.am-heading{display:flex;gap:7px}
+  .am-page .am-summary{font-size:11px}
+  .am-head,.am-bar{margin-bottom:3px}.am-bar{flex-direction:row;gap:4px}
+  .am-search{width:30%;height:32px}.am-tab,.am-tabs .am-tab{font-size:12px;min-height:32px;padding-inline:6px}
+  #subscriptionsModal .am-tab{padding-inline:4px}
+  .am-page #subsList .am-series-summary{padding-block:12px}
+  #downloadsModal.am-page #dlDirHint,#subscriptionsModal.am-page #subsScope{min-height:25px;height:25px}
+}
+.am-page .am-heading h3{width:max-content}
+@media(max-width:370px){
+  .am-page .am-tools .btn{font-size:12px;padding-inline:5px}
+  .am-page .am-tools .am-icon{width:29px}
+  .am-page .am-summary{font-size:11px;white-space:nowrap}
+}
+@media(max-width:700px){
+  #downloadsModal.am-page #dlList .dlrow{grid-template-columns:42px minmax(0,1fr) auto}
+  #downloadsModal.am-page #dlList .dlacts{grid-column:3;grid-row:2;margin:0;gap:3px}
+  #downloadsModal.am-page #dlList .dlacts .btn:not(.dl-more){padding-inline:6px}
+
+}
+/* 分季列表沿用主列表的单一滚动区。小屏优先留出标题与操作，一次只看选中的季详情。 */
+@media(max-width:700px),(max-height:510px){
+  #subscriptionsModal.am-page .modal-box{padding-block:6px env(safe-area-inset-bottom)}
+  #subscriptionsModal .am-head,#subscriptionsModal .am-bar{gap:4px;margin-bottom:5px}
+  #subscriptionsModal .am-tab{flex:1 1 auto;padding-inline:3px}
+  html:not([data-tv-layout]) #subscriptionsModal.am-page .sub-library #subsScope{
+    height:auto;min-height:0;max-height:none;overflow:visible;padding-block:5px}
+  #subscriptionsModal.am-page #subsList .sub-row{
+    grid-template-columns:42px minmax(0,1fr) auto;gap:2px 8px;padding:10px 0;margin-inline:10px}
+  #subscriptionsModal #subsList .sub-row .histcover{width:42px;height:56px;grid-row:1/3;align-self:center}
+  #subscriptionsModal #subsList .sub-row .sub-status{
+    grid-column:2;grid-row:2;min-width:0;margin:0;font-size:12px;gap:5px;text-wrap:pretty}
+  #subscriptionsModal #subsList .am-sub-primary{
+    grid-column:3;grid-row:1/3;margin:0;gap:4px;align-self:center;align-items:center}
+  #subscriptionsModal #subsList .am-sub-primary .btn{
+    display:inline-flex;align-items:center;justify-content:center;flex:none;min-height:44px;width:auto;
+    padding-inline:6px;gap:3px;font-size:13px}
+  #subscriptionsModal #subsList>.sub-row .am-sub-primary:not(:has(.am-series-check)):before{
+    content:"";flex:none;width:44px}
+  #subscriptionsModal #subsList .am-series-check span{display:none}
+  #subscriptionsModal #subsList .am-series-check .icon{display:block;width:16px;height:16px}
+  #subscriptionsModal #subsList .am-series-summary .am-toggle{width:6.65em}
+  #subscriptionsModal #subsList .sub-info{margin-top:0;line-height:1.45}
+  #subscriptionsModal #subsList .sub-progress{margin:1px 0 0;gap:4px}
+  #subscriptionsModal #subsList .sub-progress progress{display:none}
+  #subscriptionsModal #subsList .am-sub-details{grid-column:1/-1;grid-row:3;margin-top:4px}
+  #subscriptionsModal #subsList .am-subchild:not(.am-season-open){padding-block:6px;row-gap:0}
+  #subscriptionsModal #subsList .am-subchild:not(.am-season-open) :is(.am-sub-details,.sub-info,.am-full-title){display:none}
+  #subscriptionsModal #subsList .am-subchild:not(.am-season-open) :is(.sub-progress,.sub-status){line-height:1.3}
+  #subscriptionsModal #subsList .am-subchild:not(.am-season-open) .sub-status::before{margin-top:calc(.65em - 3px)}
+  #subscriptionsModal #subsList .am-subchild .am-season-caption{display:block}
+  #subscriptionsModal #subsList .am-subchild.am-season-open :is(.am-season-prefix,.am-title-numbered){display:none}
+  #subscriptionsModal #subsList .am-subchild.am-season-open .am-full-title{display:block;font-size:13px;font-weight:500}
+  #subscriptionsModal #subsList .am-sub-secondary{gap:5px;margin-top:6px}
+  #subscriptionsModal #subsList .am-sub-secondary .btn{padding-inline:6px}
+  #subscriptionsModal #subsList .sub-times{font-size:12px;line-height:1.5}
+}
+@media(max-width:480px){
+  #subscriptionsModal #subsList .am-toggle .icon{display:none}
+  #subscriptionsModal #subsList .am-series-summary .am-toggle{width:5.25em;white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
+  /* 单季标题和来源可用整行。检查、编辑、详情共同靠右，展开时不改变进度列宽。 */
+  #subscriptionsModal #subsList>.sub-row>div:nth-child(2){display:contents}
+  #subscriptionsModal #subsList>.sub-row .histcover{grid-row:1/5;align-self:start}
+  #subscriptionsModal #subsList>.sub-row .sub-row-head{grid-area:1/2/2/-1}
+  #subscriptionsModal #subsList>.sub-row .sub-info{grid-area:2/2/3/-1}
+  #subscriptionsModal #subsList>.sub-row .sub-progress{grid-area:3/2;min-width:0;align-self:end;overflow-wrap:anywhere}
+  #subscriptionsModal #subsList>.sub-row .sub-status{grid-area:4/2}
+  #subscriptionsModal #subsList>.sub-row .am-sub-primary{grid-area:3/3/5/4;gap:3px}
+  #subscriptionsModal #subsList>.sub-row .am-sub-primary .btn{
+    width:44px;padding-inline:1px;white-space:normal;overflow-wrap:anywhere}
+  #subscriptionsModal #subsList>.sub-row .am-sub-details{grid-row:5}
+}
+@media(max-height:510px) and (min-width:500px){
+  #subscriptionsModal #subsList .sub-row:not(.am-season-open){
+    grid-template-columns:42px minmax(0,1fr) minmax(94px,23%) auto;gap:2px 8px;padding-block:6px}
+  #subscriptionsModal #subsList .sub-row:not(.am-season-open) .sub-status{grid-column:3;grid-row:1;align-self:center}
+  #subscriptionsModal #subsList .sub-row:not(.am-season-open) .am-sub-primary{grid-column:4;grid-row:1}
+  #subscriptionsModal #subsList .sub-row:not(.am-season-open) .histcover{grid-row:1}
+}
+/* 极短横屏把站点提示并入标题行，保留检查通知及其展开操作，不再挤掉整个季列表。 */
+@media(max-height:430px) and (max-width:879px){
+  #subscriptionsModal.am-page .modal-box{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;
+    grid-template-rows:auto auto auto minmax(0,1fr);padding-block:1px env(safe-area-inset-bottom)}
+  #subscriptionsModal .am-head{display:contents}
+  #subscriptionsModal .am-heading{grid-column:1;grid-row:1}
+  #subscriptionsModal .am-tools{grid-column:3;grid-row:1}
+  html:not([data-tv-layout]) #subscriptionsModal.am-page .sub-library #subsScope{
+    grid-column:2;grid-row:1;padding:0 4px;justify-content:center;font-size:11px}
+  #subscriptionsModal .am-bar{grid-column:1/-1;grid-row:2;margin-bottom:2px}
+  #subscriptionsModal #subsMsg{grid-column:1/-1;grid-row:3;max-height:44px;margin-bottom:2px}
+  #subscriptionsModal #subsList{grid-column:1/-1;grid-row:4}
+}

@@ -1,0 +1,137 @@
+/* 只有用户在本机打开电视布局才生效。保留主题和全部现有页面，留出电视 overscan 区。 */
+html[data-tv-layout]{
+  --tv-x:calc(5vw + 10px);
+  --tv-y:calc(5vh + 10px);
+  --tv-unit:clamp(18px,1.23vw,52px);
+  --tv-hit:clamp(48px,3.15vw,132px);
+  --ak-width:calc(100% - var(--tv-x)*2);
+  --nav-height:clamp(70px,4.8vw,200px);
+  --ak-head:calc(var(--nav-height) + var(--tv-y));
+  scroll-padding-block:calc(var(--ak-head) + 16px) var(--tv-y);
+}
+html[data-tv-layout] :is(button,a,summary,select,input,textarea,[role=button]):focus{
+  outline:clamp(3px,.18vw,8px) solid #fff!important;
+  outline-offset:-3px!important;
+  box-shadow:0 0 0 max(4px,.25vw) #c23320,inset 0 0 0 max(6px,.34vw) #8e291c!important;
+  z-index:4;
+}
+html[data-tv-layout] :is(.card,.ak-activity-card,.of-cover):focus{
+  outline-offset:-2px!important;
+  border-radius:12px;
+}
+@media(prefers-reduced-motion:no-preference){
+  html[data-tv-layout] :is(.card,.ak-activity-card,.of-cover):focus{scale:1.012}
+}
+html[data-tv-layout] *,html[data-tv-layout] *:before,html[data-tv-layout] *:after{
+  transition-duration:0s!important;
+  scroll-behavior:auto!important;
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+}
+html[data-tv-layout] :is(.p-backdrop,.d-backdrop,.p-center,.p-skip,.p-vol){display:none}
+html[data-tv-layout] :is(.topbar,.player,.player-inner,.p-drawer,#pEpisodePanel,.ak-activity-row,.card){animation:none!important}
+html[data-tv-layout] #pStage:focus{outline:0}
+html[data-tv-layout] .topbar{padding-top:var(--tv-y);background:var(--bg)}
+html[data-tv-layout] :is(#main,#detail,#settings,.topbar .tb-main){width:var(--ak-width);max-width:none;margin-inline:auto}
+html[data-tv-layout] :is(#main,#detail,#settings){padding-bottom:calc(var(--tv-y) * 1.6)}
+html[data-tv-layout] .topbar :is(.brand,.navbtn,.menubtn,.searchbox,.menuitem){font-size:var(--tv-unit);min-height:var(--tv-hit)}
+html[data-tv-layout] .topbar :is(.menubtn,.navbtn){min-width:var(--tv-hit)}
+html[data-tv-layout] .topbar .tb-main{gap:1.3vw}
+html[data-tv-layout] .topbar .nav{gap:1.3vw}
+html[data-tv-layout] .topbar .searchbox{max-width:20vw}
+html[data-tv-layout] .topbar #q{font-size:var(--tv-unit);min-height:var(--tv-hit);padding-inline:.6em;border-radius:1em}
+html[data-tv-layout] .topbar .menupanel{min-width:min(16em,75vw);max-height:70vh;font-size:var(--tv-unit);overflow:auto}
+html[data-tv-layout] .topbar .icon{width:1.12em;height:1.12em}
+html[data-tv-layout] .topbar .menuitem{padding:.4em .85em}
+html[data-tv-layout] #content[data-view=home]:not(.hidden){display:flex;flex-direction:column}
+html[data-tv-layout] #content #akActivity{order:-1}
+html[data-tv-layout] #content>*{min-width:0}
+html[data-tv-layout] :is(.grid,.of-grid){grid-template-columns:repeat(6,minmax(0,1fr));gap:1.5vw}
+html[data-tv-layout] .ak-activity-row{padding:10px}
+html[data-tv-layout] :is(.ak-activity-card,.ak-activity-card b,.of-name,.of-heading,#offlinePage .of-tabs button,.card .ctitle,#lhSub,
+  #content .chip,.of-link,#offlinePage .of-link,.of-range select,.of-btn,.of-pages button,#details .btn,#detail .btn,#detail select,
+  #offlinePage select,#offlinePage button,#settings button,#dEps .ep-play,#ak-detail-pages button,#dSeasons button,#dLines button,
+  .topbar .brand,#akActivity .ak-activity-head h2,#hhDesc,#hhMeta,#homeHero :is(.hh-play,.ak-more)){font-size:var(--tv-unit)}
+html[data-tv-layout] :is(.of-muted,.of-facts,.ctags,.card .ctag,#dMeta,.of-continue,#homeHero .hh-kicker,.of-plot,#dDesc){font-size:calc(var(--tv-unit)*.84)}
+html[data-tv-layout] :is(.lh-title,#offlinePage h1,#offlinePage h2){font-size:calc(var(--tv-unit)*1.46)}
+html[data-tv-layout] :is(#hhTitle,#dTitle,#offlinePage .of-media-title h1){font-size:calc(1.84 * var(--tv-unit));line-height:1.32;overflow-wrap:anywhere;white-space:normal}
+html[data-tv-layout] :is(#main,#offlinePage,#detail,#settings) :is(button,select){min-height:var(--tv-hit);min-width:44px;white-space:normal;overflow-wrap:anywhere}
+html[data-tv-layout] #homeHero .hh-strip{display:none}
+html[data-tv-layout] #homeHero{min-height:clamp(320px,25vw,940px)}
+html[data-tv-layout] :is(.card .ctitle,.of-name){overflow-wrap:anywhere;white-space:normal;line-height:1.42}
+html[data-tv-layout] #offlinePage .of-episodes,html[data-tv-layout] #dEps{grid-template-columns:repeat(8,minmax(0,1fr));gap:.7vw}
+html[data-tv-layout] #dEps :is(.epdl,.ep-play){height:auto;padding:.55em}
+html[data-tv-layout] #player .player-inner{
+  --edge:var(--tv-x);--button:var(--tv-hit);--drawer:calc(27vw + var(--tv-x));
+  --rate:calc(4 * var(--tv-unit));--quality:calc(4.5 * var(--tv-unit));--control-gap:.48vw
+}
+html[data-tv-layout] #player .p-top{padding-top:var(--tv-y)}
+html[data-tv-layout] #player .p-bottom{padding-bottom:var(--tv-y)}
+html[data-tv-layout] #player .p-hud{bottom:var(--tv-y)}
+html[data-tv-layout] #player .p-stage{--left:var(--tv-x);--right:var(--tv-x)}
+html[data-tv-layout] #player .panel-open .p-stage{--right:1vw}
+html[data-tv-layout] #player :is(.p-icon-btn,.p-pill,.p-epbtn,.p-menu button,.player-error button,#ak-player-pages button,#ak-player-pages select){
+  min-width:var(--tv-hit);height:auto;min-height:var(--tv-hit);font-size:var(--tv-unit);
+}
+html[data-tv-layout] #player :is(.p-pill,.p-epbtn,.p-menu button,#ak-player-pages button){padding:.4em .55em}
+html[data-tv-layout] #player :is(.p-icon-btn,.p-pill) svg{width:1.25em;height:1.25em}
+html[data-tv-layout] #player :is(.ptitle,.p-drawer-title b){font-size:calc(var(--tv-unit) * 1.28);overflow-wrap:anywhere;white-space:normal;line-height:1.35}
+html[data-tv-layout] #player :is(.pmeta,.p-time,.p-hud,.p-drawer-title span,.player-error,.p-seek-hint){font-size:var(--tv-unit)}
+html[data-tv-layout] #player .p-drawer{padding:var(--tv-y) var(--tv-x) var(--tv-y) 0}
+html[data-tv-layout] #player .p-eplist{grid-template-columns:repeat(3,minmax(0,1fr));gap:.6vw;scroll-padding-block:.8vw}
+html[data-tv-layout] #player #ak-player-pages{display:flex;flex-wrap:wrap;gap:.45vw;padding:.6vw .85vw}
+html[data-tv-layout] #player #ak-player-pages select{display:block;width:auto;min-width:25%;flex:1 1 32%;padding:.25em}
+html[data-tv-layout] #player #ak-player-pages :is(.ak-picker-trigger,.ak-picker-options){display:none}
+html[data-tv-layout] #player .p-menu{width:max-content;max-height:60vh;overflow:auto}
+html[data-tv-layout] #qualityMenu{position:fixed!important;inset:auto var(--tv-x) calc(var(--tv-y) + 2.2 * var(--tv-hit)) auto!important;
+  width:clamp(300px,26vw,1100px)!important;min-width:0!important;max-height:60vh!important;overflow:auto!important}
+html[data-tv-layout] #qualityMenu button{font-size:var(--tv-unit);height:auto;min-height:var(--tv-hit);min-width:var(--tv-hit);white-space:normal;padding:.35em .56em}
+html[data-tv-layout] #qualityMenu :is(.qitem span,.p-view-title,.p-view-prefs button){font-size:calc(.88 * var(--tv-unit))}
+#akTVPicker{background:var(--panel);color:var(--text);width:min(78vw,55em);max-height:80vh;overflow:auto;padding:1.4em;
+  font-size:var(--tv-unit);border:none;border-radius:1em}
+#akTVPicker::backdrop{background:#09080db5}
+#akTVPickerTitle{font-size:1.25em;margin:0 0 .8em}
+#akTVPickerOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8em),1fr));gap:.7em}
+#akTVPickerOptions button{background:var(--panel2);border:1px solid transparent;border-radius:.48em;min-height:var(--tv-hit);font-size:1em;
+  font-weight:600;padding:.6em;white-space:normal;overflow-wrap:anywhere}
+#akTVPickerOptions [aria-pressed=true]{color:var(--brand);background:var(--tint);border-color:var(--brand)}
+@media(max-width:1200px){
+  html[data-tv-layout] .topbar .searchbox{max-width:14vw}
+  html[data-tv-layout] :is(.grid,.of-grid){grid-template-columns:repeat(4,minmax(0,1fr))}
+  html[data-tv-layout] #player .panel-open .p-bar{flex-wrap:wrap}
+}
+@media(max-width:800px){
+  html[data-tv-layout] :is(.grid,.of-grid){grid-template-columns:repeat(2,minmax(0,1fr))}
+  html[data-tv-layout] #player .p-eplist{grid-template-columns:repeat(3,minmax(0,1fr))}
+  html[data-tv-layout] #offlinePage .of-episodes,html[data-tv-layout] #dEps{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+html[data-tv-layout] #player :is(#btnEpisodes,#btnAutoNext,#btnFull){width:auto;padding:.3em .46em;gap:.3em}
+html[data-tv-layout] #qualityMenu :is(.p-view-modes span,.p-view-scale span,.p-view-scale button,.p-view-prefs button){font-size:calc(.78 * var(--tv-unit))}
+html[data-tv-layout] #qualityMenu .p-view-modes svg{width:1.15em;height:1.15em}
+html[data-tv-layout] #player #resBadge{width:auto;min-width:4.5em;font-size:calc(.8 * var(--tv-unit))}
+html[data-tv-layout] #btnSearch{height:var(--tv-hit);width:var(--tv-hit);min-width:var(--tv-hit);font-size:var(--tv-unit)}
+html[data-tv-layout] #btnMenuSource :is(.menulbl,.source-name,span){font-size:calc(.84 * var(--tv-unit))}
+html[data-tv-layout] .topbar #menuAccount .menupanel{min-width:min(17em,65vw)}
+html[data-tv-layout] .topbar .menupanel{right:0;max-width:70vw}
+html[data-tv-layout] .topbar .menupanel button{height:auto;white-space:normal}
+html[data-tv-layout] #akActivity :is(.ak-activity-head button,.ak-activity-card strong){font-size:var(--tv-unit)}
+html[data-tv-layout] #akActivity .ak-activity-card small{font-size:calc(.86 * var(--tv-unit))}
+html[data-tv-layout] #akActivity .ak-activity-card>img{width:3.4em;height:4.5em}
+html[data-tv-layout] #akActivity .ak-activity-card{padding:.5em .7em;height:auto}
+html[data-tv-layout] :is(#main,#offlinePage,#detail,#settings,#player) select{
+  -webkit-appearance:none;appearance:none;height:auto;min-height:var(--tv-hit);
+  padding:.36em 1.5em .36em .55em;white-space:nowrap;
+  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
+  background-position:right .72em center,right .45em center;background-size:.27em .27em;background-repeat:no-repeat;
+}
+html[data-tv-layout] :is(#offlinePage .of-range select,#detail #ak-detail-range){width:auto;min-width:8.6em;max-width:100%}
+html[data-tv-layout] #player #ak-player-pages select{padding:.36em .4em;max-width:100%}
+html[data-tv-layout] #player :is(.p-time span,#pEpMeta){font-size:calc(.86 * var(--tv-unit))}
+html[data-tv-layout] #player .p-progress{min-height:var(--tv-hit)}
+html[data-tv-layout] #player .p-epbtn.downloaded .icon{width:.78em;height:.78em}
+html[data-tv-layout] :is(#offlinePage .of-tags,.dmeta-row) .dtag{font-size:calc(.8 * var(--tv-unit));height:auto}
+html[data-tv-layout] #offlinePage .of-media-extra{max-width:58vw}
+html[data-tv-layout] #offlinePage .of-media button .icon{width:1em;height:1em}
+@media(min-width:1400px){
+  html[data-tv-layout] #offlinePage .of-media{grid-template-columns:12vw minmax(0,1fr);gap:1vw 1.6vw;padding:1.6vw}
+}

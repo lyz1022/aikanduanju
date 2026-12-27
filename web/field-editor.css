@@ -1,0 +1,28 @@
+.af-editor,.af-editor *{box-sizing:border-box;min-width:0}
+.af-editor{--af-gap:12px;color:var(--text);line-height:1.55;overflow-wrap:anywhere}
+.af-editor .btn{min-height:44px;min-width:44px;height:auto;max-width:100%;white-space:normal;justify-content:center}
+.af-tabs,.af-actions,.af-compare,.af-picture{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--af-gap)}
+.af-tabs .btn[aria-pressed=true]{background:var(--panel2);color:var(--brand);border-color:currentColor}
+.af-info,.af-origin{color:var(--muted);font-size:.84em;display:block;line-height:1.55}
+.af-info{margin:.65em 0}
+.af-entry{padding:9px 0 13px;border-top:1px solid var(--line)}
+.af-line,.af-lock,.af-status{display:flex;align-items:center}
+.af-line{justify-content:space-between;gap:var(--af-gap);margin-bottom:7px;flex-wrap:wrap}
+.af-caption{flex:1 1 55%}
+.af-label{font-weight:600}
+.af-lock{min-height:44px;min-width:44px;gap:7px;cursor:pointer}
+.af-lock input,.af-select input{width:18px;height:18px;accent-color:var(--solid);flex:none;margin:0}
+.af-select{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.af-editor input.af-value,.af-editor textarea{font:inherit;width:100%;max-width:100%;min-height:44px;background:var(--panel2);color:inherit;border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+.af-editor textarea{resize:vertical}
+.af-picture{grid-template-columns:minmax(48px,22%) minmax(0,1fr);align-items:center}
+.af-picture input[type=file]{padding:6px 0;border:none;background:transparent}
+.af-picture input::file-selector-button{min-height:44px;max-width:100%;white-space:normal;color:var(--text);background:var(--panel);border:1px solid var(--line);padding:6px 9px;border-radius:8px;cursor:pointer}
+.af-picture img,.af-compare img{display:block;max-width:100%;max-height:200px;object-fit:contain;border-radius:6px}
+.af-text{white-space:pre-wrap}
+.af-cell{padding:9px;background:var(--panel2);border-radius:9px}
+.af-actions{margin-top:.6em}
+.af-actions .btn:only-child{grid-column:1/-1}
+.af-status{gap:8px;flex-wrap:wrap}
+.af-status:not(:empty){margin-top:.8em;color:var(--muted)}
+@media(max-width:440px){.af-editor{--af-gap:8px}.af-editor input.af-value,.af-editor textarea{font-size:max(16px,1em)}}

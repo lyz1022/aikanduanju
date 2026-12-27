@@ -1,0 +1,227 @@
+/* 画面完整等比显示，控件以窗口和安全区为准，不跟随视频宽高。 */
+.player{padding:0;overflow:hidden;background:#0d0d0e}
+.player-inner{
+  width:100%;height:100%;max-height:none;gap:0;--edge:clamp(14px,3vw,48px);
+  --left:max(var(--edge),env(safe-area-inset-left,0px));
+  --right:max(var(--edge),env(safe-area-inset-right,0px));
+  --button:40px;--rate:64px;--quality:72px;--control-gap:4px;
+}
+.p-backdrop{opacity:.18;filter:blur(64px) saturate(.75)}
+.p-stage{width:100%;height:100%;max-height:none;aspect-ratio:auto;border-radius:0;background:transparent}
+#video{background:transparent;object-fit:contain}
+.p-next-frame{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}
+.p-next-frame canvas{display:block;width:100%;height:100%;object-fit:contain}
+.p-top{padding:calc(20px + env(safe-area-inset-top,0px)) var(--right) 48px var(--left);
+  background:linear-gradient(#000b,transparent);pointer-events:none}
+.p-heading,.p-top-right{pointer-events:auto}
+.ptitle{font-size:clamp(16px,1.8vw,22px);font-weight:600}
+.pmeta{font-size:13px;line-height:1.55}
+.pmeta span{display:inline-block;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.p-bar button{-webkit-tap-highlight-color:transparent}
+.p-close,.p-center{background:#141416a6;border:1px solid #fff3;backdrop-filter:blur(12px)}
+/* 在读到分辨率之前保留角标空间，防止标题宽度在首帧到达时改变。 */
+#resBadge{width:58px;text-align:center;white-space:nowrap;padding-inline:3px}
+#resBadge.hidden{display:block!important;visibility:hidden}
+.p-bottom{padding:56px var(--right) calc(16px + env(safe-area-inset-bottom,0px)) var(--left);
+  background:linear-gradient(transparent,#0009 45%,#000e);pointer-events:none}
+.p-timeline,.p-bar{pointer-events:auto}
+.player-inner.ui-idle :is(.p-heading,.p-top-right,.p-timeline,.p-bar){pointer-events:none}
+.p-progress{height:26px}
+.p-track{height:3px}
+.p-played,.p-epbtn.current{background:#dc4035}
+.p-knob{opacity:1;transform:translateY(-50%) scale(.82)}
+.p-time{font-size:13px;color:#fffc;white-space:nowrap}
+#pCur{color:white}
+
+/* 给每种可变文字留足固定位置，切档、长按、连播和退出全屏都不挤动相邻按钮。 */
+.p-bar,.p-right{flex-wrap:nowrap}
+.p-bar{margin-top:0;gap:var(--control-gap)}
+.p-left,.p-right{gap:var(--control-gap)}
+.p-left,.p-right>*{flex:none}
+.p-bar .p-icon-btn,.p-pill,.p-pill.on{height:40px;min-height:40px;border:none;border-radius:8px;background:transparent;color:white}
+.p-bar .p-icon-btn{width:var(--button)}
+.p-pill{padding:0 6px;font-size:14px;font-weight:500;gap:6px;white-space:nowrap}
+.p-pill svg{width:19px;height:19px;flex:none}
+#btnRate,#btnQuality{padding-inline:0;min-width:0;font-variant-numeric:tabular-nums}
+#btnRate{width:var(--rate)}
+#btnQuality{width:var(--quality)}
+#btnEpisodes{width:72px}
+#btnAutoNext{width:88px}
+#btnFull{width:96px}
+.p-bar button:hover,.p-bar button:focus-visible{background:#fff2}
+.p-bar button:focus-visible,.p-epbtn:focus-visible{outline:2px solid white}
+#btnPlayToggle svg{width:26px;height:26px}
+#btnAutoNext.on svg{color:#ff7566}
+.p-volume{accent-color:white;padding:0;border:0}
+
+/* 选择器共用面板风格，徽标和兼容性说明可以换行。 */
+.qmenu,.p-menu,.player-error,.p-loading{background:rgb(20 20 23 / 94%);border:1px solid #ffffff26;border-radius:12px;color:white}
+.qmenu,.p-menu{padding:6px;max-height:min(55dvh,410px);color-scheme:dark}
+.qmenu{width:268px;min-width:0;max-width:calc(100vw - max(8px,env(safe-area-inset-left,0px)) - max(8px,env(safe-area-inset-right,0px)))}
+.qmenu button.qitem{min-height:40px;color:#ffffffe6;padding:8px;line-height:1.45;font-weight:500}
+.qmenu .qitem:not(.q-online)::before{content:"";flex:0 0 14px;width:14px}
+.qmenu .qitem.active:not(.q-online)::before{
+  width:6px;height:11px;flex-basis:6px;margin:0 4px 3px;
+  border:solid #ff7566;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.qmenu .qitem .qlabel,.qmenu .qitem .qbadge,.qnote{white-space:normal;overflow-wrap:anywhere}
+.qmenu .qitem .qlabel{overflow:visible;text-overflow:clip}
+.qmenu .qitem .qbadge{max-width:55%;font-size:11px}
+.qmenu .qitem.active,.p-rateopt.active{background:#ffffff18;color:#fff;border-color:transparent;opacity:1}
+.qmenu .qitem.active:disabled{opacity:1;cursor:default}
+.qmenu .qitem.q-online{margin-top:4px;border-top:1px solid #fff2;border-radius:0;justify-content:center}
+.qnote{font-size:12px;padding:8px;max-width:none}
+.p-rateopt{height:38px;font-size:13px}
+.p-rateopt.active{color:#ff9387}
+.p-menu-title{padding:6px 8px 8px;font-size:12px}
+
+/* 首帧很快就绪时无需闪烁；中央区域一次只显示一种状态。 */
+.p-loading{z-index:3;flex-direction:row;gap:8px;padding:9px 13px;
+  max-width:85%;background:#111b;animation:p-loading-in .12s .26s backwards}
+/* 已有上集画面时，只对持续等待显示加载提示。 */
+.p-next-frame ~ .p-loading{animation-delay:.85s}
+@keyframes p-loading-in{from{opacity:0}to{opacity:1}}
+.p-spinner{width:16px;height:16px;flex:none}
+.p-loading:not(.hidden) ~ .p-ui .p-center,.p-ui:has(.player-error:not(.hidden)) .p-center{visibility:hidden;pointer-events:none}
+.player-error{top:50%;bottom:auto;transform:translate(-50%,-50%);padding:16px 18px;
+  max-width:min(440px,calc(100% - var(--left) - var(--right)));font-size:14px}
+.p-error-actions .btn{white-space:normal;overflow-wrap:anywhere}
+.p-error-actions #btnPlayerRetry{background:#cf352b;color:#fff;border-color:transparent}
+.player-inner:not(.ui-idle) .p-hud,.p-hud-state{display:none}
+.p-hud{right:var(--right);bottom:calc(10px + env(safe-area-inset-bottom,0px));background:#1119;border:0;font-size:11px}
+/* 选集位于播放区外，面板滚动和视频手势互不干扰。 */
+.p-drawer{background:#171719;backdrop-filter:none;border-radius:0;color-scheme:dark;overflow:hidden}
+.p-drawer-head{flex:none}
+.p-drawer-close{width:40px;height:40px}
+.p-eplist{min-height:0;scrollbar-width:thin;scrollbar-color:#ffffff40 transparent}
+.p-drawer-head{padding:calc(16px + env(safe-area-inset-top,0px)) 18px 14px}
+.p-drawer-title b{font-size:18px}
+.p-eplist{padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));gap:9px}
+.p-epbtn{height:auto;min-height:42px;white-space:normal;overflow-wrap:anywhere;font-size:13px;color:white;border:0}
+.p-epbtn.current{background:#cd382e}
+@media(max-width:940px){
+  .p-vol{display:none}
+  .p-timeline{gap:5px}
+  .p-timeline .p-skip{display:inline-flex;background:transparent}
+  .p-timeline .p-skip:focus-visible{outline:2px solid white}
+  .p-timeline .p-time{margin-left:3px}
+  .p-pill{font-size:13px}
+}
+@media(max-width:720px){
+  .player-inner{--button:36px;--rate:52px;--quality:60px;--control-gap:0px}
+  .p-top{padding-top:calc(12px + env(safe-area-inset-top,0px));gap:8px}
+  .p-top-right{gap:5px}
+  .p-bottom{padding-bottom:calc(7px + env(safe-area-inset-bottom,0px))}
+  #btnFull,#btnAutoNext{width:var(--button);font-size:0;gap:0;padding:0}
+  .p-time,.pmeta{font-size:12px}
+  .p-ratewrap{position:relative}
+  .p-menu{left:0;right:auto;bottom:calc(100% + 12px)}
+}
+@media(max-width:470px){
+  #btnEpisodes span{display:none}
+  #btnEpisodes{width:var(--button);padding:0}
+  .p-menu{left:auto;right:-75px}
+}
+@media(max-width:360px){
+  .player-inner{--edge:9px;--button:32px;--rate:46px;--quality:52px}
+  .p-pill{font-size:12px}
+}
+@media(max-height:460px){
+  .p-top{padding-top:calc(8px + env(safe-area-inset-top,0px));padding-bottom:12px}
+  .p-bottom{padding-top:16px;padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}
+}
+
+.panel-open.ui-idle .p-hud:has(.p-hold-rate:not(.hidden)){opacity:1}
+.panel-open.ui-idle .p-drawer{cursor:auto}
+/* 平板、大屏与横屏手机并排显示。全屏时同样按左侧的剩余宽度适配。 */
+@media(min-width:700px), (min-width:560px) and (orientation:landscape){
+  .player-inner{--drawer:clamp(198px,32vw,348px)}
+  .player-inner.panel-open .p-stage{
+    width:calc(100% - var(--drawer));align-self:flex-start;--right:var(--edge)}
+  .p-drawer{inset:0 0 0 auto;width:var(--drawer);height:100%;padding-right:env(safe-area-inset-right,0px);
+    border:0;border-left:1px solid #ffffff1c;--enter-x:100%;--enter-y:0}
+  .p-eplist{grid-template-columns:repeat(auto-fill,minmax(min(84px,100%),1fr))}
+  /* 按剩余播放宽度折叠辅助按钮，保留播放、倍速、画质、选集、连播与全屏。 */
+  @media(max-width:1300px){
+    .panel-open :is(.p-vol,.p-skip){display:none}
+  }
+  @media(max-width:1010px){
+    .panel-open .p-stage{--button:36px;--rate:52px;--quality:60px;--control-gap:0px}
+    .panel-open :is(#btnFull,#btnAutoNext){width:var(--button);font-size:0;gap:0;padding:0}
+    .panel-open .p-menu{left:auto;right:-68px}
+  }
+  @media(max-width:640px){
+    .panel-open .p-stage{--edge:9px;--button:32px;--rate:46px;--quality:52px}
+  }
+  @media(max-width:780px){
+    .panel-open #btnEpisodes span{display:none}
+    .panel-open #btnEpisodes{width:var(--button);padding:0}
+    .p-eplist{padding:10px 10px calc(10px + env(safe-area-inset-bottom,0px));gap:6px;
+      grid-template-columns:repeat(2,minmax(0,1fr))}
+    .p-drawer-head{padding:calc(6px + env(safe-area-inset-top,0px)) 10px 6px}
+  }
+}
+/* 手机选集只叠加半透明底框，保持视频的尺寸、对齐和清晰度。 */
+@media(max-width:699.98px) and (orientation:portrait), (max-width:559.98px){
+  .p-drawer{inset:auto 0 0;width:100%;height:auto;max-height:min(36%,304px);
+    border:0;border-top:1px solid #ffffff30;border-radius:16px 16px 0 0;
+    background:linear-gradient(rgb(13 13 16 / 28%),rgb(13 13 16 / 45%));
+    --enter-x:0;--enter-y:100%}
+  .p-drawer-head{padding:5px 12px 3px 16px;border:0;text-shadow:0 1px 4px #0009}
+  .p-drawer-title b{font-size:16px}
+  .p-drawer-close{background:transparent}
+  .p-eplist{flex:0 1 auto;gap:8px;padding:4px max(12px,env(safe-area-inset-right,0px))
+    calc(12px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px))}
+  .p-epbtn:not(.current){background:#19191d66;box-shadow:inset 0 0 0 1px #ffffff26;text-shadow:0 1px 3px #000a}
+  .panel-open .p-bottom{visibility:hidden}
+  .panel-open .p-hud:has(.p-hold-rate:not(.hidden)){
+    display:flex;opacity:1;bottom:min(38%,320px)}
+  .panel-open .p-hud-time{display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+  .p-drawer.open{animation:p-drawer-in .2s cubic-bezier(.2,.7,.3,1)}
+  @keyframes p-drawer-in{from{transform:translate(var(--enter-x),var(--enter-y))}}
+}
+
+/* 画质和画面比例共享浮层。窄屏在画质里切换，横屏手机也不加常驻控件。 */
+#btnPicture{width:var(--button);padding:0}
+#btnPicture svg{width:22px;height:22px}
+#btnPicture[aria-expanded=true]{background:#fff2}
+.qmenu.show-picture{width:310px}
+.p-view-tabs{display:none}
+.p-view-title{font-size:14px;font-weight:600;padding:6px 5px 12px}
+#pictureMenu{padding:3px}
+#pictureMenu button,.p-view-tabs button{display:flex;align-items:center;justify-content:center;gap:4px;
+  font:inherit;font-size:13px;color:#fffd;border:none;border-radius:7px;background:transparent;
+  padding:0 3px;min-width:0;min-height:38px;line-height:1.4;-webkit-tap-highlight-color:transparent}
+.p-view-modes{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:5px;font-variant-numeric:tabular-nums}
+#pictureMenu .p-view-modes button{grid-column:span 4;background:#ffffff0e}
+#pictureMenu .p-view-modes button:nth-child(-n+4){grid-column:span 3;flex-direction:column;padding:8px 0 6px;font-size:12px}
+.p-view-modes .icon{height:21px;width:21px}
+#pictureMenu .p-view-modes [aria-current=true]{color:#ff998e;background:#ff786521;box-shadow:inset 0 0 0 1px #ff88785c}
+.p-view-scale,.p-view-prefs{display:flex;align-items:center}
+.p-view-scale{margin:7px 0 6px;padding-left:6px;color:#fffc;font-size:13px}
+.p-view-scale span:first-child{margin-right:auto}
+#pictureScale{min-width:46px;text-align:center;color:white;font-variant-numeric:tabular-nums}
+#pictureMenu .p-view-scale button{min-width:38px}
+#pictureMenu #btnPictureReset{margin-left:auto;min-width:60px}
+.p-view-scale .icon{width:16px;height:16px}
+.p-view-prefs{border-top:1px solid #fff2;padding-top:5px;justify-content:space-around}
+#pictureMenu .p-view-prefs button{flex:1}
+#pictureMenu button:disabled{color:#ffffff66;cursor:default}
+@media(hover:hover){
+  #pictureMenu button:not(:disabled):not([aria-current=true]):hover,.p-view-tabs button:hover{background:#ffffff19}
+}
+#pictureMenu button:focus-visible,.p-view-tabs button:focus-visible{outline-offset:-2px;outline:2px solid white}
+@media(max-width:699.98px),(max-height:460px){
+  #btnPicture,.p-view-title{display:none}
+  .qmenu{width:310px}
+  .p-view-tabs{display:flex;gap:4px;margin:0 3px 6px;padding-bottom:4px;border-bottom:1px solid #fff2}
+  .p-view-tabs button{flex:1;font-weight:500;color:#fff9}
+  .p-view-tabs button[aria-current=true]{color:white;background:#ffffff15}
+}
+@media(max-height:460px){
+  #pictureMenu .p-view-modes button:nth-child(-n+4){padding:0}
+  .p-view-modes .icon{display:none}
+  .p-view-scale{margin:2px 0}
+  .p-view-tabs,.p-view-prefs{padding:0;margin:0}
+}

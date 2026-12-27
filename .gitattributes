@@ -1,0 +1,8 @@
+# 来源运行时会按文件摘要确认版本。保持文件内容不受客户端换行转换影响。
+sources/builtin/*.js -text
+server/vendor/* -text
+server/sdk-playback/** -text
+web/vendor/* -text
+*.webp binary
+*.png binary
+*.jpg binary

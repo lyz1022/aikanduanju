@@ -1,0 +1,52 @@
+#tvAccountPanel[hidden],#tvAccountPanel [hidden],.ak-no-personal #tvAccountPanel,#tvAccountsNote:empty{display:none!important}
+#tvAccountsBody{margin-top:16px}
+.tv-profile,.tv-actions,#tvAccountsBody fieldset,.tv-check{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.tv-profile{padding:14px 0;gap:16px}
+.tv-profile img,#tvAccountsBody .tv-avatars img{display:block;object-fit:cover;border-radius:50%}
+.tv-profile-info{min-width:0;flex:1 1 158px;overflow-wrap:anywhere}
+#tvAccountsBody>.tv-profile{border-top:1px solid var(--line)}
+#tvAccountsBody>.btn,.tv-profile+.btn,#tvAccountsBody form>.tv-actions{margin-top:16px}
+#tvAccountsBody .tv-actions .btn{min-height:44px}
+.tv-pick{background:none;display:grid;justify-items:center;color:var(--brand);gap:6px;font-size:13px;padding:4px;border:0;cursor:pointer}
+.tv-pick img{height:72px;width:72px}
+.tv-field{display:block;font-size:14px;line-height:1.65;font-weight:500}
+.tv-field+.tv-field{margin-top:12px}
+#tvAccountsBody .tv-field input{width:100%;display:block;margin-top:4px;min-height:44px;font-size:16px}
+.tv-avatars{display:grid;grid-template-columns:repeat(auto-fit,minmax(52px,1fr));gap:14px 8px;margin:8px 0 16px;max-width:100%}
+.tv-avatars label{display:block;cursor:pointer;position:relative;justify-self:center}
+#tvAccountsBody .tv-avatars input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0}
+#tvAccountsBody .tv-avatars img{width:48px;height:48px;outline-offset:2px}
+.tv-avatars input:checked+img{outline:3px solid var(--brand)}
+.tv-avatars input:focus-visible+img{box-shadow:0 0 0 6px var(--text-strong)}
+#tvAccountsBody fieldset{border:none;gap:2px 14px;padding:0;margin:20px 0 12px 0;min-inline-size:0}
+#tvAccountsBody legend{font-weight:600;margin-bottom:6px}
+.tv-check{font-size:15px;min-height:44px;gap:6px;cursor:pointer;flex-wrap:nowrap}
+.tv-check input{width:18px;height:18px;accent-color:var(--brand);flex-shrink:0}
+@media(max-width:590px){.tv-avatars{grid-template-columns:repeat(5,minmax(0,1fr))}.tv-profile{gap:12px}.tv-actions{gap:8px}.tv-profile .tv-actions{flex-basis:100%}.tv-actions .btn{padding-inline:10px}}
+@media(max-width:330px){.tv-avatars{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+#tvAccountPanel .btn{min-width:44px;min-height:44px}
+#tvAccountPanel .update-heading{flex-wrap:nowrap;align-items:flex-start}
+#tvAccountPanel .update-heading>.btn{flex-shrink:0}
+#tvAccountPanel :is(input,button){scroll-margin-block:134px 24px}
+@media(min-width:780px){.tv-avatars{grid-template-columns:repeat(10,minmax(0,1fr));padding:6px 0}}
+
+#tvAccountsBody>.tv-list-head{justify-content:space-between;gap:10px;border-top:0;padding:0 0 12px}
+.tv-list-head strong{font-weight:600}
+#akCreateTVAccount .tv-profile{padding:0;margin-bottom:14px}
+#akCreateTVAccount .tv-pick{flex:none;max-width:100%;padding:3px;gap:4px;font-weight:600;line-height:1.4}
+#akCreateTVAccount .tv-pick img{width:64px;height:64px}
+#akCreateTVAccount .tv-public-note{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:16px}
+#akCreateTVAccount .tv-avatars{grid-template-columns:repeat(auto-fit,minmax(48px,1fr));gap:13px 10px;margin:0 0 14px;padding:6px 0}
+#akCreateTVAccount .tv-avatars img{display:block;object-fit:cover;border-radius:50%;width:46px;height:46px;outline-offset:2px}
+#akCreateTVAccount .tv-avatars input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0}
+#akCreateTVAccount .tv-avatars input:focus-visible+img{box-shadow:0 0 0 6px var(--line);outline:2px solid var(--brand)}
+#akCreateTVAccount .tv-recording{border-top:1px solid var(--line);margin-top:12px;padding-top:9px}
+#akCreateTVAccount .tv-recording label{font-size:.9375rem;font-weight:600;width:fit-content;gap:9px}
+#akCreateTVAccount .tv-recording input{margin:0;cursor:pointer;accent-color:var(--solid,var(--brand))}
+@container (max-width:36rem) {
+  #akCreateTVAccount .tv-avatars{grid-template-columns:repeat(auto-fit,minmax(46px,1fr))}
+  #akCreateTVAccount .tv-profile{gap:16px}
+  #akCreateTVAccount .tv-pick img{width:58px;height:58px}
+  #akCreateTVAccount .tv-pick{align-self:center}
+}

@@ -1,0 +1,78 @@
+/* 推荐偏好沿用设置页分组，反馈操作只在长按、右键或键盘菜单时出现。 */
+.rec-prefs [hidden], .rec-sheet [hidden], .rec-error:empty{display:none!important}
+.rec-prefs .update-heading{flex-wrap:nowrap}
+.rec-prefs .update-heading .btn{flex:none}
+.rec-prefs,.rec-sheet{font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.rec-prefs button,.rec-sheet button{cursor:pointer;min-height:38px;font-size:14px}
+.rec-prefs button:disabled,.rec-sheet button:disabled{opacity:.5;cursor:default}
+.rec-prefs :is(.rec-tabs,.rec-edit,.rec-line,.rec-profile),.rec-sheet header{
+  display:flex;align-items:center;gap:10px
+}
+.rec-tabs{margin:18px 0 14px;border-bottom:1px solid var(--line)}
+.rec-tabs button,.rec-plain,.rec-tag,.rec-sheet button{
+  border:0;background:none;color:var(--text);padding:0;line-height:1.45
+}
+.rec-tabs button{padding:4px 2px 10px;color:var(--muted);border-bottom:2px solid transparent}
+.rec-tabs button[aria-pressed=true]{border-color:var(--brand);color:var(--brand);font-weight:600}
+.rec-prefs .rec-plain{color:var(--brand);flex:none}
+.rec-prefs .rec-reset{color:var(--muted);margin-top:14px}
+.rec-prefs .rec-plain:hover{text-decoration:underline}
+.rec-profile{max-width:540px;min-height:32px;margin:3px 0;font-variant-numeric:tabular-nums}
+.rec-profile span{width:7em}
+.rec-profile small{color:var(--muted);font-size:13px;text-align:right;width:2em}
+.rec-profile progress{appearance:none;border:0;border-radius:5px;background:var(--panel2);height:6px;min-width:0;flex:1;overflow:hidden}
+.rec-profile progress::-webkit-progress-bar{background:var(--panel2)}
+.rec-profile progress::-webkit-progress-value{background:var(--brand);border-radius:5px}
+.rec-profile progress::-moz-progress-bar{background:var(--brand);border-radius:5px}
+.rec-edit{margin:14px 0 8px}
+.rec-edit .btn{margin-left:auto;padding:8px 20px}
+.rec-grid{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px;max-height:42vh;overflow:auto;overscroll-behavior:contain;padding:3px}
+.rec-grid .rec-tag,.rec-edit .rec-tag{
+  border:1px solid var(--line);border-radius:8px;padding:6px 12px;background:var(--panel)
+}
+/* 预留加减图标宽度，选中时题材不重新换行。 */
+.rec-grid .rec-tag:not(.rec-picked){padding-inline:21px}
+.rec-tag[aria-pressed=true]{background:var(--tint);color:var(--brand);border-color:var(--brand)}
+.rec-tag .icon{width:15px;height:15px;margin-right:3px;vertical-align:-2px}
+.rec-feedback{max-height:46vh;overflow:auto;overscroll-behavior:contain}
+.rec-line{padding:10px 0;justify-content:space-between}
+.rec-line+.rec-line{border-top:1px solid var(--line)}
+.rec-line small{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+.rec-error{font-size:14px;color:var(--danger2-text);margin:10px 0 0}
+.rec-bound,.rec-bound img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.rec-sheet{
+  width:min(406px,92vw);max-width:92vw;max-height:86vh;max-height:86dvh;overflow:auto;overscroll-behavior:contain;
+  padding:16px 20px 12px;border-radius:16px;border:1px solid var(--line);color:var(--text);background:var(--panel);
+  box-shadow:0 12px 45px #14080320;margin:auto
+}
+.rec-sheet::backdrop{background:#140e0b55;backdrop-filter:blur(3px)}
+body:has(.rec-sheet[open]){overflow:hidden}
+.rec-sheet header{justify-content:space-between}
+.rec-sheet h2{font-size:17px;line-height:1.5;color:var(--text-strong);margin:0}
+.rec-sheet header button{color:var(--muted);flex:0 0 36px;display:grid;place-items:center}
+.rec-sheet .icon{width:18px;height:18px}
+.rec-why{color:var(--muted);padding-bottom:14px;border-bottom:1px solid var(--line);margin:6px 0}
+.rec-why summary{cursor:pointer;color:var(--text);font-weight:550}
+.rec-why p{margin:6px 0 0}
+.rec-scores{font-size:13px;font-variant-numeric:tabular-nums}
+.rec-sheet .rec-option small{margin-left:auto;color:var(--muted);font-size:13px;text-align:right}
+.rec-lower summary{display:flex;align-items:center;gap:12px;min-height:46px;cursor:pointer;list-style:none;font-size:15px}
+.rec-lower summary::-webkit-details-marker{display:none}
+.rec-lower summary .icon{color:var(--muted);flex:none}
+.rec-lower summary .icon:last-child{margin-left:auto}
+.rec-lower[open] summary .icon:last-child{transform:rotate(180deg)}
+.rec-lower p{margin:0 0 8px;color:var(--muted);font-size:13px}
+.rec-choices{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:10px}
+.rec-choices .rec-tag{color:var(--text);padding:6px 14px;border:1px solid var(--line);border-radius:8px}
+.rec-choices .rec-tag:is(:hover,:focus-visible){color:var(--brand);background:var(--tint);border-color:currentColor}
+.rec-sheet .rec-option{width:100%;min-height:46px;display:flex;text-align:left;align-items:center;gap:12px;font-size:15px}
+.rec-sheet .rec-option .icon{flex:none;color:var(--muted)}
+.rec-sheet .rec-option:hover,.rec-sheet .rec-option:focus-visible{color:var(--brand)}
+.rec-sheet .rec-undo{border-top:1px solid var(--line);color:var(--muted);font-size:13px;margin-top:6px}
+@media(max-width:480px){
+  .rec-prefs .hint{font-size:13px}
+  .rec-prefs .rec-tabs{justify-content:space-between;gap:4px}
+  .rec-grid .rec-tag,.rec-edit .rec-tag{padding:6px 9px}
+  .rec-grid .rec-tag:not(.rec-picked){padding-inline:18px}
+  .rec-sheet{padding:12px 16px}
+}

@@ -1,0 +1,267 @@
+/* 片库沿用首页的内容边界和排版。文件操作按用途分栏，窄屏按阅读顺序堆叠。 */
+#offlinePage{padding:30px 0 64px}
+#offlinePage .of-watch-title h1,#offlinePage .of-storage h1{font-size:28px;font-weight:680;line-height:1.4}
+#offlinePage .of-tools{gap:14px;margin-bottom:20px}
+#offlinePage .of-tools>.of-actions:first-child{flex-direction:row;align-items:center;gap:10px}
+#offlinePage .of-tools>.of-actions:last-child{margin-left:auto;gap:7px}
+#offlinePage .of-space{font-size:14px;gap:3px;color:var(--muted);min-height:36px}
+#offlinePage .of-edit{padding:7px 15px;border-radius:9px}
+#offlinePage .of-refine{display:flex;gap:12px;align-items:flex-start;margin-bottom:24px}
+#offlinePage .of-genres{margin:0;flex:1}
+#offlinePage .channel-label{display:none}
+#offlinePage .of-genres .chips{gap:5px;overflow:auto;scrollbar-width:none}
+#offlinePage .of-genres .chip{border-radius:22px;padding:6px 14px;min-height:34px;color:var(--muted)}
+#offlinePage .of-genres .chip.active,#offlinePage .of-genres .chip:hover{color:var(--brand)}
+#offlinePage .of-genres .channel-toggle{white-space:nowrap;margin:0;padding:0 10px;font-size:14px}
+#offlinePage .of-genres .chips:has([aria-expanded=false]){flex-wrap:nowrap}
+#offlinePage .of-refine .of-filters{margin-left:auto;flex:0 0 auto;gap:19px;font-size:14px;color:var(--muted)}
+#offlinePage .of-filters .of-link,#offlinePage .of-sort{min-height:36px;gap:5px;align-items:center;display:flex}
+#offlinePage .of-filters .of-recommend{white-space:nowrap}
+#offlinePage .of-filters .of-recommend[aria-expanded=true]{color:var(--brand)}
+#offlinePage .of-filters .icon{width:16px;height:16px}
+#offlinePage .of-sort{position:relative}
+#offlinePage .of-sort .icon{position:absolute;pointer-events:none;left:0}
+#offlinePage .of-sort select{appearance:none;background:transparent;padding:0 0 0 20px;cursor:pointer;border:none;color:inherit;font-size:inherit}
+#offlinePage .of-attention svg,#offlinePage .of-attention[aria-pressed=true],#offlinePage .of-space:hover{color:var(--brand)}
+#offlinePage .of-batch{justify-content:space-between;margin:10px 0 22px;border:1px solid var(--line);padding:8px 14px;border-radius:10px;font-size:14px}
+#offlinePage .of-batch .of-link{color:var(--brand)}
+#offlinePage .of-grid,#offlinePage .of-related .grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));--of-row-space:26px;gap:var(--of-row-space) clamp(14px,1.52vw,24px)}
+#offlinePage .of-grid.compact,#offlinePage .of-related .grid.compact{grid-template-columns:repeat(8,minmax(0,1fr))}
+.of-grid article{position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;align-items:start}
+.of-grid article>.of-actions,.of-grid .of-extra{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:3px}
+.of-grid .of-name-end{display:inline-block;white-space:nowrap}
+@supports not (grid-template-rows:subgrid){
+  /* 较早的浏览器为季集数和续看各留一行，窄卡片可自然长高。 */
+  .of-grid article>.of-actions{grid-template-rows:repeat(2,minmax(1.6em,auto));font-size:13px}
+  @media(max-width:609px){.of-grid article>.of-actions{font-size:12px}}
+  @media(max-width:460px){.of-grid .compact article>.of-actions,.of-grid.compact article>.of-actions{grid-template-rows:minmax(1.6em,auto) minmax(3.2em,auto)}}
+  @media(max-width:380px){.of-grid .compact article>.of-actions,.of-grid.compact article>.of-actions{grid-template-rows:repeat(2,minmax(3.2em,auto))}}
+}
+@supports(grid-template-rows:subgrid){
+  /* 同排共用海报、片名、季集数和续看四行。留白只加在整张卡片下。 */
+  #offlinePage .of-grid,#offlinePage .of-related .grid{row-gap:0}
+  .of-grid article{grid-row:span 4;grid-template-rows:subgrid;row-gap:0;margin-bottom:var(--of-row-space)}
+  .of-grid article>.of-actions{grid-row:span 2;grid-template-rows:subgrid;row-gap:0}
+  .of-grid .of-facts+*{margin-top:3px}
+}
+.of-grid .of-cover{border-radius:12px}
+.of-grid .of-cover-label{padding:10px;background:transparent}
+.of-grid .of-cover-label svg.icon{box-sizing:border-box;background:#16131070;color:white;border:1px solid #ffffff75;width:24px;height:24px;padding:5px;backdrop-filter:blur(5px)}
+.of-grid .of-play-caption,.of-grid .of-sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.of-grid .of-facts,.of-grid .of-continue{width:100%}
+.of-grid .of-continue{color:var(--brand);overflow-wrap:anywhere}
+.of-grid .of-facts{gap:0;color:var(--muted);font-size:13px}
+.of-grid .of-facts span+span:before{content:' · ';white-space:pre}
+.of-grid .of-flag{position:absolute;left:8px;top:8px;color:white;background:#171411c7;border:1px solid #ffffff30;border-radius:7px;font-size:12px;padding:4px 8px;backdrop-filter:blur(8px);max-width:calc(100% - 16px)}
+.of-grid .of-name{display:inline;overflow-wrap:anywhere}
+/* 新季排期在题名前，末字仍留给原有的文件异常提示。 */
+.of-grid .of-season-signal{
+  display:inline-block;margin-right:.42em;padding:.11em .34em;vertical-align:.09em;
+  font-size:clamp(11px,.74em,13px);line-height:1.35;font-weight:550;border-radius:4px;
+  color:var(--muted);background:var(--panel2);white-space:nowrap
+}
+.of-grid .of-season-signal.is-live{color:var(--brand);background:var(--tint)}
+@media(max-width:355px){
+  .of-grid .of-season-signal{margin-right:3px;padding-inline:2px}
+}
+.of-badge{display:inline-flex;vertical-align:middle;margin-inline-start:.3em;line-height:1}
+.of-badge svg.icon{color:#cb801e;width:.95em;height:.95em;stroke-width:2.2}
+.of-issues{display:grid;gap:4px;margin-bottom:12px}
+.of-issues button{justify-content:space-between;width:100%;font-size:13px;color:var(--muted);padding:8px 12px;border-radius:8px;background:var(--panel2)}
+.of-issues button span{display:inline-flex;align-items:center;white-space:nowrap;color:var(--brand)}
+.of-issues .icon{width:14px;height:14px}
+.of-source-note{margin:0 0 14px;padding:12px 14px;border-radius:10px;background:var(--panel2);line-height:1.6}
+.of-source-note .of-note{margin:4px 0}
+.of-source-note .of-muted{display:block}
+.of-track{position:absolute;bottom:0;left:0;right:0;background:#ffffff44;height:3px}
+.of-track i{display:block;background:var(--solid);height:100%}
+.of-empty .btn{display:flex;margin:14px auto}
+.of-filtergroup{margin-bottom:22px}
+.of-filtergroup h3{font-size:14px;margin-bottom:10px}
+.of-options{display:flex;flex-wrap:wrap;gap:8px}
+.of-options button{border-radius:18px;min-height:36px;padding:6px 15px}
+.of-filtergroup+.of-actions{justify-content:flex-end}
+#offlinePage .detail-crumb{margin:18px 0;min-height:36px;padding:0}
+#offlinePage .detail-crumb-text{display:none}
+#offlinePage .back{background:none;border:none;padding:0;font-size:14px}
+#offlinePage .of-media{background:var(--panel2);border:0;box-shadow:none;min-height:0;border-radius:16px;grid-template-columns:clamp(176px,16vw,222px) minmax(0,1fr);padding:clamp(20px,2.25vw,34px);gap:16px clamp(25px,3vw,46px)}
+#offlinePage .of-media>.d-backdrop,#offlinePage .of-media>.d-shade{display:none}
+#offlinePage .of-media .of-poster{border-radius:12px}
+#offlinePage .of-media-extra .btn{border-radius:10px}
+#offlinePage .of-media-title h1{font-size:clamp(24px,2.4vw,36px)}
+#offlinePage .of-choices{margin:18px 0 22px;gap:9px}
+#offlinePage .of-choices button{border-radius:9px;gap:6px;padding:7px 13px}
+#offlinePage .of-choices .of-upcoming{border-style:dashed;max-width:100%;min-height:44px}
+.of-upcoming .of-muted{min-width:0;white-space:normal;line-height:1.4}
+.of-upcoming .of-check-action{color:var(--brand);font-size:13px}
+.of-upcoming span:not(.of-muted){flex:none;white-space:nowrap}
+#offlinePage .of-upcoming:disabled{opacity:1;color:var(--muted)}
+#offlinePage .of-upcoming[aria-busy=true]{cursor:progress}
+#offlinePage .of-choices [aria-pressed=true]{background:var(--tint);border-color:color-mix(in srgb,var(--brand) 35%,transparent);color:var(--brand)}
+#offlinePage .of-choices [aria-pressed=true] span{color:inherit}
+#offlinePage .of-tabs{scroll-margin-top:calc(var(--ak-head,var(--nav-height)) + 12px);border:0}
+#offlinePage .of-tabs button[aria-pressed=true]{box-shadow:none}
+#offlinePage .of-tabs button[aria-pressed=true]:after{content:"";position:absolute;height:3px;width:24px;left:calc(50% - 12px);bottom:0;background:var(--solid);border-radius:3px}
+#offlinePage [data-tab]:not([data-tab=info]) .of-media{display:flex;align-items:center;background:none;border:none;border-bottom:1px solid var(--line);border-radius:0;padding:0 0 18px;gap:16px}
+#offlinePage [data-tab]:not([data-tab=info]) .of-media .of-poster{width:64px;flex:none;border-radius:7px;box-shadow:none}
+#offlinePage [data-tab]:not([data-tab=info]) .of-media h1{font-size:21px}
+#offlinePage [data-tab]:not([data-tab=info]) :is(.of-media-extra,.of-tags){display:none}
+.of-filearea{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px clamp(24px,4vw,70px)}
+.of-filearea>.of-line,.of-filecolumn:only-child{grid-column:1/-1}
+.of-archive-protection,.of-archive-protection+.of-filecolumn:last-child{grid-column:1/-1}
+.of-archive-protection{display:flex;gap:9px;align-items:flex-start;padding:11px 14px;border-radius:10px;
+  background:var(--warn-bg);color:var(--warn-text);font-size:13px;line-height:1.6}
+.of-archive-protection .icon{width:16px;height:16px;margin-top:3px}
+.of-archive-protection strong{font-size:14px}
+.of-filecolumn h3{display:flex;align-items:center;gap:9px;font-size:16px;padding:12px 0 15px;color:var(--muted);margin:0;border-bottom:1px solid var(--line)}
+.of-filecolumn .of-line .btn{min-width:91px;min-height:38px;padding:0 12px;justify-content:center}
+.of-filecolumn .of-line strong{font-size:15px}
+.of-filecolumn .of-actions{gap:9px}
+.of-order-files li>div+div{color:var(--brand)}
+.of-meter{display:flex;height:8px;gap:2px;border-radius:8px;overflow:hidden;margin:10px 0 15px}
+.of-meter i{min-width:0}
+.of-storage .of-line .of-thumb{width:44px;height:58px}
+.of-storage .of-library-tools .btn{background:var(--panel2);border-color:transparent;border-radius:9px;min-height:43px}
+.of-dialog::backdrop{backdrop-filter:blur(5px);background:#110c0a54}
+@media(max-width:1129px){
+ #offlinePage .of-grid,#offlinePage .of-related .grid{grid-template-columns:repeat(5,minmax(0,1fr))}
+ #offlinePage .of-grid.compact,#offlinePage .of-related .grid.compact{grid-template-columns:repeat(6,minmax(0,1fr))}
+ #offlinePage .of-genres .chip{padding-inline:11px}
+}
+@media(max-width:879px){
+ #offlinePage .of-grid,#offlinePage .of-related .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #offlinePage .of-grid.compact,#offlinePage .of-related .grid.compact{grid-template-columns:repeat(5,minmax(0,1fr))}
+ #offlinePage .of-refine{flex-direction:column;gap:9px;margin-bottom:17px}
+ #offlinePage .of-genres{order:2;width:100%}
+ #offlinePage .of-refine .of-filters{margin:0}
+ #offlinePage .of-tools{margin-bottom:8px}
+ #offlinePage .of-watch-title h1,#offlinePage .of-storage h1{font-size:24px}
+}
+@media(max-width:780px){.of-filearea{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:680px){
+ #offlinePage .of-media{background:none;padding:0;gap:14px;grid-template-columns:clamp(91px,25vw,127px) minmax(0,1fr)}
+ #offlinePage .of-media-title h1{font-size:20px}
+ #offlinePage .of-media>.of-poster{border-radius:8px}
+ #offlinePage .of-local-seasons{display:flex;gap:inherit;max-width:100%;overflow-x:auto;scrollbar-width:none}
+ #offlinePage .of-choices button{flex:none}
+ #offlinePage .of-choices .of-upcoming{padding-inline:9px}
+ #offlinePage .of-upcoming .of-muted{text-wrap:balance}
+ .of-filecolumn .of-line strong{font-size:14px}
+}
+@media(max-width:609px){
+ #offlinePage{padding-top:17px}
+ #offlinePage .of-tools{gap:5px}
+ #offlinePage .of-tools>.of-actions:first-child{gap:4px}
+ #offlinePage .of-watch-title h1,#offlinePage .of-storage h1{font-size:21px}
+ #offlinePage .of-space{font-size:12px;gap:0}
+ #offlinePage .of-tools .of-edit{background:none;border:none;padding:0;font-size:13px;gap:3px}
+ #offlinePage .of-tools [title="切换海报密度"]{display:none}
+ #offlinePage .of-tools>.of-actions:last-child{gap:2px}
+ #offlinePage .of-tools .of-icon,#offlinePage .of-visibility{width:28px}
+ #offlinePage .of-refine .of-filters{width:100%;justify-content:space-between;font-size:13px;gap:4px}
+ #offlinePage .of-grid,#offlinePage .of-related .grid{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:11px;--of-row-space:18px}
+ #offlinePage .of-grid.compact,#offlinePage .of-related .grid.compact{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #offlinePage .of-name{font-size:14px}
+ #offlinePage .of-genres .chip{font-size:13px}
+ .of-grid .of-facts{font-size:12px}
+ .of-grid .of-flag{left:5px;top:5px;font-size:11px;padding:3px 6px}
+ .of-grid .of-cover{border-radius:9px}
+ .of-grid .of-cover-label{padding:7px}
+}
+@media(max-width:400px){
+ #offlinePage .of-edit .icon{display:none}
+ #offlinePage .of-space{font-size:11px}
+ #offlinePage .of-tools{gap:1px}
+ #offlinePage .of-tools>.of-actions:first-child{gap:1px}
+}
+#offlinePage .of-genres .chip,#offlinePage .of-genres .channel-toggle{flex:none;white-space:nowrap}
+#offlinePage .of-genres .chips:has([aria-expanded=false]){overflow-x:auto}
+@media(max-width:609px){
+ #offlinePage .of-grid .of-facts{gap:0;letter-spacing:-.1px}
+ #offlinePage .of-genres .chip{padding-inline:10px}
+ #offlinePage .of-tools>.of-actions:first-child{column-gap:5px}
+ #offlinePage .of-grid :is(.of-facts,.of-continue){font-size:12px}
+}
+.of-dialog .of-line input[type=checkbox]{accent-color:var(--solid);width:18px;height:18px;flex:none}
+@media(max-width:355px){
+ /* 极窄屏保留部数、空间入口和完整触控区，避免批量管理被挤到下一行。 */
+ #offlinePage .of-tools:has(.of-visibility) .of-space :is(.icon,.of-space-bytes){display:none}
+ #offlinePage .of-tools:has(.of-visibility)>.of-actions:first-child{column-gap:3px}
+}
+/* 窄屏保留部数和已选筛选数，文字已说明功能时让装饰图标让出空间。 */
+@media(max-width:360px){
+ #offlinePage .of-refine .of-filters>.of-link:not(.of-attention) .icon{display:none}
+ #offlinePage .of-refine .of-filters .of-link,#offlinePage .of-sort{min-height:44px}
+}
+
+/* 新季按北京时间分组。月览只辅助选择具体日，月份或未公布的预约始终有列表入口。 */
+#offlinePage .of-calendar-toggle{min-width:44px;min-height:44px;justify-content:center;gap:5px;padding:0 9px;border-radius:9px}
+#offlinePage .of-calendar-toggle:hover,#offlinePage .of-calendar-toggle[title="海报视图"]{color:var(--brand);background:var(--tint)}
+#offlinePage .of-calendar-toggle[title="海报视图"]+.of-icon{width:44px;height:44px}
+#offlinePage .of-located,.of-calendar button:focus-visible,.of-calendar-toggle:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.of-calendar{border-top:1px solid var(--line);padding-top:18px}
+.of-calendar h2,.of-calendar h3{margin:0;line-height:1.5}
+.of-calendar h2{font-size:20px}
+.of-calendar h3{font-size:16px}
+.of-calendar button{min-height:44px;min-width:44px}
+.of-calendar-filters{display:flex;flex-wrap:wrap;gap:4px;margin:14px 0 24px}
+.of-calendar-filters .of-chip{padding:6px 14px;border-radius:24px;background:transparent;font-size:14px;justify-content:center}
+.of-calendar-filters .of-chip[aria-pressed=true]{background:var(--tint)}
+.of-calendar-body{display:grid;grid-template-columns:minmax(320px,33%) minmax(0,1fr);gap:clamp(26px,4vw,72px);align-items:start}
+.of-month{position:sticky;top:calc(var(--ak-head,var(--nav-height)) + 16px)}
+.of-month>.of-row{margin-bottom:10px}
+.of-month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;gap:3px 0}
+.of-month-grid>.of-muted{padding-block:5px 10px}
+.of-month-grid .of-link{position:relative;flex-direction:column;align-items:center;justify-content:center;gap:0;
+  min-height:54px;color:var(--text-strong);font-weight:600;border-radius:10px;line-height:1.4}
+.of-month-grid .of-link:disabled{color:var(--muted);cursor:default;opacity:.65;font-weight:400}
+.of-month-grid .of-link[aria-current=date]{box-shadow:inset 0 0 0 1px var(--brand)}
+.of-month-grid .of-link:is(:hover:not(:disabled),[aria-pressed=true]){background:var(--tint);color:var(--brand)}
+.of-month-grid small{font-weight:500;color:var(--brand);font-size:12px;white-space:normal}
+.of-agenda{min-width:0;container-type:inline-size}
+.of-agenda>.of-row{color:var(--brand)}
+.of-agenda-group{display:grid;grid-template-columns:max(100px,5.4em) minmax(0,1fr);column-gap:14px;border-top:1px solid var(--line)}
+.of-agenda-group:last-child{border-bottom:1px solid var(--line)}
+.of-agenda-day{padding-block:18px;font-weight:600}
+.of-agenda-day .of-muted{display:block;margin-top:2px;font-weight:400}
+.of-agenda-day[aria-current],.of-agenda-day[aria-current] .of-muted{color:var(--brand)}
+.of-agenda-row{grid-column:2;display:grid;grid-template-columns:minmax(0,1fr) 20px;
+  grid-template-rows:auto auto;gap:4px 8px;padding:16px 4px 16px 0;align-self:start}
+.of-agenda-row+.of-agenda-row{border-top:1px dashed var(--line)}
+.of-agenda-row .icon{grid-row:1/-1;grid-column:2;color:var(--muted);width:17px}
+.of-agenda-title{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;line-height:1.55}
+.of-agenda-title strong{font-size:16px;font-weight:600}
+.of-agenda-title>span{color:var(--muted);font-size:13px}
+@media(max-width:899px){
+  .of-calendar-body{display:block}
+  .of-month{display:none}
+  .of-calendar-filters{margin:10px 0 16px}
+}
+@media(max-width:609px){
+  #offlinePage .of-calendar-toggle{padding:0}
+  #offlinePage .of-calendar-toggle[title="新季日历"] span{display:none}
+  .of-calendar{padding-top:14px}
+  .of-calendar h2{font-size:18px}
+  .of-calendar-filters{gap:2px}
+  .of-calendar-filters .of-chip{padding-inline:10px;font-size:13px}
+  .of-agenda-group{grid-template-columns:70px minmax(0,1fr);column-gap:8px}
+  .of-agenda-day{font-size:14px;padding-block:15px}
+  .of-agenda-row{padding-block:13px;gap:4px}
+  .of-agenda-title{gap:2px 7px}
+  .of-agenda-title strong{font-size:15px}
+  .of-agenda-title>span{font-size:12px}
+}
+@media(max-width:400px){
+  #offlinePage .of-tools:has(.of-calendar-toggle[title="新季日历"]) .of-space-bytes{display:none}
+}
+@container(max-width:18em){
+  .of-agenda-group{display:block}
+  .of-agenda-day{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding-bottom:0}
+  .of-agenda-row{width:100%}
+}
+.of-request{display:grid;grid-template-columns:minmax(0,1fr) minmax(5.2em,.28fr);gap:14px 10px;align-items:end;margin:16px 0}
+.of-request label{display:grid;gap:6px;font-size:.9rem;min-width:0}
+.of-request input{width:100%;min-width:0;min-height:44px;font-size:1rem}
+.of-request .btn{grid-column:1/-1;min-height:44px}
+.of-request-list .of-desc{overflow-wrap:anywhere}
+#offlinePage .of-ask{color:var(--brand);min-height:44px}

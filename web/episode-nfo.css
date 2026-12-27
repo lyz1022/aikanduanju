@@ -1,0 +1,14 @@
+.ak-ep-nfo{display:grid;gap:12px;min-width:0;color:var(--text)}
+.ak-ep-nfo :where(div,details,h3,pre,label,p,input){min-width:0;overflow-wrap:anywhere}
+.ak-ep-nfo :is(h3,p){margin:0;line-height:1.55}
+.ak-ep-nfo :is(h3,strong){font-size:15px}
+.ak-ep-nfo :is(pre,.ak-ep-list){font-size:13px;line-height:1.6;padding:12px;white-space:pre-wrap;max-height:32vh;overflow:auto;background:var(--panel2);border-radius:12px}
+.ak-ep-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
+.ak-ep-row:has(>button:only-child){justify-content:flex-end}
+.ak-ep-rule{border-top:1px solid var(--line);padding-top:14px}
+.ak-ep-nfo summary{min-height:44px;padding:11px 0;font-size:14px;line-height:1.6;cursor:pointer;border-top:1px solid var(--line)}
+.ak-ep-nfo input{display:block;width:100%;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:16px;background:var(--panel);color:inherit}
+.of-dialog .ak-ep-nfo :is(button,input){min-height:44px;max-width:100%;white-space:normal;line-height:1.45}
+.ak-ep-nfo :focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.ak-ep-success{color:var(--brand)}
+@media(max-width:500px){.ak-ep-nfo button:only-child{width:100%}}

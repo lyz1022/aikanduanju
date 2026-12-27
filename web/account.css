@@ -1,0 +1,137 @@
+/* 个人账号与站点访问口令分别管理，沿用片库的按钮、色彩和字体。 */
+#menuAccount .menupanel{min-width:194px}
+#menuAccount #btnAccessToken{border-top:1px solid var(--line);margin-top:4px;border-radius:0;padding-top:12px}
+#menuAccount .menuitem:disabled{cursor:default;color:var(--muted)}
+.account-dialog .modal-box{width:min(408px,100%);overflow-y:auto}
+.account-dialog .hint{font-size:13px;margin:8px 0;line-height:1.7;color:var(--muted)}
+.account-dialog .lbl{font-weight:550;color:var(--text);margin:16px 0 6px;font-size:14px}
+.account-dialog .input{min-height:42px;background:var(--bg);font-size:15px}
+.account-dialog .input::placeholder{font-size:13px;color:var(--muted)}
+.account-dialog .modal-actions{margin-top:20px}
+.account-dialog .modal-actions .btn{min-height:40px}
+.account-dialog .modal-actions .btn[type="submit"]{flex:auto}
+.account-dialog .impmsg:empty{display:none}
+.account-links{display:flex;gap:6px 16px;justify-content:space-between;align-items:center;flex-wrap:wrap;
+  margin-top:16px;padding-top:10px;border-top:1px solid var(--line)}
+.account-links button{display:inline-flex;align-items:center;min-height:32px;border:0;background:none;
+  padding:0;font-size:13px;color:var(--muted)}
+.account-links button:hover,.account-links button:focus-visible{color:var(--brand)}
+.account-dialog button:disabled{opacity:.65;cursor:wait}
+#gateForm #btnGateClear{margin-right:auto}
+@media(max-width:680px){
+  #menuAccount .menupanel{min-width:0}
+  .account-dialog .input{font-size:16px}
+  #gateForm #btnGateClear{flex-basis:100%}
+}
+
+
+/* 第三版原型的移动个人中心：独立于快捷历史及数据源切换面板。 */
+#mobileProfile{
+  margin:auto;border:0;padding:0;border-radius:19px;background:var(--bg);color:var(--text);
+  width:min(500px,94vw);max-height:90vh;max-height:90dvh;box-shadow:0 30px 120px #1c120c26
+}
+#mobileProfile[open]{display:flex;flex-direction:column}
+#mobileProfile::backdrop{background:#17121166;backdrop-filter:blur(3px)}
+body:has(#mobileProfile[open]){overflow:hidden}
+.mp-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px}
+.mp-head h2{font-size:18px;margin:0;color:var(--text-strong)}
+#mobileProfile button{border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+#mobileProfile button:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+#mobileProfile #btnMobileMenuClose{display:grid;place-items:center;width:36px;height:36px;padding:0;border-radius:50%;background:var(--panel2);color:var(--muted)}
+#mobileProfile .icon{width:16px;height:16px;flex:none}
+.mp-body{padding:0 18px 18px;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#mobileProfile .mp-identity,#mobileProfile .mp-grid button,#mobileProfile .mp-account-actions button{
+  width:100%;min-height:50px;display:flex;align-items:center;text-align:left;padding:12px 0;
+  border-bottom:1px solid var(--line);gap:6px;font-size:13px
+}
+#mobileProfile .mp-identity{gap:12px;margin:0}
+.mp-avatar{
+  width:46px;height:46px;border-radius:50%;flex:none;position:relative;overflow:hidden;
+  background:radial-gradient(circle at 63% 37%,#b34830 0 16%,transparent 17%),linear-gradient(#f9e9ce,#ffcd94)
+}
+.mp-avatar::before,.mp-avatar::after{content:'';position:absolute;inset:0}
+.mp-avatar::before{background:#ca7b54;clip-path:polygon(0 56%,22% 41%,71% 74%,100% 76%,100% 100%,0 100%)}
+.mp-avatar::after{background:#623629;clip-path:polygon(0 87%,29% 68%,40% 72%,76% 51%,100% 64%,100% 100%,0 100%)}
+.mp-who{min-width:0}
+.mp-identity b{font-size:17px;overflow-wrap:anywhere}
+.mp-identity small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.mp-chevron{margin-left:auto;color:var(--muted)}
+.mp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 15px;margin:5px 0}
+.mp-grid button span{min-width:0}
+.mp-foot{display:flex;align-items:center;gap:10px;justify-content:space-between;margin-top:10px;color:var(--muted);font-size:12px}
+#mobileProfile .mp-foot button{padding:0;min-height:36px}
+#mobileProfile .mp-foot small{font-size:12px;margin-left:auto}
+#mobileProfile :is(.mp-identity,.mp-grid button,.mp-account-actions button,.mp-foot button):hover{color:var(--brand)}
+@media(max-width:367px){
+  #mobileProfile .mp-grid button{gap:4px;font-size:12.5px}
+}
+
+/* 只更换图片层。收件箱红点和顶栏按钮的悬停、键盘焦点各自独立。 */
+.ap-thumb{width:100%;height:100%;object-fit:cover;display:block;border-radius:50%;pointer-events:none}
+.topbar :is(#btnMenuAccount,#btnMobileMenu)>.ap-thumb,#mpAccount .ap-thumb{position:absolute;inset:0;z-index:1}
+.topbar :is(#btnMenuAccount,#btnMobileMenu) [data-inbox-dot]{z-index:2}
+#menuAccount #btnAccount.ap-profile{color:var(--text);order:-1;gap:10px;padding:10px}
+#btnAccount.ap-profile .ap-thumb{width:38px;height:38px;flex:none}
+#btnAccount.ap-profile span{min-width:0;max-width:10em;white-space:normal;overflow-wrap:anywhere}
+#btnAccount.ap-profile b{font-size:15px;font-weight:600}
+#btnAccount.ap-profile small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+#btnAccount.ap-profile .icon{margin-left:auto;color:var(--muted)}
+#btnAccount.ap-profile:hover small{color:var(--brand)}
+#akPasswordSettings :is(.ap-user,.ap-actions),.ap-identity{display:flex;align-items:center;gap:12px;min-width:0}
+#akPasswordSettings .ap-actions{flex-wrap:wrap;gap:8px}
+#akPasswordSettings .ap-actions[hidden],#akPasswordSettings button[hidden],#mobileProfile #mpAvatarEdit[hidden]{display:none}
+#apSettingsImage,#mobileProfile #mpAvatarEdit{border-radius:50%;flex:none;position:relative;width:50px;height:50px;padding:0;cursor:pointer;border:0;background:none}
+#apSettingsImage:hover,#mobileProfile #mpAvatarEdit:hover{box-shadow:0 0 0 3px var(--tint)}
+#mobileProfile #mpAvatarEdit .icon{
+  position:absolute;bottom:0;right:-1px;color:#fff;background:var(--solid);width:19px;height:19px;
+  border-radius:50%;padding:4px;box-shadow:0 0 0 2px var(--bg);stroke:currentColor;fill:none;stroke-width:2
+}
+.ap-identity{border-bottom:1px solid var(--line)}
+#mobileProfile #mpIdentity{min-width:0;border-bottom:none;min-height:72px}
+#mpAvatarEdit:not([hidden])+#mpIdentity>.mp-avatar{display:none}
+body:has(#profileAvatarDialog[open]){overflow:hidden}
+#profileAvatarDialog{
+  width:min(510px,94vw);max-width:calc(100% - 16px);border:0;border-radius:20px;margin:auto;padding:0;
+  color:var(--text);background:var(--panel);box-shadow:0 24px 96px #20120b35;overflow:hidden
+}
+#profileAvatarDialog[open]{display:flex;flex-direction:column}
+#profileAvatarDialog::backdrop{background:#17121166;backdrop-filter:blur(3px)}
+#profileAvatarForm{
+  --ap-edge:clamp(15px,4vw,24px);
+  max-height:90vh;max-height:90dvh;min-height:0;display:flex;flex-direction:column
+}
+#profileAvatarForm :is(header,footer){
+  padding:12px var(--ap-edge);display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none
+}
+#profileAvatarForm h2{margin:0;font-size:19px;color:var(--text-strong)}
+#apClose{display:grid;place-items:center;margin-right:-8px;width:44px;height:44px;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+#apClose:hover{color:var(--text);background:var(--panel2)}
+#apGrid{
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;min-height:0;overflow-y:auto;
+  overscroll-behavior:contain;padding:7px var(--ap-edge) 20px;scroll-padding-block:12px
+}
+#apGrid label{position:relative;aspect-ratio:1;display:block;border-radius:50%;background:var(--panel2)}
+#apGrid img{width:100%;height:100%;border-radius:inherit;object-fit:cover;display:block}
+#apGrid input{position:absolute;inset:0;z-index:1;opacity:0;cursor:pointer;display:block;margin:0;padding:0;width:100%;height:100%}
+#apGrid label:hover{box-shadow:0 0 0 4px var(--panel2)}
+#apGrid label:has(:checked){box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--solid)}
+#apGrid label:has(:focus-visible){outline:2px solid var(--brand);outline-offset:5px}
+#apGrid .icon{
+  display:none;position:absolute;bottom:0;right:-2px;background:var(--solid);color:#fff;box-shadow:0 0 0 2px var(--panel);
+  border-radius:50%;width:19px;height:19px;padding:3px;pointer-events:none
+}
+#apGrid input:checked~.icon{display:block}
+#profileAvatarForm footer{border-top:1px solid var(--line);padding-block:14px}
+#apHint{color:var(--muted);font-size:14px}
+#apSave{min-width:88px;min-height:44px;background:var(--solid);font-weight:600}
+#profileAvatarForm :disabled{cursor:wait}
+#profileAvatarForm button:disabled{opacity:.65}
+@media(max-width:470px){
+  #apGrid{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+}
+@media(max-width:365px){
+  #apGrid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-height:460px){
+  #profileAvatarForm :is(header,footer){padding-block:6px}
+}

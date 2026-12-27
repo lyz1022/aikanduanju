@@ -1,0 +1,55 @@
+#transcodeSettings[hidden]{display:none}
+#transcodeDialog{width:min(34rem,calc(100% - 28px))}
+#transcodeFields{container-type:inline-size}
+#transcodeTitle:focus{outline:none}
+#transcodeDialog .tc-row{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;overflow-wrap:anywhere
+}
+#transcodeDialog .tc-row strong{font-weight:600;text-wrap:balance}
+#transcodeDialog :is(.select,.update-toggle){min-height:44px}
+#transcodeDialog .update-toggle{justify-self:end;white-space:nowrap;min-width:44px}
+#transcodeDialog .update-toggle:disabled{opacity:.7;cursor:default}
+#transcodeDialog .select{width:100%;text-overflow:ellipsis}
+#transcodeDialog .ac-field{margin:18px 0 6px}
+#transcodeDialog .ac-field~.tc-row{margin-top:12px}
+#transcodeDialog .tc-note{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+#transcodeProbe{padding-inline:12px}
+#transcodeBase{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;overflow-wrap:anywhere;
+  margin:12px 0;background:var(--panel2);padding:12px;border-radius:10px
+}
+#transcodeCurrent dt{font-size:.8rem;color:var(--muted)}
+#transcodeCurrent dd{margin:4px 0 0;font-weight:600}
+#transcodeDevice:empty,#transcodeHevcHint:empty{display:none}
+#transcodeDialog .tc-formats{
+  margin:10px 0;width:100%;font-size:.86rem;line-height:1.5;border-spacing:0;table-layout:fixed;
+  border-radius:10px;background:var(--panel2);overflow-wrap:anywhere;font-variant-numeric:tabular-nums
+}
+#transcodeDialog .tc-formats :is(th,td){text-align:left;padding:7px 0 7px 9px;font-weight:500}
+#transcodeDialog .tc-formats thead th{color:var(--muted);font-size:.8rem}
+#transcodeDialog .tc-formats tbody :is(th,td){border-top:1px solid var(--line)}
+#transcodeDialog .tc-formats th:first-child{width:38%}
+#transcodeDialog .tc-formats .tc-hardware{color:var(--ok-text);font-weight:600}
+#transcodeCapabilities{margin-top:12px;font-size:.875rem;overflow-wrap:anywhere}
+#transcodeCapabilities summary{min-height:44px;padding-block:11px;cursor:pointer;font-weight:600}
+#transcodeCapabilities ul{padding:0;margin:6px 0;list-style:none}
+#transcodeCapabilities li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:4px 0}
+#transcodeCapabilities p{grid-column:1/-1}
+#transcodeIssues p+p{margin-top:4px}
+#transcodeStatus{margin:0;font-size:.875rem;overflow-wrap:anywhere}
+#transcodeStatus.tc-error{color:var(--danger2-text)}
+#transcodeStatus:empty{display:none}
+#transcodeFields:not([hidden])+#transcodeStatus{margin-top:12px}
+#transcodeDialog .ac-actions button:disabled{cursor:default}
+@container (max-width:17.5em){
+  #transcodeBase{grid-template-columns:minmax(0,1fr)}
+  #transcodeBase div{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 12px}
+  #transcodeCurrent dd{margin:0}
+}
+@container (max-width:16em){
+  #transcodeDialog .tc-formats :is(thead,tbody){display:block}
+  #transcodeDialog .tc-formats tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #transcodeDialog .tc-formats th:first-child{width:auto;grid-column:1/-1}
+  #transcodeDialog .tc-formats thead th:first-child{display:none}
+  #transcodeDialog .tc-formats tbody td{border-top:0;padding-top:0}
+}

@@ -1,0 +1,339 @@
+// node server/tests/inbox-ui.mjs [--webkit]。只允许本机静态文件和内存样本，阻止全部真实请求。
+import assert from 'node:assert/strict';
+import {existsSync,readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {chromium,webkit} from 'playwright-core';
+
+const base='http://localhost:18971',web=fileURLToPath(new URL('../../web/',import.meta.url));
+const html=readFileSync(web+'index.html','utf8');
+const engine=process.argv.includes('--webkit')?webkit:chromium;
+const browser=await engine.launch(engine===webkit?{}:{channel:'chrome'});
+const kinds=['reservation','date','released','download','filled','attention','source','storage','files'];
+const prefs={muted:[],quiet:{enabled:false,start:'22:00',end:'08:00'}};
+const time=value=>new Date('2026-12-'+value+':00+08:00');
+const items=kinds.map((kind,i)=>({
+  kind,id:i+1,title:['山色入梦','山色入梦','千里风','归来见春光','月下长安','一梦千秋','线路恢复','空间不足','文件待核对'][i],
+  season:i<6?2:undefined,subtitle:['预约第 2 季','改至 1 月 12 日','已有可用分集','1000 集全部可播','第 5、56 集已补回',
+    '资料待核实','已恢复正常','可用空间不足','确认目录顺序后再操作'][i],at:i===8?Date.parse('2025-12-26T06:22:00+08:00'):+time('26T06:30')-i*60000,read:i===8
+}));
+const secret={kind:'download',id:10,title:'仅限分级剧',subtitle:'限制级说明',at:+time('26T07:00'),read:false};
+const errors=[],external=[],writes=[];
+async function setup(viewport,isolated=false){
+  const page=await browser.newPage({viewport,hasTouch:viewport.width<681,timezoneId:'Asia/Shanghai',
+    serviceWorkers:'block',colorScheme:viewport.width===390?'dark':'light'});
+  page.setDefaultTimeout(4500);
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{
+    window.asked=0;
+    if(window.Notification)Notification.requestPermission=()=>{asked++;return Promise.resolve('denied');};
+  });
+  await page.route('**/*',route=>{
+    const r=route.request(),{origin,pathname,searchParams}=new URL(r.url());
+    if(origin!==base){external.push(origin);return route.abort();}
+    // 只允许匿名读取空偏好，仍禁止访客提交任何已读状态或偏好变更。
+    if(pathname==='/api/taste'&&r.method()==='POST'){
+      const value=r.postDataJSON();
+      assert.equal(typeof value.adult,'boolean');
+      assert.deepEqual(value,{adult:value.adult,owner:'guest',guest:{},seeds:[]});
+    }else if(r.method()!=='GET')writes.push(pathname);
+    if(pathname==='/'&&isolated)return route.fulfill({contentType:'text/html',
+      body:html.replace(/<script src="(?!\/inbox\.js)[^"]+"><\/script>/g,'')});
+    if(pathname==='/api/inbox')return route.fulfill({json:{scope:'guest',prefs,items:searchParams.get('adult')==='1'?[secret,...items]:items}});
+    if(pathname==='/health'||pathname.startsWith('/api/'))return route.fulfill({json:{
+      '/health':{ok:true,tokenRequired:false,managementEnabled:true},
+      '/api/sources':{active:'hongguo',sources:[{id:'hongguo',name:'红果短剧'}]},
+      '/api/home':{items:[{id:'1',source:'hongguo',title:'普通短剧'}],classes:[]}
+    }[pathname]||{}});
+    const file=web+(pathname==='/'?'index.html':pathname.slice(1));
+    return existsSync(file)?route.fulfill({path:file}):route.abort();
+  });
+  await page.clock.setFixedTime(time('26T07:30'));
+  await page.goto(base);
+  assert.equal(await page.evaluate(()=>typeof window.createInbox),'function','页面需要加载消息组件');
+  return page;
+}
+const row=id=>'#inboxList [data-id="'+id+'"]';
+const hidden=(page,s)=>page.locator(s).waitFor({state:'hidden'});
+async function isolated(){
+  const page=await setup({width:390,height:844},true);
+  await page.evaluate(async ({prefs,items,secret})=>{
+    window.scope='u1';window.adult=false;
+    window.accounts={
+      u1:{prefs,items:[...items,secret]},
+      u2:{prefs,items:[{...items[0],title:'乙的作品'}]},
+      guest:{prefs,items:structuredClone([items[0],items[1],secret])}
+    };
+    window.posts=[];window.routes=[];window.notes=[];
+    window.inbox=createInbox({
+      viewer:()=>scope,adult:()=>adult,closeMenus(){},toast:s=>notes.push(s),go:t=>routes.push(t),
+      icon:()=>document.createElement('i'),
+      async getJson(path,query){
+        if(path!=='/api/inbox'||query.adult!==(adult?'1':'0'))throw Error('查询参数错误');
+        const account=accounts[scope];
+        const result=structuredClone({scope:window.mismatch?'u9':scope,prefs:account.prefs,
+          items:account.items.filter(m=>adult||m.id!==10)});
+        if(window.holdGet){window.holdGet=false;await new Promise(resolve=>window.lateGet=resolve);}
+        return result;
+      },
+      async postJson(path,body){
+        if(path!=='/api/inbox/action')throw Error('意外写入');
+        posts.push(body);
+        if(window.holdPost){window.holdPost=false;await new Promise(resolve=>window.latePost=resolve);}
+        const account=accounts[body.scope],item=account.items.find(r=>r.id===body.id);
+        if(body.action==='open'&&body.id===2)return {ok:true,changed:true};
+        if(body.action==='prefs')account.prefs=body.prefs;
+        if(body.action==='remove')account.items=account.items.filter(r=>r.id!==body.id);
+        if(body.scope!=='guest'){
+          if(body.action==='read'||body.action==='open')item.read=true;
+          if(body.action==='all')account.items.forEach(m=>{if(m.id<=body.through&&(body.adult||m.id!==10))m.read=true;});
+        }
+        return {ok:true,...(body.action==='open'&&{target:{season:2,episode:5}})};
+      }
+    });
+    await inbox.start();await inbox.open();
+  },{items,prefs,secret});
+  const reset=scope=>page.evaluate(value=>{window.scope=value;return inbox.reset();},scope);
+  const open=()=>page.evaluate(()=>inbox.open());
+  const count=()=>page.locator('#inboxList li').count();
+  const dot='#btnMobileMenu .dot';
+  assert.equal(await count(),9);
+  assert.doesNotMatch(await page.locator('#inboxDialog').textContent(),/仅限分级剧|限制级说明/);
+  assert.match(await page.locator('#inboxUnread').innerText(),/8/);
+  await page.selectOption('#inboxKind','filled');
+  assert.equal(await count(),1);
+  await page.click(row(5)+' .inbox-open');
+  assert.deepEqual(await page.evaluate(()=>routes),[{season:2,episode:5}]);
+  assert.deepEqual(await page.evaluate(()=>posts[0]),{scope:'u1',adult:false,action:'open',id:5});
+  await open();
+  await page.evaluate(()=>window.holdGet=true);
+  await page.click(row(2)+' .inbox-open');
+  await page.getByText('记录已变化',{exact:true}).waitFor();
+  assert.equal(await count(),0,'目标变化后不能在读取新列表前保留旧详情');
+  await page.evaluate(()=>lateGet());
+  await page.locator(row(1)).waitFor();
+  assert.equal(await page.evaluate(()=>routes.length),1);
+  await page.click(row(1)+' [data-action=read]');
+  await hidden(page,row(1)+' [data-action=read]');
+  await page.click(row(9)+' [data-action=remove]');
+  await hidden(page,row(9));
+  await page.focus('#inboxReadAll');
+  await page.keyboard.press('Enter');
+  await hidden(page,dot);
+  assert(await page.locator('#inboxDialog').evaluate(el=>el.contains(document.activeElement)),'全部已读后焦点仍在对话框');
+  assert.deepEqual(await page.evaluate(()=>posts.at(-1)),{scope:'u1',adult:false,action:'all',through:8});
+  await page.evaluate(()=>{window.adult=true;return inbox.refresh();});
+  await open();
+  await page.click('#inboxUnread');
+  assert.equal(await count(),1);
+  await page.locator(row(10)).waitFor();
+  await page.fill('#inboxQuery','仅限分级剧');
+  await page.evaluate(()=>{window.holdGet=true;inbox.refresh();window.adult=false;return inbox.refresh();});
+  await page.evaluate(()=>lateGet());
+  await open();
+  assert.equal(await page.inputValue('#inboxQuery'),'');
+  assert.doesNotMatch(await page.locator('#inboxDialog').textContent(),/仅限分级剧|限制级说明/);
+  await hidden(page,dot);
+  console.log('PASS 9 类、重新校验、已读与移除、分级与迟到响应');
+
+  await page.evaluate(()=>{window.holdGet=true;inbox.refresh();window.holdPost=true;});
+  await page.click(row(1)+' .inbox-open');
+  await reset('u2');
+  await open();
+  await page.evaluate(()=>{lateGet();latePost();});
+  await page.locator('#inboxDialog').getByText('乙的作品').waitFor();
+  assert.equal(await count(),1);
+  assert.equal(await page.evaluate(()=>routes.length),1);
+  await page.click(row(1)+' [data-action=read]');
+  await reset('guest');
+  await open();
+  assert.equal(await count(),2);
+  await page.click(row(1)+' [data-action=remove]');
+  await page.click('#inboxReadAll');
+  await page.click('#inboxPrefsToggle');
+  await page.uncheck('#inboxPrefs [value=date]');
+  await page.click('#inboxSave');
+  await reset('u1');
+  await open();
+  assert.equal(await count(),8);
+  await page.click('#inboxPrefsToggle');
+  assert(await page.isChecked('#inboxPrefs [value=date]'));
+  await reset('guest');
+  await open();
+  assert.equal(await count(),1);
+  assert.equal(await page.locator('#inboxList [data-action=read]').count(),0);
+  await page.click('#inboxPrefsToggle');
+  assert.equal(await page.isChecked('#inboxPrefs [value=date]'),false);
+  assert.equal(await page.evaluate(()=>posts.some(p=>p.scope==='guest')),false);
+  await page.evaluate(()=>{window.adult=true;return inbox.reset();});
+  await open();
+  await page.click('#inboxUnread');
+  assert.equal(await count(),1,'隐藏时全部标为已读不能覆盖访客未展示的消息');
+  await page.click(row(10)+' .inbox-open');
+  assert.deepEqual(await page.evaluate(()=>posts.at(-1)),{scope:'guest',adult:true,action:'open',id:10});
+  await open();
+  assert.equal(await page.locator('#inboxList [data-action=read]').count(),0);
+  await page.evaluate(()=>window.adult=false);
+  assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(localStorage)),/仅限分级剧|山色入梦|乙的作品/);
+  await reset('');
+  assert.equal(await count(),0);
+  await hidden(page,dot);
+  await page.evaluate(()=>window.mismatch=true);
+  await reset('u2');
+  await open();
+  assert.equal(await count(),0);
+  await hidden(page,dot);
+  console.log('PASS 账号切换、访客本机偏好、未核实身份和接收范围不一致');
+
+  await page.evaluate(()=>{
+    window.mismatch=false;
+    accounts.u1.items=accounts.u1.items.slice(0,3).map(m=>({...m,read:false}));
+  });
+  await reset('u1');await open();
+  await page.click('#inboxPrefsToggle');
+  await page.uncheck('#inboxPrefs [value=date]');
+  await page.check('#inboxQuiet');
+  await page.click('#inboxSave');
+  assert.deepEqual(await page.evaluate(()=>posts.at(-1)),{scope:'u1',adult:false,action:'prefs',
+    prefs:{muted:['date'],quiet:{enabled:true,start:'22:00',end:'08:00'}}});
+  await hidden(page,dot);
+  assert.equal(await count(),3);
+  await hidden(page,'#inboxSummary');
+  await page.clock.setFixedTime(time('26T08:00'));
+  await page.evaluate(()=>inbox.refresh());
+  const summary=page.locator('#inboxSummary');
+  await summary.waitFor();
+  assert.match(await summary.innerText(),/2\s*条/);
+  assert.equal(await summary.evaluate(async el=>{
+    let repeats=0;
+    const observer=new MutationObserver(()=>repeats++);
+    observer.observe(el,{childList:true,attributes:true});
+    await inbox.refresh();
+    observer.disconnect();
+    return repeats;
+  }),0,'刷新不应重复写入摘要的读屏提示');
+  assert.equal(await page.locator('#inboxSummary:visible').count(),1);
+  await page.evaluate(()=>inbox.close());await open();
+  await hidden(page,'#inboxSummary');
+  await page.clock.setFixedTime(time('27T13:00'));
+  await page.evaluate(()=>{
+    const mine=accounts.u1;
+    mine.prefs.quiet={enabled:true,start:'12:00',end:'13:00'};
+    const t=Date.now();
+    mine.items=[{...mine.items[0],at:t-3600000},{...mine.items[1],at:t-3000000},{...mine.items[2],at:t}];
+    return inbox.refresh();
+  });
+  await summary.waitFor();
+  assert.match(await summary.innerText(),/1\s*条/,'同日免打扰含开始、不含结束，并排除关闭提醒的分类');
+  await page.click('#inboxPrefsToggle');
+  await page.evaluate(()=>{accounts.u1.items=[];return inbox.refresh();});
+  await page.click('#inboxBack');
+  await hidden(page,'#inboxSummary');
+  await page.evaluate(m=>{accounts.u1.items=[m];return inbox.refresh();},items[0]);
+  await page.locator(row(1)).waitFor();
+  await page.evaluate(()=>{
+    window.holdGet=true;accounts.u1.items=[];
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await count(),0,'回到前台时先清空旧内容');
+  await page.evaluate(()=>lateGet());
+  await hidden(page,row(1));
+  await hidden(page,dot);
+  assert.deepEqual(await page.evaluate(()=>[asked,...notes]),[0]);
+  await page.close();
+  console.log('PASS 免打扰静默入箱、跨午夜摘要每段一次、撤权后清空');
+}
+
+async function layout(width,height){
+  const page=await setup({width,height});
+  const mobile=width<=680;
+  const avatar=page.locator(mobile?'#btnMobileMenu':'#btnMenuAccount');
+  const launch=page.locator(mobile?'#mobileProfile [data-profile-action="btnInbox"]':'#btnInbox');
+  const dialog=page.locator('#inboxDialog');
+  const tap=el=>mobile?el.tap():el.click();
+  const open=async()=>{
+    await tap(avatar);
+    await tap(launch);
+    await page.locator(row(1)).waitFor();
+    assert.equal(await dialog.evaluate(el=>el.contains(document.activeElement)),true);
+  };
+  const fits=async()=>{
+    const failures=await dialog.evaluate(d=>{
+      const failures=[];
+      for(const el of [d,...d.querySelectorAll('button,input:not([type=checkbox]),select,ol,li,label')]){
+        const {width:w,height:h}=el.getBoundingClientRect();
+        if(!w||!h)continue;
+        if(el.scrollWidth>el.clientWidth+2||el.matches('button,input,select,label')&&(w<44||h<44))failures.push([el.id||el.className,w,h,el.scrollWidth,el.clientWidth]);
+      }
+      return failures;
+    });
+    assert.deepEqual(failures,[],'热区及横向溢出');
+  };
+  const screenshot=async name=>{
+    if(process.env.INBOX_SCREENSHOTS)await page.screenshot({path:process.env.INBOX_SCREENSHOTS+'/m4-inbox-'+engine.name()+'-'+width+'-'+name+'.png',animations:'disabled'});
+  };
+  await page.locator('#grid .card').first().waitFor();
+  await avatar.locator('.dot').waitFor();
+  assert.doesNotMatch(await avatar.evaluate(el=>el.outerHTML),/山色入梦|仅限分级剧|\d+\s*条/);
+  await open();
+  if(mobile){
+    const box=await dialog.boundingBox();
+    assert.equal(Math.round(box.width),width);
+    assert.equal(Math.round(box.height),height);
+    const positions=await dialog.locator('li').evaluateAll(rows=>rows.map(li=>{
+      const at=sel=>li.querySelector(sel).getBoundingClientRect(),top=at('.inbox-meta').top;
+      return [at('time').left,at('time').top-top,at('strong').left,at('strong').top-top,at('.inbox-remove').left];
+    }));
+    assert.equal(positions.length,9);
+    assert.deepEqual(positions,positions.map(()=>positions[0]),'九类消息的日期、标题和操作对齐');
+    const current=page.locator(row(1)+' time'),older=page.locator(row(9)+' time');
+    assert.equal(await current.innerText(),'12月26日 06:30');
+    assert.equal(await older.innerText(),'2025年12月26日');
+    assert.equal(await current.getAttribute('aria-label'),'2026年12月26日 06:30');
+    assert.equal(await older.getAttribute('aria-label'),'2025年12月26日 06:22');
+  }
+  await fits();await screenshot('list');
+  await page.fill('#inboxQuery','山色');
+  assert.equal(await page.locator('#inboxList li').count(),2);
+  await page.selectOption('#inboxKind','date');
+  assert.equal(await page.locator('#inboxList li').count(),1);
+  await page.click(row(2)+' [data-action=read]');
+  await page.click('#inboxUnread');
+  await hidden(page,row(2));
+  await page.click('#inboxPrefsToggle');
+  await page.locator('#inboxPrefs').waitFor();
+  await fits();await screenshot('prefs');
+  await page.keyboard.press('Escape');
+  await hidden(page,'#inboxPrefs');
+  await page.locator('#inboxDialog[open]').waitFor();
+  await page.keyboard.press('Escape');
+  await hidden(page,'#inboxDialog');
+  assert(await avatar.evaluate(el=>document.activeElement===el),'退出后焦点回头像');
+  await open();
+  await page.click('#inboxPrefsToggle');
+  await page.goBack();
+  await hidden(page,'#inboxPrefs');
+  await page.locator('#inboxDialog[open]').waitFor();
+  await page.goBack();
+  await hidden(page,'#inboxDialog');
+  assert.equal(page.url(),base+'/');
+  await page.reload();
+  await open();
+  assert.equal(await page.locator(row(2)+' [data-action=read]').count(),0);
+  await page.click('#inboxReadAll');
+  await avatar.locator('.dot').waitFor({state:'hidden'});
+  await page.evaluate(()=>document.documentElement.style.fontSize='200%');
+  await fits();
+  await page.click('#inboxBack');
+  await hidden(page,'#inboxDialog');
+  assert.equal(await page.evaluate(()=>asked),0);
+  await page.close();
+  console.log('PASS',engine.name(),width+'×'+height,'入口、筛选、访客刷新、键盘与历史返回、热区与缩放');
+}
+try{
+  await isolated();
+  for(const size of [[360,800],[390,844],[768,1024],[1024,768],[1440,900]])await layout(...size);
+  assert.deepEqual(external,[],'站外请求');
+  assert.deepEqual(writes,[],'访客标记不得写入服务端');
+  assert.deepEqual(errors,[]);
+  console.log('PASS 站外请求与浏览器授权 0 次');
+}finally{await browser.close();}

@@ -1,0 +1,221 @@
+/* R08　点击区域由控件本身提供。键盘高亮留在可滚动容器内，避免被卡片圆角或滚动边界裁掉。 */
+html:not([data-tv-layout]) :is(.topbar,#main,#detail,#offlinePage,#settings,.modal,.of-dialog,#mobileProfile,#inboxDialog,#qualityMenu)
+ :is(button,select,summary,a.btn,[role=button],input[type=search]){
+  min-block-size:44px!important;
+  min-inline-size:44px!important;
+}
+html:not([data-tv-layout]) :is(button,select,summary,a[href],input,textarea,[role=button],[role=slider]):focus-visible{
+  outline:3px solid var(--brand)!important;
+  outline-offset:-3px!important;
+}
+html:not([data-tv-layout]) :is(#homeHero,#player,#qualityMenu) :is(button,select,[role=slider],input):focus-visible{
+  outline-color:white!important;box-shadow:inset 0 0 0 5px #752416!important;
+}
+html:not([data-tv-layout]) :is(.topbar .navbtn,button,.card,[role=button],input,select,summary){scroll-margin-block:8px}
+html:not([data-tv-layout]){scroll-padding-block-start:var(--ak-head)}
+html:not([data-tv-layout]) .topbar .searchbox{min-height:44px;height:auto;padding:0 4px 0 0;min-width:90px}
+html:not([data-tv-layout]) .topbar #q{height:auto;min-height:44px;line-height:1.4;min-width:44px;width:0;flex:1}
+html:not([data-tv-layout]) .topbar .navbtn{line-height:1.3;height:auto;white-space:nowrap;flex-shrink:0}
+html:not([data-tv-layout]) .topbar .nav{min-width:0;flex-wrap:wrap;align-items:stretch;justify-content:space-between;row-gap:3px}
+html:not([data-tv-layout]) .topbar .menubtn{height:auto}
+html:not([data-tv-layout]) .topbar #btnMenuSource{max-width:100%}
+html:not([data-tv-layout]) .topbar .tb-main{height:auto}
+html:not([data-tv-layout]) .topbar .brand{white-space:nowrap}
+@media(min-width:880px){
+  html:not([data-tv-layout]) .tb-main{flex-wrap:wrap;row-gap:0}
+  html:not([data-tv-layout]) .topbar .nav{flex:0 1 auto}
+  html:not([data-tv-layout]) .topbar .searchbox{flex-basis:118px;max-width:280px;margin-left:auto}
+}
+@media(max-width:879px){
+  html:not([data-tv-layout]) .tb-main{grid-template-rows:minmax(56px,auto) minmax(44px,auto)}
+  html:not([data-tv-layout]) .topbar .nav{gap:0 3px}
+}
+@media(max-width:680px){
+  html:not([data-tv-layout]){--nav-height:100px}
+  html:not([data-tv-layout]) .tb-main{column-gap:4px}
+  html:not([data-tv-layout]) .topbar:not(.menu-open) #tbMenus{gap:0}
+  html:not([data-tv-layout]) .topbar:not(.menu-open) :is(#btnMobileMenu,#btnMenuAccount){border:4px solid var(--bg)}
+  html:not([data-tv-layout]) .topbar .navbtn{padding:0 2px}
+  html:not([data-tv-layout]) .topbar #q{padding:0 2px}
+}
+@media(max-width:399px){
+  html:not([data-tv-layout]) .topbar{container-type:inline-size;container-name:akheader}
+  html:not([data-tv-layout]) #brand{gap:3px}
+  html:not([data-tv-layout]) .topbar #btnMenuSource .icon:last-child{display:none}
+  @container akheader (width < 20em){
+    html:not([data-tv-layout]) .tb-main{grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto auto;row-gap:4px}
+    html:not([data-tv-layout]) .topbar #btnMobileMenu{grid-column:3}
+    html:not([data-tv-layout]) .topbar .searchbox{grid-area:2/1/3/-1}
+    html:not([data-tv-layout]) .topbar .nav{grid-area:3/1/4/-1;justify-content:flex-start;column-gap:8px}
+  }
+}
+html:not([data-tv-layout]) #homeHero .hh-strip{gap:0}
+html:not([data-tv-layout]) #homeHero .hh-strip button{flex-shrink:0}
+html:not([data-tv-layout]) :is(#content,#detail) .chip{height:auto;white-space:normal;line-height:1.4}
+html:not([data-tv-layout]) :is(#content,#detail) :is(.chip,.ak-more){padding-block:4px}
+html:not([data-tv-layout]) #dEps .ep{min-height:46px}
+html:not([data-tv-layout]) #dEps .ep-play{min-width:0;height:auto;white-space:normal;display:block;overflow-wrap:anywhere}
+html:not([data-tv-layout]) #dEps .epdl{flex:none}
+html:not([data-tv-layout]) #dEps{grid-template-columns:repeat(auto-fill,minmax(min(100%,max(98px,7.5em)),1fr))}
+@media(max-width:840px){
+  html:not([data-tv-layout]) #homeHero .hh-actions{grid-area:4/1/5/-1;justify-content:space-between;flex-wrap:wrap}
+  html:not([data-tv-layout]) #homeHero #hhPager{grid-area:5/1/6/-1;justify-self:center;margin:0;gap:0;max-width:100%}
+}
+@media(min-width:681px) and (max-width:1010px){
+  html:not([data-tv-layout]) #homeHero .hh-copy{padding-bottom:82px}
+}
+html:not([data-tv-layout]) :is(#settings,.am-page) :is(.am-tab,.update-toggle,.am-tools button,.sub-name,.histtitle){
+  height:auto;white-space:normal;overflow-wrap:anywhere;line-height:1.4
+}
+html:not([data-tv-layout]) .am-page :is(.am-tools,.am-tabs,.am-head,.am-heading){flex-wrap:wrap}
+html:not([data-tv-layout]) .am-page .am-search{min-height:44px;height:auto}
+html:not([data-tv-layout]) .am-page .am-search input{min-height:44px;height:auto}
+html:not([data-tv-layout]) .am-page #dlList .dl-date{height:auto;padding-block:6px}
+html:not([data-tv-layout]) #subRules summary{display:flex;align-items:center}
+html:not([data-tv-layout]) :is(#subOptions,#libOptions) .lib-row{padding-block:3px}
+html:not([data-tv-layout]) :is(#subOptions,#libOptions) .lib-row input[type=checkbox]{
+  box-sizing:border-box;width:44px;height:44px;border:solid transparent;border-width:11px 4px;border-radius:24px;background-clip:padding-box
+}
+html:not([data-tv-layout]) :is(#subOptions,#libOptions) .lib-row input[type=checkbox]:before{top:3px;left:3px}
+/* 设置项的说明在左列换行。多按钮组需要另起一行时仍靠右。 */
+html:not([data-tv-layout]) #settings :is(.update-heading,.tv-list-head):has(>button){
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;overflow-wrap:anywhere
+}
+html:not([data-tv-layout]) #settings :is(.ap-actions,.ak-modes){
+  flex-wrap:wrap;margin-inline-start:auto;justify-content:flex-end
+}
+html:not([data-tv-layout]) #settings .access-setting{align-items:start}
+html:not([data-tv-layout]) :is(#offlinePage,.of-dialog) .of-link{height:auto;line-height:1.4}
+html:not([data-tv-layout]) #offlinePage .of-name{min-height:44px;height:auto;overflow-wrap:anywhere}
+html:not([data-tv-layout]) #offlinePage .of-sort{min-width:0}
+@media(min-width:360px){
+html:not([data-tv-layout]) #player :is(button,#pProgress,#pVolume,select){
+  min-height:44px;min-width:44px
+}
+html:not([data-tv-layout]) #player .player-inner{--button:44px}
+html:not([data-tv-layout]) #player .p-bottom{container:akbar / inline-size}
+html:not([data-tv-layout]) #player #btnClosePlayer{width:44px;height:44px}
+html:not([data-tv-layout]) #player :is(#btnAutoNext,#btnEpisodes,#btnFull) span{flex:none}
+html:not([data-tv-layout]) #player :is(#btnAutoNext,#btnEpisodes,#btnFull){padding-inline:0}
+html:not([data-tv-layout]) #player :is(.p-menu,.qmenu) button{height:auto}
+html:not([data-tv-layout]) #player .p-epbtn{padding:4px;white-space:normal}
+@media(min-width:360px) and (max-width:398px){
+  html:not([data-tv-layout]) #player .player-inner{--rate:44px;--quality:44px;--control-gap:0px;--edge:4px}
+  html:not([data-tv-layout]) #player :is(#btnRate,#btnQuality){padding-inline:0;font-size:12px}
+}
+@media(min-width:399px) and (max-width:435px){
+  html:not([data-tv-layout]) #player .player-inner{--edge:6px;--control-gap:1px}
+}
+@container akbar (width < 18em){
+  html:not([data-tv-layout]) #player .p-bar{display:grid;justify-items:center;justify-content:stretch}
+  html:not([data-tv-layout]) #player :is(.p-left,.p-right){width:100%;justify-content:space-around;flex-wrap:wrap}
+  html:not([data-tv-layout]) #player :is(#btnRate,#btnQuality){width:auto;min-width:3.4em}
+}
+@media(min-width:471px){
+  html:not([data-tv-layout]) #player #btnEpisodes{min-width:max(44px,3.9em)}
+  html:not([data-tv-layout]) #player :is(#btnAutoNext,#btnFull){min-width:max(44px,5.2em)}
+  html:not([data-tv-layout]) #player :is(#btnQuality,#btnRate){min-width:max(44px,3.2em)}
+}
+@media(max-width:690px){
+  html:not([data-tv-layout]) #player .panel-open .p-stage{--edge:3px;--left:3px;--right:3px;--button:44px;--rate:44px;--quality:44px;--control-gap:0px}
+  html:not([data-tv-layout]) #player .panel-open :is(#btnRate,#btnQuality){font-size:12px}
+  html:not([data-tv-layout]) #player .panel-open #btnEpisodes{min-width:44px}
+}
+html:not([data-tv-layout]) #player #resBadge{width:auto;min-width:58px}
+}
+@media(max-width:400px){
+  html:not([data-tv-layout]) #q:placeholder-shown::-webkit-search-cancel-button{display:none}
+  html:not([data-tv-layout]) .topbar .searchbox{padding-inline:0}
+  html:not([data-tv-layout]) .topbar #q{padding-inline:0}
+}
+
+/* 输入框与左侧放大镜组成单个圆角控件。保留外层焦点环及按钮各自的键盘焦点。 */
+html:not([data-tv-layout]) .topbar #q:focus {
+  outline:none!important;box-shadow:none;appearance:none;-webkit-appearance:none;border-radius:0;
+}
+html:not([data-tv-layout]) .searchbox:focus-within{box-shadow:0 0 0 2px var(--brand)}
+@media(forced-colors:active){
+  html:not([data-tv-layout]) .searchbox:focus-within{outline:2px solid Highlight;outline-offset:1px}
+}
+#searchCancel{display:none}
+@media(max-width:680px){
+  html:not([data-tv-layout]) .topbar #q{font-size:16px}
+  html:not([data-tv-layout]) .topbar .tb-main.search-editing{
+    --cancel-space:max(54px,3.4em);
+  }
+  html:not([data-tv-layout]) .topbar .tb-main.search-editing :is(#brand,#tbMenus,#btnMobileMenu){display:none}
+  html:not([data-tv-layout]) .topbar .tb-main.search-editing .searchbox{
+    grid-area:1/1/2/-1;justify-self:stretch;width:auto;max-width:none;
+    margin-inline:0 var(--cancel-space);padding-inline:0 12px;
+    border-radius:999px;background:var(--panel2);
+  }
+  html:not([data-tv-layout]) .topbar .search-editing #q{padding-inline:0;caret-color:var(--brand)}
+  html:not([data-tv-layout]) .search-editing #searchCancel{
+    display:grid;place-items:center;position:absolute;inset-inline-end:calc(-1 * var(--cancel-space));top:50%;
+    transform:translateY(-50%);padding:0;border:none;border-radius:10px;background:none;
+    color:var(--text-strong);font-size:15px;font-weight:550;cursor:pointer;
+  }
+  html:not([data-tv-layout]) .search-editing .ak-suggest:not([hidden]){
+    position:absolute;top:calc(100% + 9px);inset-inline:0 calc(-1 * var(--cancel-space));
+    width:auto;max-height:min(60dvh,var(--suggest-height,60dvh));overscroll-behavior:contain;
+    grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;padding:5px;
+  }
+}
+@media(max-width:399px){
+  /* 超大字体下未聚焦的搜索框本来已独占第二行，保持行位。 */
+  @container akheader (width < 20em){
+    html:not([data-tv-layout]) .topbar .tb-main.search-editing .searchbox{grid-area:2/1/3/-1}
+    html:not([data-tv-layout]) .topbar .tb-main.search-editing :is(#brand,#tbMenus,#btnMobileMenu){display:flex}
+  }
+}
+@media(max-width:355px){
+  html:not([data-tv-layout]) #brand{font-size:0;gap:0;width:44px;justify-content:center}
+  html:not([data-tv-layout]) .topbar .nav{gap:0}
+  html:not([data-tv-layout]) .topbar .navbtn{padding:0}
+}
+/* 文字放大后允许右侧控制组整体换行。普通窗口仍按同一基线对齐。 */
+@container akbar (width >= 18em) and (width > 520px){
+  html:not([data-tv-layout]) #player .p-bar{flex-wrap:wrap;justify-content:space-between}
+  html:not([data-tv-layout]) #player .p-right{flex:0 0 auto;max-width:100%;flex-wrap:wrap}
+}
+html:not([data-tv-layout]) #qualityMenu :is(.p-view-prefs,.p-view-scale){flex-wrap:wrap}
+html:not([data-tv-layout]) #qualityMenu .p-view-prefs button{flex-basis:5em}
+html:not([data-tv-layout]) :is(#downloadsModal.am-page #dlDirHint,#subscriptionsModal.am-page #subsScope){
+  min-height:44px;height:max(44px,2.9em);max-height:6em;overflow:auto;padding-block:0
+}
+html:not([data-tv-layout]) :is(.am-tab,.chip,.of-chip)[aria-pressed=true]{
+  text-decoration:underline;text-underline-offset:.24em;text-decoration-thickness:2px
+}
+/* 选季沿用在线详情的浅底描边，焦点环和下方选集标签的指示条各自保留。 */
+html:not([data-tv-layout]) #offlinePage .of-choices .of-chip[aria-pressed=true]{
+  text-decoration:none;font-weight:600;border-color:color-mix(in srgb,var(--brand) 25%,transparent)
+}
+html:not([data-tv-layout]) #offlinePage .of-local-seasons .of-muted{white-space:nowrap;font-weight:450}
+html:not([data-tv-layout]) #offlinePage .of-tabs{flex-wrap:wrap}
+html:not([data-tv-layout]) #offlinePage .of-range .select{max-width:100%}
+@media(forced-colors:active){
+  html:not([data-tv-layout]) #offlinePage .of-choices .of-chip[aria-pressed=true]{border:3px double Highlight}
+}
+html:not([data-tv-layout]) #player .p-epbtn[aria-current=true]{
+  text-decoration:underline;text-underline-offset:.2em
+}
+@media(min-width:880px){
+  html:not([data-tv-layout]) .topbar #tbMenus{margin-inline-start:auto}
+}
+@media(max-width:355px) and (min-height:511px){
+  html:not([data-tv-layout]) .am-page .am-heading{min-width:min(130px,100%)}
+}
+@media(max-height:510px){
+  html:not([data-tv-layout]) :is(#downloadsModal,#subscriptionsModal).am-page .am-tools.modal-actions{padding-block:0;margin-block:0;border:0}
+}
+/* 部分 WebKit 原生下拉框忽略最小高度。保留原生选项交互，只自绘折角。 */
+html:not([data-tv-layout]) :is(#ak-detail-range,#subOptions select,#sourceSelect:focus-visible),
+html:not([data-tv-layout]) #offlinePage .of-range .select{
+  -webkit-appearance:none;appearance:none;box-sizing:border-box;height:auto;min-height:44px;line-height:1.4;
+  padding-inline-end:1.4em;
+  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
+  background-position:right .75em center,right .45em center;background-size:.3em .3em;background-repeat:no-repeat;
+}
+html:not([data-tv-layout]) #menuSource:not(:has(#sourceChoices:empty)) #sourceSelect:not(:focus-visible){
+  min-block-size:1px!important;min-inline-size:1px!important;
+}

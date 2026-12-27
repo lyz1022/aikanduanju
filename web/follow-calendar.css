@@ -1,0 +1,167 @@
+/* 追剧提醒 · 左侧按月定位，右侧在同一个位置查看当日或整月。 */
+#followModal .modal-box.wide{
+  --fc-blue:#225c99;--fc-gold:#91600b;--fc-pad:24px;--gutter:0px;
+  display:flex;flex-direction:column;overflow:hidden;padding:20px var(--fc-pad) 16px;
+  width:min(1000px,100%);max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);
+}
+html[data-theme=dark] #followModal .modal-box.wide{--fc-blue:#8fc6ff;--fc-gold:#ffca69}
+#followModal #followTitle{font-size:22px;line-height:1.4;margin:0 0 15px;color:var(--text-strong);letter-spacing:.01em}
+#followModal .modal-actions{margin:0;padding:12px 0 0;border-top:1px solid var(--line)}
+#followList{
+  display:grid;grid-template-columns:minmax(332px,46%) minmax(0,1fr);gap:var(--fc-pad);
+  color:var(--text);background:transparent;border-top:1px solid var(--line);
+  margin:0;min-height:0;height:clamp(426px,58vh,488px);overflow:auto;overscroll-behavior:contain;
+  font-size:14px;font-variant-numeric:tabular-nums;
+}
+#followList button{
+  cursor:pointer;background:none;color:inherit;padding:0;box-shadow:none;border:0;
+  line-height:1.45;font-size:inherit;min-height:44px;min-width:0;touch-action:manipulation;
+}
+#followList button:disabled{cursor:default;opacity:.45}
+#followList button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px;border-radius:8px}
+#followList :is(.fc-month,.fc-agenda){min-width:0;min-height:0;align-self:stretch}
+#followList .fc-month{display:flex;flex-direction:column;overflow:auto;padding:12px 0}
+#followList :is(.fc-nav,.fc-tabs){display:flex;align-items:center;flex:none}
+#followList .fc-nav strong{font-size:20px;font-weight:650;letter-spacing:-.02em;margin-right:auto}
+#followList :is(.fc-step,.fc-today){display:grid;place-items:center;min-width:44px;border-radius:10px}
+#followList .fc-today{padding-inline:7px;color:var(--brand);font-weight:600}
+#followList .fc-step .icon{width:18px;height:18px}
+#followList .fc-grid{
+  display:grid;flex:1;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:32px;
+  grid-auto-rows:minmax(min-content,1fr);text-align:center;gap:3px;
+}
+#followList .fc-weekday{color:var(--muted);font-size:13px;line-height:32px}
+#followList .fc-day{display:grid;grid-template-columns:minmax(0,1fr);place-content:center;justify-items:center;
+  gap:2px;align-self:stretch;min-height:44px;height:auto;padding-block:3px;border-radius:11px;white-space:nowrap}
+#followList .fc-day.fc-has{background:var(--panel2)}
+#followList .fc-num{font-size:17px;font-weight:510;line-height:1.2}
+#followList .fc-has .fc-num{font-weight:670}
+#followList .fc-day[aria-current]{color:var(--brand);background:var(--tint);box-shadow:inset 0 0 0 1.5px var(--brand)}
+#followList .fc-day[aria-pressed=true]{background:var(--solid,#c43526);color:white;box-shadow:none}
+#followList .fc-day[aria-pressed=true] .fc-count{color:inherit}
+#followList .fc-day[aria-pressed=true] .fc-dot{display:none}
+#followList .fc-dots{display:flex;align-items:center;justify-content:center;gap:2px;min-height:14px;max-width:100%;flex-wrap:wrap}
+#followList .fc-dots:empty{visibility:hidden}
+#followList .fc-count{font-size:12px;font-weight:590;line-height:1.15;margin-left:1px}
+#followList .fc-dot{display:inline-block;box-sizing:border-box;width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+#followList .fc-dots .fc-dot{width:6px;height:6px}
+#followList .fc-released{color:var(--brand)}
+#followList .fc-detected{color:var(--fc-blue)}
+#followList .fc-expected{color:var(--fc-gold)}
+#followList .fc-expected.fc-dot,#followList .fc-expected .fc-dot{background:none;box-shadow:inset 0 0 0 2px currentColor}
+#followList .fc-legend{
+  display:flex;justify-content:space-evenly;flex-wrap:wrap;gap:4px 12px;flex:none;
+  margin-top:14px;color:var(--text);font-size:13px;line-height:1.6;
+}
+#followList .fc-legend span{display:inline-flex;align-items:center;gap:5px}
+#followList .fc-legend b{font-weight:660}
+#followList .fc-agenda{display:flex;flex-direction:column;border-left:1px solid var(--line);padding:12px 0 0 var(--fc-pad)}
+#followList .fc-tabs{gap:clamp(10px,2vw,24px);border-bottom:1px solid var(--line)}
+#followList .fc-filter{
+  position:relative;display:grid;place-items:center;width:44px;height:44px;
+  flex:none;margin-left:auto;color:var(--muted);border-radius:9px;
+}
+#followList .fc-filter .icon{width:19px;height:19px}
+#followList .fc-filter.fc-active{color:var(--brand);background:var(--tint)}
+#followList .fc-filter:focus-within{outline:2px solid var(--brand);outline-offset:-2px}
+#followList .fc-select{
+  position:absolute;inset:0;width:100%;min-width:0;max-width:100%;height:100%;padding:0;
+  display:block;box-sizing:border-box;line-height:1;max-height:44px;contain:strict;overflow:clip;
+  -webkit-appearance:none;appearance:none;opacity:0;cursor:pointer;font-size:16px;
+}
+#followList .fc-tab{position:relative;display:inline-flex;min-width:44px;justify-content:center;align-items:center;gap:5px;font-weight:560;color:var(--muted)}
+#followList .fc-tab small{font-size:13px;font-weight:500}
+#followList .fc-tab[aria-pressed=true]{font-weight:650;color:var(--brand)}
+#followList .fc-tab[aria-pressed=true]:after{
+  content:'';position:absolute;bottom:-1px;left:0;right:0;height:2px;background:currentColor;
+}
+#followList .fc-list{flex:1;overflow:auto;min-width:0;min-height:0;overscroll-behavior:contain;padding-bottom:8px}
+#followList .fc-date{display:flex;align-items:center;gap:8px;margin:0;font-size:17px;min-height:52px;
+  color:var(--text-strong);background:var(--panel);position:sticky;top:0;z-index:1}
+#followList .fc-entry+.fc-date{border-top:1px solid var(--line)}
+#followList .fc-date span{font-size:13px;color:var(--muted);font-weight:450}
+#followList .fc-now time{color:var(--brand)}
+#followList .fc-clear{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;
+  font-size:13px;color:var(--muted);font-weight:500;margin-left:auto;padding:0 5px}
+#followList .fc-clear .icon{width:14px;height:14px}
+#followList .fc-entry{display:flex;align-items:center;gap:8px;min-width:0}
+#followList .fc-entry+.fc-entry{border-top:1px solid var(--line)}
+#followList .fc-open{display:flex;align-items:center;gap:13px;text-align:left;flex:1;
+  white-space:normal;padding:14px 0;scroll-margin-top:54px}
+#followList .fc-date+.fc-entry .fc-open{padding-top:3px}
+#followList .fc-open .histcover{width:56px;height:76px;border-radius:8px;flex:none}
+#followList .fc-open>.icon{width:16px;height:16px;color:var(--muted);flex:none;margin-right:3px}
+#followList .fc-info{display:grid;flex:1;min-width:0;gap:5px;overflow-wrap:anywhere}
+#followList .fc-info strong{font-weight:620;font-size:16px;color:var(--text-strong)}
+#followList .fc-meta,#followList .fc-status{font-size:13px;color:var(--muted)}
+#followList .fc-meta,#followList .fc-status,#followList .fc-status b{display:flex;align-items:center;flex-wrap:wrap;gap:2px 9px}
+#followList .fc-meta span{position:relative;max-width:100%}
+#followList .fc-meta .fc-local{display:inline-flex;align-items:center;gap:4px;color:var(--text);font-weight:520}
+#followList .fc-local .icon{width:14px;height:14px}
+#followList .fc-status b{font-weight:590;column-gap:5px}
+#followList .fc-remove{color:var(--muted);font-size:13px;flex:none;padding:0 5px}
+#followList :is(.fc-empty,.fc-notice){margin:0;padding:26px 0;text-align:center;color:var(--muted);font-size:14px;line-height:1.6}
+#followList>.fc-empty{align-self:center;grid-column:1/-1}
+#followList .fc-notice{padding:12px 0;font-size:13px}
+#followList .fc-precision{font-size:12px;line-height:1.5;color:var(--muted);margin:10px 0 0}
+@media(hover:hover){
+  #followList .fc-day:not([aria-pressed=true]):hover,#followList .fc-step:hover{background:var(--tint);color:var(--brand)}
+  #followList :is(.fc-tab,.fc-remove,.fc-open,.fc-clear):hover,#followList .fc-open:hover strong{color:var(--brand)}
+}
+@media(min-width:749px) and (max-height:620px){
+  #followModal{padding:5px}
+  #followModal .modal-box.wide{--fc-pad:14px;max-height:calc(100dvh - 10px);padding-block:8px}
+  #followModal #followTitle{font-size:18px;margin-bottom:6px}
+  #followList{height:auto;overflow:hidden}
+  #followList .fc-month{padding-block:0}
+  #followList .fc-agenda{padding-top:0}
+  #followList .fc-grid{grid-template-rows:20px;row-gap:0}
+  #followList .fc-weekday{line-height:20px}
+  #followList .fc-legend{margin-block:6px}
+  #followModal .modal-actions{padding-top:6px}
+}
+@media(max-width:748px){
+  #followModal .modal-box.wide{--fc-pad:16px}
+  #followList{display:block;height:calc(100vh - 146px);height:calc(100dvh - 146px)}
+  #followList .fc-month{max-width:440px;margin:auto;padding:4px 0 10px;overflow:visible}
+  #followList .fc-grid{row-gap:2px;flex:none}
+  #followList .fc-num{font-size:16px}
+  #followList .fc-legend{margin-top:10px}
+  #followList .fc-agenda{padding:0;border-left:none;border-top:1px solid var(--line)}
+  #followList .fc-tabs{position:sticky;top:0;z-index:2;justify-content:space-around;background:var(--panel)}
+  #followList .fc-tabs{gap:6px;flex-wrap:wrap}
+  #followList .fc-filter{margin-left:0}
+  #followList .fc-list{overflow:visible;flex:none}
+  #followList .fc-date{position:static;min-height:46px;font-size:16px}
+  #followList .fc-open{gap:10px;padding:12px 0}
+  #followList .fc-open .histcover{width:48px;height:66px}
+  #followList .fc-open>.icon{display:none}
+  #followList .fc-info{gap:4px}
+  #followList .fc-info strong{font-size:15px}
+}
+@media(max-width:550px){
+  #followModal{padding:0}
+  #followModal .modal-box.wide{border:0;border-radius:0;max-height:none;height:100vh;height:100dvh;
+    padding:calc(12px + env(safe-area-inset-top)) var(--fc-pad) calc(10px + env(safe-area-inset-bottom))}
+  #followModal #followTitle{font-size:20px;margin-bottom:8px}
+  #followModal>.modal-box>.hint{display:none}
+  #followList{height:auto;flex:1}
+  #followModal .modal-actions{padding-top:10px}
+}
+@media(max-width:900px){
+  #followList .fc-dots{column-gap:1px}
+  #followList .fc-count{margin:0}
+  #followList .fc-dots .fc-dot{width:5px;height:5px}
+}
+@media(max-width:385px){
+  #followModal .modal-box.wide{--fc-pad:8px}
+  #followList .fc-legend{gap:8px}
+  #followList .fc-grid{column-gap:0}
+  #followList .fc-count{font-size:11px}
+}
+@media(forced-colors:active){
+  #followList .fc-day[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}
+  #followList .fc-dot{forced-color-adjust:none}
+}
+
+#followList .fc-date.fc-range{position:static}

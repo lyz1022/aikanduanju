@@ -1,0 +1,11 @@
+# 叠加使用。目录必须已存在，与账号、视频和下载目录分离。
+services:
+  aikanduanju:
+    environment:
+      AIKAN_BACKUP_DIR: /app/backups
+    volumes:
+      - type: bind
+        source: "${AIKAN_BACKUP_PATH:?请先准备独立备份目录并指定绝对路径}"
+        target: /app/backups
+        bind:
+          create_host_path: false

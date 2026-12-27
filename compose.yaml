@@ -1,0 +1,82 @@
+# 爱看短剧 · 首次启动请使用 docker compose up -d --build
+# 默认只在宿主机本机开放。改密后可在 .env 指定局域网地址。
+name: aikanduanju
+services:
+  aikanduanju:
+    image: aikanduanju:2.4.0-local
+    build: .
+    container_name: aikanduanju
+    # 推荐从 2 核起步。在 .env 中可按需调整 CPU 时间配额，0 表示不额外限制。
+    cpus: "${AIKAN_CPUS:-2.0}"
+
+    ports:
+      # 宿主机端口:容器端口，都由环境变量 PORT 控制（默认 8787）。
+      # 只想换端口时不需要改文件：PORT=9000 docker compose up -d
+      - "${AIKAN_BIND:-127.0.0.1}:${PORT:-8787}:${PORT:-8787}"
+
+    environment:
+      # ---------- 基础 ----------
+      PORT: "${PORT:-8787}"                  # 监听端口（宿主机/容器都用它；默认 8787）
+      HOST: "0.0.0.0"                      # 监听地址，容器内固定 0.0.0.0 才能被映射出去
+      DATA_DIR: "/app/data"                # 配置 + 导入的 JS 源 + 缓存（必须可写，已挂卷）
+      SOURCES_DIR: "/app/sources/builtin"  # 内置源目录（镜像自带，只读即可）
+      TZ: "Asia/Shanghai"                  # 时区，日志时间用
+
+      # ---------- 访问控制 ----------
+      # 网页使用个人账号。初次使用请在可信网络登录并尽早修改初始管理员密码。
+      # 前面有反向代理/网关时同时设 TRUST_PROXY=1 并用 TRUSTED_PROXIES 列出代理的 IP/CIDR；
+      # 未显式列出的来源一律使用 TCP 对端地址，不默认信任私网。
+      # 仅对真实、可信的代理地址启用此选项。
+
+      # ---------- 播放 / 安全 ----------
+      MAX_STREAMS: "8"                     # 内置红果解密流的最大并发数（为 4 路转码 + 直连/重试留余量）
+
+      ALLOW_PRIVATE_MEDIA: "0"
+      ALLOW_PRIVATE_FETCH: "0"
+
+      # 默认软件编码，不要求宿主机有显卡。Intel 核显可叠加 compose.vaapi.yaml。
+      TRANSCODE_ENCODER: "x264"
+      TRANSCODE_MAX_CONCURRENT: "4"
+      TRANSCODE_THREADS: "1"
+      TRANSCODE_PRESET: "superfast"
+
+      # ---------- 播放通道监控 ----------
+      PLAYBACK_MONITOR: "1"                     # 1=定时探针检测内置红果播放通道（0=关闭，前端不显示通道横幅）
+      PLAYBACK_MONITOR_INTERVAL_MINUTES: "10"   # 探针间隔（分钟，最小 1）
+      PLAYBACK_ALERT_THRESHOLD: "3"             # 连续失败多少次判定不可用并告警
+      # 异常与追更提醒只写入站内消息中心。
+
+      # ---------- 源自动更新 ----------
+      SOURCE_AUTO_UPDATE: "1"              # 1=启动后自动检查 JS 源上游更新；0=关闭
+      SOURCE_UPDATE_INTERVAL_HOURS: "6"    # 自动检查间隔（小时）
+      SOURCE_UPDATE_START_DELAY_SECONDS: "15"  # 启动后首次检查延迟（秒）
+
+    volumes:
+      - "${AIKAN_DATA_DIR:-aikan-data}:/app/data"
+
+    restart: unless-stopped
+
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/health').then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # ---------- 安全加固（容器内只允许写挂载卷与 /tmp） ----------
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  aikan-data:

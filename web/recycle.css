@@ -1,0 +1,18 @@
+/* 复用本地观看面板。长名称、放大字号与电视按键均按行回流。 */
+.ak-recycle{display:grid;gap:14px;min-width:0;color:var(--text)}
+.ak-recycle>*{min-width:0;overflow-wrap:anywhere}
+.ak-recycle p{margin:2px 0;line-height:1.55}
+.ak-recycle .ak-rc-volume{padding:14px;border-radius:12px;background:var(--panel2)}
+.ak-rc-head,.ak-rc-field,.ak-rc-actions,.ak-rc-password{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.ak-rc-field{min-height:44px;cursor:pointer}
+.ak-rc-actions{justify-content:flex-end;gap:8px 14px}
+.ak-rc-record{border-top:1px solid var(--line);padding-top:12px}
+.ak-rc-record summary{padding:12px 0;min-height:44px;cursor:pointer}
+.ak-rc-record[open] summary{color:var(--text-strong)}
+.ak-rc-success{color:var(--brand)}
+.of-dialog .ak-recycle :is(button,input:not([type=checkbox])){min-height:44px;max-width:100%;white-space:normal;line-height:1.45}
+.ak-recycle input:not([type=checkbox]){min-width:0;width:100%;color:inherit;border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:16px;background:var(--panel)}
+.ak-recycle input[type=number]{width:100px}
+.ak-recycle input[type=checkbox]{width:20px;height:20px;accent-color:var(--brand)}
+.ak-recycle :focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+@media(max-width:500px){.ak-rc-actions>*{flex:1 1 auto}.ak-rc-field{font-size:15px}.ak-rc-head{gap:4px}}

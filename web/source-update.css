@@ -1,0 +1,143 @@
+.settings{width:min(100%,920px);margin:auto;padding:20px var(--margin) 64px}
+.settings-crumb,.update-heading,.update-toggle{display:flex;align-items:center;gap:10px}
+.update-head{margin:28px 0 34px}
+.update-head h1,.settings h2{color:var(--text-strong);line-height:1.4;margin:0;font-size:19px}
+.update-head h1{font-size:28px;letter-spacing:-.03em}
+.update-head p,.settings .hint,.update-info p{margin:7px 0 0;color:var(--muted);line-height:1.65;font-size:14px}
+.update-heading{justify-content:space-between;flex-wrap:wrap}
+.settings section{padding:24px 0;border-top:1px solid var(--line)}
+#sourceStatus{background:var(--panel2);padding:12px 14px;border-radius:8px;margin:12px 0;overflow-wrap:anywhere}
+#sourceStatus.error,.update-info .error{color:var(--brand)}
+.update-row{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto auto;gap:24px;padding:18px 0}
+.update-row+.update-row{border-top:1px solid var(--line)}
+.update-info{overflow-wrap:anywhere}
+.update-info strong{color:var(--text-strong);font-size:16px;margin-right:10px}
+.update-info span,.update-info p{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.update-toggle{position:relative;background:none;border:none;padding:9px 0;color:var(--text);font-size:13px;cursor:pointer}
+.update-toggle:before{content:'';width:34px;height:20px;background:var(--muted);border-radius:12px}
+.update-toggle:after{content:'';position:absolute;left:3px;width:14px;height:14px;border-radius:50%;background:white}
+.update-toggle[aria-checked=true]:before{background:var(--solid)}
+.update-toggle[aria-checked=true]:after{transform:translateX(14px)}
+.settings button:disabled{opacity:.62;cursor:default}
+@media(max-width:600px){
+  .settings{padding-top:12px}
+  .update-head{margin:18px 0 24px}
+  .update-head h1{font-size:24px}
+  .settings h2{font-size:17px}
+  .update-row{grid-template-columns:1fr auto;gap:10px}
+  .update-info{grid-column:1/-1}
+  .update-toggle{justify-self:start}
+  #updateAllSources{font-size:13px;padding:8px 10px}
+}
+
+/* 访问策略与来源更新共用设置页的开关。 */
+.settings .access-setting{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 18px}
+.access-setting .update-toggle{min-height:42px;white-space:nowrap;align-self:start}
+.access-setting .update-toggle:after{transition:transform .15s ease}
+.access-setting h2{font-size:17px}
+#siteAccessStatus{grid-column:1/-1;color:var(--danger2-text)}
+#siteAccessStatus:empty{display:none}
+@media(max-width:480px){
+  .settings .access-setting{gap:0 10px}
+  .access-setting .update-toggle{min-height:32px;padding:4px 0;gap:6px;font-size:12px}
+  .access-setting .hint{font-size:13px}
+}
+
+/* 海报用量常显，容量和清理操作在展开后显示。 */
+#posterCacheUsage{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#posterCacheForm{padding-top:12px}
+#posterCacheEnabled{min-height:40px;font-size:14px}
+.poster-controls,.poster-actions{display:flex;gap:14px;align-items:center;margin-top:16px}
+.poster-controls label{font-size:14px;flex:0 1 180px;min-width:0}
+.poster-controls input{display:block;width:100%;margin-top:6px;font-size:16px;font-variant-numeric:tabular-nums}
+.poster-controls input:disabled{opacity:.6}
+.poster-actions{justify-content:flex-end}
+.poster-actions button{min-height:40px}
+#posterCacheSave{min-width:90px}
+#posterCacheError{color:var(--danger2-text)}
+#posterCacheError:empty{display:none}
+@media(max-width:480px){
+  .poster-prefs .hint{font-size:13px}
+  .poster-controls,.poster-actions{gap:10px}
+  .poster-actions button{flex:1}
+}
+.ak-device-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0}
+.ak-device-row+.ak-device-row{border-top:1px solid var(--line)}
+.ak-device-row small{display:block;margin-top:4px;font-size:13px;color:var(--muted)}
+.ak-device-row .btn{flex-shrink:0}
+
+/* 个人设置中的管理项沿用账号和备份区的标题、说明、操作对齐方式。 */
+#akSettingsLinks .update-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px}
+#akSettingsLinks .btn{min-height:44px}
+#settings #akSettingsLinks .update-heading p{margin-bottom:0}
+#manageModal #sourceStatus{margin:5px var(--gutter) 10px;font-size:.875rem;line-height:1.55;max-height:17dvh;overflow:auto}
+#manageModal :is(.btn,.update-toggle){min-height:44px}
+#manageModal .src-update{gap:4px 12px;padding:0}
+#manageModal .src-update .update-info p{margin:0}
+#manageModal .src-update .update-toggle{white-space:normal}
+#manageModal .src-update .update-toggle:before{flex:none}
+#manageModal .src-update .btn{justify-self:end;white-space:normal}
+#manageModal .modal-actions{align-items:center}
+#manageModal #updateAllSources{margin-right:auto;white-space:normal;max-width:100%}
+#manageModal .src-fixed{white-space:normal}
+#manageModal button:disabled{opacity:.56;cursor:default}
+#sourceManagerTitle:focus,#followTitle:focus{outline:none}
+/* 名称、版本、状态与操作在同一行；健康报告和可更新源的设置在行内展开。 */
+#manageModal .modal-box.wide{--gutter:20px;width:min(760px,calc(100% - 12px));padding-top:18px}
+#manageModal #sourceManagerTitle{font-size:1.15rem;line-height:1.4;margin-bottom:0}
+#manageModal #updateScope{margin-block:4px 9px;font-size:.8125rem}
+#manageModal .modal-actions{padding-block:10px;gap:8px}
+#manageModal .srclist{gap:0;scrollbar-gutter:stable;margin-top:2px}
+#manageModal .srcrow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 10px;padding:9px 0}
+#manageModal .srchead{display:contents}
+#manageModal .srcinfo{display:flex;align-items:center;gap:3px 8px;min-width:0;flex-wrap:wrap}
+#manageModal .srcname{font-size:.9375rem;line-height:1.42;overflow-wrap:anywhere}
+#manageModal .srcid{display:none}
+#manageModal .srctags{flex:0 1 auto;gap:3px 7px;margin:0;line-height:1.5;flex-wrap:wrap}
+#manageModal .srctags .tag{margin:0;padding:0;line-height:1.55;font-size:.75rem;min-height:0;min-width:0;background:none;border:0;white-space:normal}
+#manageModal .srctags .tag.on{order:-1;color:var(--ok,#23845a);gap:4px;font-weight:600}
+#manageModal .srctags .tag.on:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+#manageModal .tag.kind{display:none}
+#manageModal .srcacts{display:flex;flex-wrap:wrap;max-width:18em;align-items:center;justify-content:flex-end;gap:0;grid-column:2;grid-row:1}
+#manageModal .srcrow:has(.src-report:not([open])) .srcacts{grid-row:1/3}
+#manageModal .srcrow .btn.mini{font-size:.8125rem;line-height:1.4;min-width:44px;padding:4px 8px;border:0;border-radius:7px;color:var(--text);background:transparent;white-space:normal;font-weight:550}
+#manageModal .srcrow .btn:is(.src-use,.danger),#manageModal .src-update .btn.mini{color:var(--brand)}
+#manageModal .srcrow .btn.mini:is(:hover,:focus-visible){background:var(--panel2);color:var(--brand)}
+#manageModal .src-report{order:1;grid-column:1;align-self:start;min-width:0}
+#manageModal .src-report summary{font-size:.8125rem;line-height:1.4;color:var(--muted);padding:12px 0;margin:-8px 0 -7px;min-height:44px;list-style-position:inside}
+#manageModal .src-report[open],#manageModal .srcrow>:is(.srclog,.srchealth,.src-update){grid-column:1/-1;min-width:0;order:2}
+#manageModal .src-report[open]{order:1}
+#manageModal .src-report[open] summary{margin:0;color:var(--text)}
+#manageModal .src-update{margin-top:4px;background:var(--panel2);border-radius:7px;padding:0 4px 0 10px}
+#manageModal .src-update .update-toggle{gap:7px}
+#manageModal .src-update .update-info p{font-size:.75rem;line-height:1.55}
+@media (max-width:650px){
+  #manageModal .modal-box.wide{width:100%;--gutter:15px;padding-top:15px}
+  #manageModal .srcrow{column-gap:4px;padding-block:7px}
+  #manageModal .srclist{scrollbar-gutter:auto}
+  #manageModal .srcinfo{display:flex;gap:3px 5px}
+  #manageModal .srcacts{max-width:9rem;align-self:center}
+  #manageModal .srcrow:has(.src-report:not([open])) .srcacts{grid-row:1}
+  #manageModal .src-report{grid-column:1/-1}
+  #manageModal .src-report summary{margin-block:0 -7px;padding-block:12px}
+  #manageModal .src-update{grid-template-columns:minmax(0,1fr) auto auto;gap:0 9px}
+  #manageModal .src-update .update-info{grid-column:auto}
+  #manageModal .src-update .btn.mini{max-width:7em}
+  #manageModal .srcrow .btn.mini{padding:4px 6px}
+}
+@media(max-width:370px){
+  #manageModal .modal-box.wide{--gutter:12px}
+  #manageModal .src-update{gap:0 6px}
+}
+@media(max-width:650px) and (min-width:371px){
+  #manageModal .srcacts{max-width:10rem}
+}
+
+@media(min-width:651px){
+  #manageModal .srcrow:has(.src-update):has(.src-report:not([open])) .srcacts{grid-row:1}
+  #manageModal .srcrow:has(.src-report:not([open])) .src-update{grid-column:2;grid-row:2;margin:0;padding:0 0 0 10px;background:none}
+  #manageModal .srcrow:has(.src-update){padding-block:5px}
+  #manageModal .srcrow:has(.src-update) .src-report:not([open]) summary{margin:0}
+  #manageModal .srcrow:has(.src-update) .src-update .update-info{max-width:11em}
+}
+#manageModal .srcrow:has(.src-update) .src-report summary{margin:0}

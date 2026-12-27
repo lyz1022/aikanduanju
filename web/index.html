@@ -1,0 +1,1416 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>爱看短剧</title>
+<script>
+/* 外观主题：必须在样式表之前同步执行，首帧即为正确主题（避免深色用户看到白屏闪烁）。
+   localStorage 键沿用项目既有 hg_ 前缀约定（hg_token / hg_user_token / hg_hevc）：hg_theme = auto | light | dark */
+(function () {
+  var mode = 'auto';
+  try { mode = localStorage.getItem('hg_theme') || 'auto'; } catch (e) {}
+  if (mode !== 'light' && mode !== 'dark') mode = 'auto';
+  var dark = mode === 'dark' || (mode === 'auto' && !(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches));
+  var de = document.documentElement;
+  de.setAttribute('data-theme', dark ? 'dark' : 'light');
+  de.setAttribute('data-theme-mode', mode);
+})();
+</script>
+<meta name="referrer" content="no-referrer" />
+<script src="/sign-in.js"></script>
+<link rel="stylesheet" href="/sign-in.css" />
+<link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/discovery.css" />
+<link rel="stylesheet" href="/detail.css" />
+<link rel="stylesheet" href="/account.css" />
+<link rel="stylesheet" href="/library.css" />
+<link rel="stylesheet" href="/subscriptions.css" />
+<link rel="stylesheet" href="/source-update.css" />
+<link rel="stylesheet" href="/follow-calendar.css" />
+<link rel="stylesheet" href="/player.css" />
+<link rel="stylesheet" href="/hold.css" />
+<link rel="stylesheet" href="/offline.css" />
+<link rel="stylesheet" href="/recycle.css" />
+<link rel="stylesheet" href="/episode-nfo.css" />
+<link rel="stylesheet" href="/media-versions.css" />
+<link rel="stylesheet" href="/v2-design.css" />
+<link rel="stylesheet" href="/v2-offline.css" />
+<link rel="stylesheet" href="/field-editor.css" />
+<link rel="stylesheet" href="/v2-detail.css" />
+<link rel="stylesheet" href="/v2-manage.css" />
+<link rel="stylesheet" href="/recommend-ui.css" />
+<link rel="stylesheet" href="/backup-panel.css" />
+<link rel="stylesheet" href="/play-metrics.css" />
+<link rel="stylesheet" href="/playlists.css" />
+<link rel="stylesheet" href="/inbox.css" />
+<link rel="stylesheet" href="/family.css" />
+<link rel="stylesheet" href="/account-manager.css" />
+<link rel="stylesheet" href="/transcode-settings.css" />
+<link rel="stylesheet" href="/viewing.css" />
+<link rel="stylesheet" href="/televisions.css" />
+<link rel="icon" href="/icons/aikan.svg" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" id="metaThemeColor" content="#0b0d12" />
+<link rel="apple-touch-icon" href="/icons/icon-192.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="爱看短剧" />
+<link rel="stylesheet" href="/tv-layout.css" />
+<link rel="stylesheet" href="/a11y.css" />
+</head>
+<body>
+<!-- BEGIN inline icons -->
+<!-- lucide-static 1.94.0
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<svg id="ak-icons" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;overflow:hidden;pointer-events:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="ak-i-eye" viewBox="0 0 24 24"><path d="M2 12c2.6-5 6-7 10-7s7.4 2 10 7c-2.6 5-6 7-10 7s-7.4-2-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="ak-i-eye-off" viewBox="0 0 24 24"><path d="m3 3 18 18M9.8 5.2Q10.9 5 12 5c4 0 7.4 2 10 7a16 16 0 0 1-2.7 3.8M6.4 6.5A16 16 0 0 0 2 12c2.6 5 6 7 10 7q3.1 0 5.5-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+  <symbol id="ak-i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></symbol>
+  <symbol id="ak-i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></symbol>
+  <symbol id="ak-i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></symbol>
+  <symbol id="ak-i-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></symbol>
+  <symbol id="ak-i-bell-ring" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M22 8c0-2.3-.8-4.3-2-6" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /><path d="M4 2C2.8 3.7 2 5.7 2 8" /></symbol>
+  <symbol id="ak-i-bookmark" viewBox="0 0 24 24"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z" /></symbol>
+  <symbol id="ak-i-bookmark-check" viewBox="0 0 24 24"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z" /><path d="m9 10 2 2 4-4" /></symbol>
+  <symbol id="ak-i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+  <symbol id="ak-i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+  <symbol id="ak-i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+  <symbol id="ak-i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+  <symbol id="ak-i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></symbol>
+  <symbol id="ak-i-chevrons-up-down" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5" /><path d="m7 9 5-5 5 5" /></symbol>
+  <symbol id="ak-i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></symbol>
+  <symbol id="ak-i-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></symbol>
+  <symbol id="ak-i-clapperboard" viewBox="0 0 24 24"><path d="m12.296 3.464 3.02 3.956" /><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z" /><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="m6.18 5.276 3.1 3.899" /></symbol>
+  <symbol id="ak-i-download" viewBox="0 0 24 24"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></symbol>
+  <symbol id="ak-i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></symbol>
+  <symbol id="ak-i-flame" viewBox="0 0 24 24"><path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4" /></symbol>
+  <symbol id="ak-i-grid-2x2" viewBox="0 0 24 24"><path d="M12 3v18" /><path d="M3 12h18" /><rect x="3" y="3" width="18" height="18" rx="2" /></symbol>
+  <symbol id="ak-i-grid-3x3" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M3 9h18" /><path d="M3 15h18" /><path d="M9 3v18" /><path d="M15 3v18" /></symbol>
+  <symbol id="ak-i-heart" viewBox="0 0 24 24"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" /></symbol>
+  <symbol id="ak-i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></symbol>
+  <symbol id="ak-i-key-round" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
+  <symbol id="ak-i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
+  <symbol id="ak-i-layout-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" /></symbol>
+  <symbol id="ak-i-link" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13" /><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11" /><path d="m9 15 6-6" /></symbol>
+  <symbol id="ak-i-list-filter" viewBox="0 0 24 24"><path d="M2 5h20" /><path d="M6 12h12" /><path d="M9 19h6" /></symbol>
+  <symbol id="ak-i-log-in" viewBox="0 0 24 24"><path d="m10 17 5-5-5-5" /><path d="M15 12H3" /><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /></symbol>
+  <symbol id="ak-i-log-out" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5" /><path d="M21 12H9" /><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /></symbol>
+  <symbol id="ak-i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" /></symbol>
+  <symbol id="ak-i-menu" viewBox="0 0 24 24"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></symbol>
+  <symbol id="ak-i-minimize" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3" /><path d="M21 8h-3a2 2 0 0 1-2-2V3" /><path d="M3 16h3a2 2 0 0 1 2 2v3" /><path d="M16 21v-3a2 2 0 0 1 2-2h3" /></symbol>
+  <symbol id="ak-i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2" /><line x1="8" x2="16" y1="21" y2="21" /><line x1="12" x2="12" y1="17" y2="21" /></symbol>
+  <symbol id="ak-i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></symbol>
+  <symbol id="ak-i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
+  <symbol id="ak-i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></symbol>
+  <symbol id="ak-i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></symbol>
+  <symbol id="ak-i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></symbol>
+  <symbol id="ak-i-route" viewBox="0 0 24 24"><path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15" /><circle cx="18" cy="19" r="3" /><circle cx="6" cy="5" r="3" /></symbol>
+  <symbol id="ak-i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></symbol>
+  <symbol id="ak-i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></symbol>
+  <symbol id="ak-i-skip-forward" viewBox="0 0 24 24"><path d="M21 4v16" /><path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z" /></symbol>
+  <symbol id="ak-i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3" /><path d="M12 19H3" /><path d="M14 3v4" /><path d="M16 17v4" /><path d="M21 12h-9" /><path d="M21 19h-5" /><path d="M21 5h-7" /><path d="M8 10v4" /><path d="M8 12H3" /></symbol>
+  <symbol id="ak-i-star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z" /></symbol>
+  <symbol id="ak-i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></symbol>
+  <symbol id="ak-i-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
+  <symbol id="ak-i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></symbol>
+  <symbol id="ak-i-user-plus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><line x1="19" x2="19" y1="8" y2="14" /><line x1="22" x2="16" y1="11" y2="11" /></symbol>
+  <symbol id="ak-i-user-round" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" /></symbol>
+  <symbol id="ak-i-circle-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.6 2.54c-1.1.7-1.6 1.12-1.6 2.15M12 17h.01"/></symbol>
+  <symbol id="ak-i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+  <symbol id="ak-i-picture-ratio" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="2"/><path d="M5.5 11v-3h4m5 8h4v-3"/></symbol>
+  <symbol id="ak-i-fit-video" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="2"/><path d="M8 5v14m8-14v14"/></symbol>
+  <symbol id="ak-i-fill-video" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M3 3l6 6m6 6 6 6"/></symbol>
+  <symbol id="ak-i-stretch-video" viewBox="0 0 24 24"><path d="M2 5h20M2 19h20M2 12h20m-4-4 4 4-4 4M6 8l-4 4 4 4"/></symbol>
+  <symbol id="ak-i-pixel-video" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="2"/><path d="M5.5 10 7.5 8v8m7-6 2-2v8M12 10v.2m0 3.6v.2"/></symbol>
+  <symbol id="ak-i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="ak-i-arrow-up-down" viewBox="0 0 24 24"><path d="M3 7l4-4 4 4M7 3v17m6-3 4 4 4-4M17 4v17"/></symbol>
+  <symbol id="ak-i-ellipsis" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="ak-i-calendar-check-2" viewBox="0 0 24 24"><path d="M8 2v4m8-4v4M21 14V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8M3 10h18m-5 10 2 2 4-4"/></symbol>
+  <symbol id="ak-i-hard-drive" viewBox="0 0 24 24"><path d="M22 12H2m3.45-6.89L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"/></symbol>
+</svg>
+<!-- END inline icons -->
+<header class="topbar">
+  <div class="tb-main">
+    <button type="button" class="brand" id="brand" title="返回红果短剧首页"><!-- BEGIN brand icon --><svg class="brand-mark" width="34" height="34" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><g fill="#db382a"><path d="M2 14h36v18a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><rect width="36" height="8.8" x="0.3" y="6.5" rx="3.4" transform="rotate(-10 1 14)"/></g><g fill="#fff"><path d="m7 8 4-.75 4.4 4.4-4 .8zm10-1.8 4-.7 4.4 4.4-4 .75zm10-1.7 4-.7 4 4.3-4 .8zM16 20a1 1 0 0 1 1.5-.9l10 5.4a1 1 0 0 1 0 1.9l-10 5.4a1 1 0 0 1-1.5-.9Z"/></g></svg><!-- END brand icon -->爱看短剧</button>
+    <nav class="nav">
+      <button id="btnHome" class="navbtn active">首页</button>
+      <button id="btnRecommend" class="navbtn">推荐</button>
+      <button id="btnForYou" class="navbtn" title="基于你的观看历史推荐（跨设备同步）">猜你喜欢</button>
+      <button id="btnOffline" class="navbtn" type="button">本地观看</button>
+      <button id="navTasks" class="navbtn" type="button" aria-label="下载任务">下载<span>任务</span></button>
+      <button id="navSubs" class="navbtn" type="button" aria-label="订阅管理">订阅<span>管理</span></button>
+    </nav>
+    <div class="searchbox">
+      <input id="q" type="search" enterkeyhint="search" aria-label="搜索剧名" placeholder="搜索剧名" autocomplete="off" />
+      <button id="btnSearch" type="button" aria-label="搜索"><svg class="icon" aria-hidden="true"><use href="#ak-i-search"></use></svg></button>
+      <button type="button" id="searchCancel" aria-label="取消搜索">取消</button>
+    </div>
+    <div class="tbmenus" id="tbMenus">
+      <div class="tbmenu" id="menuSource">
+        <button id="btnMenuSource" class="menubtn" type="button" aria-haspopup="true" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-layers"></use></svg><span id="currentSource">切换来源</span><svg class="icon" aria-hidden="true"><use href="#ak-i-chevron-down"></use></svg></button>
+        <div class="menupanel wide hidden" data-title="数据源">
+          <label class="menulabel" for="sourceSelect">切换数据源</label>
+          <select id="sourceSelect" class="select" title="目前使用的数据源（点击切换）"></select>
+          <div id="sourceChoices" role="group" aria-label="选择数据源"></div>
+          <button id="btnPlayRoute" class="menuitem playroute" type="button" title="第三方源优先直连源站，失败时自动回退本站代理；内置红果始终走本站（需服务端解密）">线路：直连优先</button>
+          <div class="menurow">
+            <button id="btnImport" class="menuitem" type="button" title="新增糖葫芦风格 JS 源"><svg class="icon" aria-hidden="true"><use href="#ak-i-plus"></use></svg>新增</button>
+            <button id="btnManage" class="menuitem" type="button" title="管理数据源：启用 / 日志 / 删除"><svg class="icon" aria-hidden="true"><use href="#ak-i-settings"></use></svg>管理</button>
+          </div>
+        </div>
+      </div>
+      <div class="tbmenu" id="menuHistory">
+        <button id="btnMenuHistory" title="历史、收藏与下载" aria-label="历史、收藏与下载" class="menubtn" type="button" aria-haspopup="true" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-history"></use></svg><span id="menuHistDot" class="dot hidden"></span></button>
+        <div class="menupanel hidden" data-title="历史">
+          <button id="btnHistory" class="menuitem" type="button" title="在看：观看历史与续播"><svg class="icon" aria-hidden="true"><use href="#ak-i-history"></use></svg>在看</button>
+          <button id="btnFavs" class="menuitem" type="button" title="我的收藏"><svg class="icon" aria-hidden="true"><use href="#ak-i-bookmark"></use></svg>收藏</button>
+          <button id="btnFollows" class="menuitem" type="button" title="追剧提醒"><svg class="icon" aria-hidden="true"><use href="#ak-i-bell"></use></svg>追剧<span id="followBadge" class="badge hidden"></span></button>
+          <button id="btnDownloads" class="menuitem" type="button" title="下载到 NAS：查看进度与管理"><svg class="icon" aria-hidden="true"><use href="#ak-i-download"></use></svg>下载</button>
+        </div>
+      </div>
+      <div class="tbmenu" id="menuTheme">
+        <button id="btnMenuTheme" title="切换外观" aria-label="切换外观" class="menubtn" type="button" aria-haspopup="true" aria-expanded="false"><span id="themeIcon"><svg class="icon" aria-hidden="true"><use href="#ak-i-monitor"></use></svg></span></button>
+        <div class="menupanel hidden" data-title="外观">
+          <button class="menuitem themechoice menucheckbox" data-theme-mode="light" type="button"><span><svg class="icon" aria-hidden="true"><use href="#ak-i-sun"></use></svg>浅色</span></button>
+          <button class="menuitem themechoice menucheckbox" data-theme-mode="dark" type="button"><span><svg class="icon" aria-hidden="true"><use href="#ak-i-moon"></use></svg>深色</span></button>
+          <button class="menuitem themechoice menucheckbox" data-theme-mode="auto" type="button"><span><svg class="icon" aria-hidden="true"><use href="#ak-i-monitor"></use></svg>跟随设备</span></button>
+        </div>
+      </div>
+      <div class="tbmenu" id="menuAccount">
+        <button id="btnMenuAccount" aria-label="账号和设置" class="menubtn" type="button" aria-haspopup="true" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-user-round"></use></svg><span id="accountDot" class="dot hidden" data-inbox-dot aria-hidden="true"></span></button>
+        <div class="menupanel hidden" data-title="账号">
+          <button id="btnInbox" class="menuitem hidden" type="button" aria-haspopup="dialog" aria-controls="inboxDialog"><svg class="icon" aria-hidden="true"><use href="#ak-i-bell-ring"></use></svg>消息<span class="hidden" data-inbox-dot aria-hidden="true"></span></button>
+          <button id="btnAccount" class="menuitem" type="button" title="使用账号密码登录"><svg class="icon" aria-hidden="true"><use href="#ak-i-log-in"></use></svg>账号登录</button>
+          <button id="btnRegister" class="menuitem" type="button" title="注册新账号"><svg class="icon" aria-hidden="true"><use href="#ak-i-user-plus"></use></svg>注册账号</button>
+          <button id="btnLogout" class="menuitem hidden" type="button" title="退出登录"><svg class="icon" aria-hidden="true"><use href="#ak-i-log-out"></use></svg>退出</button>
+          <button id="btnDeleteAccount" class="menuitem hidden" type="button" title="删除当前账号与相关数据"><svg class="icon" aria-hidden="true"><use href="#ak-i-trash-2"></use></svg>删除账号</button>
+          <button id="btnAccessToken" class="menuitem" type="button" title="修改本浏览器保存的站点访问口令"><svg class="icon" aria-hidden="true"><use href="#ak-i-key-round"></use></svg>修改站点 Token</button>
+          <button id="btnSettings" class="menuitem" type="button" title="显示偏好、站点访问、海报缓存和数据源更新"><svg class="icon" aria-hidden="true"><use href="#ak-i-settings"></use></svg>个人设置</button>
+          <small id="appVersion" class="ver" title="当前版本"></small>
+        </div>
+      </div>
+    </div>
+    <button id="btnMobileMenu" class="mobilemenu-btn" type="button" aria-label="个人中心" aria-haspopup="dialog" aria-controls="mobileProfile" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-user-round"></use></svg><span class="dot hidden" data-inbox-dot aria-hidden="true"></span></button>
+  </div>
+</header>
+<dialog id="akViewingDialog" class="ac-create" aria-labelledby="akViewTitle">
+  <form id="akViewForm" novalidate>
+    <header>
+      <h2 id="akViewTitle" tabindex="-1" autofocus>观看统计</h2>
+      <button id="akViewClose" class="ac-close" type="button" aria-label="关闭观看统计"><svg class="icon" aria-hidden="true"><use href="#ak-i-x"></use></svg></button>
+    </header>
+    <div id="akViewContent" class="ac-content"></div>
+    <div id="akViewActions" class="ac-actions" hidden>
+      <p id="akViewStatus" role="status" class="ac-status"></p>
+      <button id="akViewCancel" type="button" class="btn ghost">取消</button>
+      <button id="akViewSave" type="submit" class="btn" disabled>保存设置</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="backupEnterDialog" class="ac-create" aria-labelledby="backupEnterTitle" aria-describedby="backupEnterPoint backupEnterScope">
+  <form id="backupEnterForm" autocomplete="off">
+    <header>
+      <h2 id="backupEnterTitle" tabindex="-1" autofocus>进入恢复模式</h2>
+      <button type="button" id="backupEnterClose" class="ac-close" aria-label="关闭恢复提示"><svg class="icon" aria-hidden="true"><use href="#ak-i-x"></use></svg></button>
+    </header>
+    <div class="ac-content">
+      <strong id="backupEnterPoint"></strong>
+      <p id="backupEnterScope">本次仅选择恢复点，进入后不会自动恢复。请先另存恢复码。进入后所有用户的播放、下载和后台追更都会暂停。随后可按类别勾选、选择单季或整库，预览并再次确认后才写入。日备不含视频原片。</p>
+      <label id="backupEnterAuth" class="ac-field">主管理员当前密码
+        <input class="input" id="backupEnterPassword" type="password" autocomplete="current-password" required>
+      </label>
+      <div id="backupEnterKey" hidden>
+        <label for="backupRecoveryCode" class="ac-field">临时恢复码</label>
+        <div class="bk-code">
+          <input id="backupRecoveryCode" class="input" readonly spellcheck="false" autocomplete="off">
+          <button id="backupCopyCode" class="btn ghost" type="button">复制</button>
+        </div>
+        <p class="hint" id="backupCodeExpiry"></p>
+        <p class="hint">请先另存恢复码。只有当前标签页会暂存，换浏览器或关掉标签页后需要重新输入。请勿向他人透露。</p>
+        <label class="bk-agree"><input type="checkbox" id="backupCodeSaved">我已另存恢复码，同意暂停服务</label>
+      </div>
+      <p id="backupEnterStatus" role="status"></p>
+    </div>
+    <div class="ac-actions">
+      <button type="button" class="btn ghost" id="backupEnterCancel">取消</button>
+      <button type="submit" class="btn" id="backupEnterConfirm">验证密码</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="transcodeDialog" class="ac-create" aria-labelledby="transcodeTitle">
+  <form id="transcodeForm">
+    <header>
+      <h2 id="transcodeTitle" tabindex="-1" autofocus>硬件加速</h2>
+      <button id="transcodeClose" class="ac-close" type="button" aria-label="关闭硬件加速"><svg class="icon" aria-hidden="true"><use href="#ak-i-x"></use></svg></button>
+    </header>
+    <div class="ac-content">
+      <div id="transcodeFields" hidden>
+        <div class="tc-row">
+          <strong>当前转码方式</strong>
+          <button type="button" id="transcodeProbe" class="btn ghost" aria-controls="transcodeCapabilities" title="用合成片段试转，不保存设置">检测设备</button>
+        </div>
+        <p id="transcodeDevice" class="hint"></p>
+        <div id="transcodeCurrent">
+          <dl id="transcodeBase">
+            <div><dt>H.264 编码</dt><dd id="transcodeEncoder"></dd></div>
+            <div><dt>HEVC 解码</dt><dd id="transcodeDecoder"></dd></div>
+            <div><dt>VVC 解码</dt><dd id="transcodeVvc"></dd></div>
+          </dl>
+          <table class="tc-formats" id="transcodeActive" aria-label="当前分格式转码方式" hidden></table>
+        </div>
+        <p id="transcodeReason" class="hint"></p>
+        <label class="ac-field">转码策略
+          <select id="transcodeMode" class="select" aria-describedby="transcodeHelp" disabled>
+            <option value="inherit">跟随部署设置</option>
+            <option value="adaptive">按格式自动适配</option>
+            <option value="auto">自动选择编码器</option>
+            <option value="x264">软件 · x264</option>
+            <option value="qsv">硬件 · QSV</option>
+            <option value="vaapi">硬件 · VAAPI</option>
+          </select>
+        </label>
+        <p id="transcodeHelp" class="hint"></p>
+        <table class="tc-formats" id="transcodePreview" aria-label="分格式转码预览" hidden></table>
+        <div class="tc-row" id="transcodeHevcChoice">
+          <strong id="transcodeHevcLabel">HEVC 硬件解码</strong>
+          <button type="button" class="update-toggle" role="switch" aria-labelledby="transcodeHevcLabel"
+            aria-describedby="transcodeHevcHint" aria-checked="false" id="transcodeHevc" disabled></button>
+        </div>
+        <p id="transcodeHevcHint" class="hint"></p>
+        <details id="transcodeCapabilities" hidden>
+          <summary>设备检测详情</summary>
+          <p class="hint" id="transcodeChecked"></p>
+          <ul id="transcodeResults"></ul>
+          <table class="tc-formats" id="transcodeTests" aria-label="各格式硬件解码检测结果" hidden></table>
+          <div id="transcodeIssues"></div>
+        </details>
+        <p class="hint tc-note">仅影响本站新建的转码任务。设备不可用时会尝试软件转码。直接播放和原文件不受影响。</p>
+      </div>
+      <p id="transcodeStatus" role="status"></p>
+    </div>
+    <div class="ac-actions">
+      <button type="button" class="btn ghost" id="transcodeCancel">取消</button>
+      <button type="button" class="btn" id="transcodeRetry" hidden>重新读取</button>
+      <button type="submit" class="btn" id="transcodeSave" disabled>保存</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="profileAvatarDialog" aria-labelledby="apTitle">
+  <form id="profileAvatarForm">
+    <header><h2 id="apTitle">更换头像</h2>
+      <button id="apClose" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#ak-i-x"></use></svg></button>
+    </header>
+    <div id="apGrid" role="radiogroup" aria-labelledby="apTitle"></div>
+    <footer><span id="apHint" role="status"></span><button type="submit" class="btn primary" id="apSave">保存</button></footer>
+  </form>
+</dialog>
+<dialog id="mobileProfile" aria-labelledby="mobileProfileTitle">
+  <header class="mp-head">
+    <h2 id="mobileProfileTitle">个人中心</h2>
+    <button id="btnMobileMenuClose" type="button" aria-label="关闭个人中心" autofocus><svg class="icon" aria-hidden="true"><use href="#ak-i-x"></use></svg></button>
+  </header>
+  <div class="mp-body">
+    <section id="mpMain" aria-labelledby="mpName">
+      <div class="ap-identity">
+        <button type="button" id="mpAvatarEdit" aria-label="更换头像" aria-haspopup="dialog" hidden>
+          <img class="ap-thumb" alt="">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15z"/></svg>
+        </button>
+        <button id="mpIdentity" class="mp-identity" type="button">
+          <span class="mp-avatar" aria-hidden="true"></span><span class="mp-who"><b id="mpName">登录 / 注册</b><small id="mpHint">账号密码或个人 Token 登录</small></span>
+          <svg class="icon mp-chevron" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg>
+        </button>
+      </div>
+      <button type="button" class="hidden" data-profile-action="btnInbox" aria-haspopup="dialog" aria-controls="inboxDialog"><svg class="icon" aria-hidden="true"><use href="#ak-i-bell-ring"></use></svg>消息<span class="hidden" data-inbox-dot aria-hidden="true"></span><svg class="icon mp-chevron" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg></button>
+      <div class="mp-grid" role="group" aria-label="常用入口">
+        <button type="button" data-profile-action="btnSettings"><svg class="icon" aria-hidden="true"><use href="#ak-i-settings"></use></svg><span>个人设置</span><svg class="icon mp-chevron" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg></button>
+        <button type="button" data-profile-action="btnHistory"><svg class="icon" aria-hidden="true"><use href="#ak-i-history"></use></svg><span>观看历史</span><svg class="icon mp-chevron" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg></button>
+        <button type="button" data-profile-action="btnFavs"><svg class="icon" aria-hidden="true"><use href="#ak-i-bookmark"></use></svg><span>我的收藏</span><svg class="icon mp-chevron" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg></button>
+        <button type="button" data-profile-action="btnFollows"><svg class="icon" aria-hidden="true"><use href="#ak-i-bell"></use></svg><span>追剧提醒</span><svg class="icon mp-chevron" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg></button>
+      </div>
+      <footer class="mp-foot"><button id="mpAccess" type="button" data-profile-action="btnAccessToken">修改站点 Token</button><small id="mpVersion" aria-label="当前版本"></small></footer>
+    </section>
+    <section id="mpAccount" hidden>
+      <p class="mp-identity"><span class="mp-avatar" aria-hidden="true"></span><b id="mpAccountName"></b></p>
+      <div class="mp-account-actions" role="group" aria-label="账号操作">
+        <button type="button" data-profile-action="btnLogout"><svg class="icon" aria-hidden="true"><use href="#ak-i-log-out"></use></svg>退出登录</button>
+        <button type="button" data-profile-action="btnDeleteAccount"><svg class="icon" aria-hidden="true"><use href="#ak-i-trash-2"></use></svg>删除账号</button>
+        <button id="mpBack" type="button"><svg class="icon" aria-hidden="true"><use href="#ak-i-arrow-left"></use></svg>返回个人中心</button>
+      </div>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="inboxDialog" aria-labelledby="inboxTitle">
+  <header class="inbox-head">
+    <button id="inboxBack" type="button" aria-label="返回" autofocus><svg class="icon" aria-hidden="true"><use href="#ak-i-arrow-left"></use></svg></button>
+    <h2 id="inboxTitle">消息</h2>
+    <button id="inboxPrefsToggle" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#ak-i-settings"></use></svg>消息设置</button>
+  </header>
+  <div class="inbox-body">
+    <p id="inboxStatus" role="status"></p>
+    <button id="inboxRetry" type="button" hidden>重新加载</button>
+    <section id="inboxFeed" aria-label="站内消息" hidden>
+      <button id="inboxRequests" type="button" hidden></button>
+      <div class="inbox-filter">
+        <input id="inboxQuery" type="search" placeholder="搜索剧名" aria-label="搜索剧名" autocomplete="off" maxlength="256" />
+        <select id="inboxKind" aria-label="消息类型"><option value="">全部类型</option></select>
+      </div>
+      <div class="inbox-actions">
+        <button id="inboxAll" type="button" aria-pressed="true">全部</button>
+        <button id="inboxUnread" type="button" aria-pressed="false">未读</button>
+        <button id="inboxReadAll" type="button">全部已读</button>
+        <button id="inboxClear" type="button" hidden>清除筛选</button>
+      </div>
+      <p id="inboxSummary" role="status" hidden></p>
+      <ol id="inboxList" aria-label="消息列表"></ol>
+      <p id="inboxEmpty" hidden></p>
+    </section>
+    <form id="inboxPrefs" hidden>
+      <fieldset>
+        <legend>免打扰</legend>
+        <label class="inbox-check"><input type="checkbox" id="inboxQuiet" />开启免打扰</label>
+        <div class="inbox-times">
+          <label>开始<input id="inboxStart" type="time" value="22:00" required /></label>
+          <label>结束<input id="inboxEnd" type="time" value="08:00" required /></label>
+        </div>
+        <p>按此设备的时间静默收取消息。时段结束后，首次查看时显示未读摘要。</p>
+      </fieldset>
+      <fieldset>
+        <legend>分类提醒</legend>
+        <p>取消勾选后，该类消息仍会保留在列表中，不再显示未读点或计入摘要。</p>
+        <div id="inboxKinds"></div>
+      </fieldset>
+      <button id="inboxSave" type="submit">保存设置</button>
+    </form>
+  </div>
+</dialog>
+
+<main id="main">
+  <section id="offlinePage" class="hidden" aria-label="本地观看"></section>
+  <div id="content">
+    <div id="banners" class="banners hidden">
+      <div id="healthBar" class="healthbar hidden"></div>
+      <div id="notice" class="notice hidden"></div>
+    </div>
+    <section id="homeHero" class="home-hero hidden" aria-label="今日精选">
+      <div id="hhBg" class="hh-bg" aria-hidden="true"></div>
+      <div class="hh-poster" aria-hidden="true"><img id="hhImg" alt="" referrerpolicy="no-referrer" /></div>
+      <div class="hh-copy">
+        <div class="hh-kicker" id="hhKicker">今日精选</div>
+        <h2 id="hhTitle" class="hh-title" aria-live="polite"></h2>
+        <div class="hh-data"><div id="hhMeta" class="hh-meta"></div><div id="hhTags" class="hh-tags"></div></div>
+        <div class="hh-synopsis">
+          <p id="hhDesc" class="hh-desc"></p>
+          <button id="hhMore" type="button" class="hh-more hidden" aria-expanded="false" aria-controls="hhDesc">展开简介</button>
+        </div>
+        <div class="hh-actions">
+          <button id="featuredPlay" class="btn hh-play" type="button"><svg class="icon" aria-hidden="true"><use href="#ak-i-play"></use></svg><span>立即播放</span></button>
+          <button id="hhOpen" class="ak-more" type="button">查看详情<svg class="icon" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg></button>
+          </div></div>
+      <div class="hh-pager" id="hhPager">
+            <button id="hhPrev" type="button" title="上一部" aria-label="上一部"><svg class="icon" aria-hidden="true"><use href="#ak-i-chevron-left"></use></svg></button>
+    <span id="hhPosition"></span>
+        <div class="hh-strip" id="hhStrip" role="group" aria-label="切换精选短剧"></div>
+        <button id="hhShuffle" type="button" title="下一部" aria-label="下一部"><svg class="icon" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg></button>
+      </div>
+    </section>
+    <div id="akActivity" hidden></div>
+    <section id="listHead" class="list-head" aria-live="polite">
+      <div class="lh-main">
+        <div id="lhKicker" class="lh-kicker">今日片单</div>
+        <h1 id="lhTitle" class="lh-title">热播片单</h1>
+        <p id="lhSub" class="lh-sub">红果实时热播 · 向下滚动自动加载</p>
+      </div>
+      <div class="lh-side"><span id="lhCount" class="lh-count">—</span><span id="lhCountLabel" class="lh-count-label">部短剧</span></div>
+      <button type="button" id="akShuffle" class="ak-more hidden"><svg class="icon" aria-hidden="true"><use href="#ak-i-refresh-cw"></use></svg>换一批</button>
+      <div class="density" role="group" aria-label="海报大小">
+        <button id="viewLarge" type="button" aria-pressed="true" aria-label="大海报" title="大海报"><svg class="icon" aria-hidden="true"><use href="#ak-i-grid-2x2"></use></svg></button>
+        <button id="viewCompact" type="button" aria-pressed="false" aria-label="紧凑海报" title="紧凑海报"><svg class="icon" aria-hidden="true"><use href="#ak-i-grid-3x3"></use></svg></button>
+      </div>
+    </section>
+    <div id="chipbar" class="chipbar">
+      <div id="chips" class="channel-groups"></div>
+    </div>
+    <div id="searchFilters" role="group" aria-label="筛选搜索平台"></div>
+    <div id="grid" class="grid"></div>
+    <div id="homeShelves"></div>
+    <div class="morebar"><button id="btnMore" class="btn ghost hidden">加载更多</button></div>
+    <div id="sentinel" class="sentinel" aria-hidden="true"></div>
+    <div id="autoMore" class="automore hidden">正在加载更多…</div>
+    <div id="empty" class="empty hidden"></div>
+    <div id="searchRelated"></div>
+  </div>
+</main>
+
+<section id="detail" class="detail hidden">
+  <div class="detail-crumb">
+    <button id="btnBack" class="btn ghost back"><svg class="icon" aria-hidden="true"><use href="#ak-i-arrow-left"></use></svg>返回</button>
+    <span class="detail-crumb-text">剧集详情</span>
+  </div>
+  <div class="detail-hero">
+    <div id="dBackdrop" class="d-backdrop" aria-hidden="true"></div>
+    <div class="d-shade" aria-hidden="true"></div>
+    <div class="detail-head">
+      <div class="dposter-wrap">
+        <img id="dCover" class="dcover" alt="" referrerpolicy="no-referrer" />
+      </div>
+      <div class="dmain">
+        <div class="d-kicker"><span class="d-pulse" aria-hidden="true"></span><span>剧集详情</span><span id="dSource" class="dsource"></span></div>
+        <h1 id="dTitle"></h1>
+        <div class="dmeta-row"><div id="dMeta" class="dmeta"></div></div>
+        <div id="dTags" class="dtags hidden"></div>
+      </div>
+      <div class="dextra">
+        <p id="dDesc" class="ddesc"></p>
+        <button id="dDescMore" aria-controls="dDesc" aria-expanded="false" class="ddesc-more hidden" type="button">展开简介</button>
+        <div id="dActions" class="dacts">
+          <button id="dStart" type="button" class="btn hidden"></button>
+          <button id="dFav" class="btn ghost mini"><svg class="icon" aria-hidden="true"><use href="#ak-i-bookmark"></use></svg>收藏</button>
+          <button id="dPlaylist" type="button" class="btn ghost mini" aria-haspopup="dialog" aria-controls="playlistDialog" disabled><svg class="icon" aria-hidden="true"><use href="#ak-i-plus"></use></svg>加片单</button>
+          <button id="dFollow" class="btn ghost mini"><svg class="icon" aria-hidden="true"><use href="#ak-i-bell"></use></svg>追更</button>
+          <a id="dOfficial" class="btn ghost mini hidden" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"><svg class="icon" aria-hidden="true"><use href="#ak-i-external-link"></use></svg>前往原站</a>
+          <button id="dLinked" class="btn ghost mini hidden" type="button" aria-haspopup="dialog" aria-controls="linkedModal"><svg class="icon" aria-hidden="true"><use href="#ak-i-link"></use></svg>授权片单</button>
+          <button id="dSubscribe" class="btn ghost mini" type="button" title="订阅自动下载" aria-haspopup="dialog" aria-controls="subscribeModal" disabled><svg class="icon" aria-hidden="true"><use href="#ak-i-refresh-cw"></use></svg>订阅</button>
+          <button id="dDownload" class="btn ghost mini" type="button" title="下载到服务端 NAS"><svg class="icon" aria-hidden="true"><use href="#ak-i-download"></use></svg>下载</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="dResume" class="resume hidden"></div>
+  <div id="dSeasons" class="seasons hidden"></div>
+  <div id="dLines" class="lines"></div>
+  <div class="detail-section-head">
+    <div class="ds-head-main">
+      <div class="lh-kicker">EPISODES</div>
+      <h2 id="dEpsTitle" class="lh-title">选集</h2>
+      <p id="dEpsSub" class="lh-sub">点击任意一集开始播放</p>
+    </div>
+    <div class="lh-side"><span id="dEpCount" class="lh-count">0</span><span class="lh-count-label">集</span></div>
+  </div>
+  <div id="dEps" class="eps"></div>
+</section>
+
+<section id="settings" class="settings hidden" aria-labelledby="updateHeading">
+  <div class="settings-crumb">
+    <button id="btnSettingsBack" class="btn ghost back" type="button"><svg class="icon" aria-hidden="true"><use href="#ak-i-arrow-left"></use></svg>返回</button>
+  </div>
+  <header class="update-head">
+    <h1 id="updateHeading">个人设置</h1>
+  </header>
+  <section id="akPasswordSettings" aria-labelledby="akAccountHeading" hidden>
+    <div class="update-heading">
+      <div class="ap-user">
+        <button type="button" id="apSettingsImage" aria-label="选择个人头像" aria-haspopup="dialog" hidden><img class="ap-thumb" alt=""></button>
+        <div><h2 id="akAccountHeading">个人账号</h2><p id="akSignedName" class="hint"></p></div>
+      </div>
+      <div class="ap-actions">
+        <button type="button" class="btn ghost" id="apSettingsEdit" aria-haspopup="dialog" hidden>更换头像</button>
+        <button type="button" class="btn ghost" id="akChangePassword" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#ak-i-key-round"></use></svg>修改密码</button>
+      </div>
+    </div>
+  </section>
+  <section id="akViewingPanel" aria-labelledby="akViewingHeading" hidden>
+    <div class="update-heading">
+      <div><h2 id="akViewingHeading">观看统计</h2><p class="hint">查看每日时长、剩余额度和可观看时段</p></div>
+      <button type="button" class="btn ghost" id="akViewingOpen" aria-label="查看观看统计" aria-haspopup="dialog" aria-controls="akViewingDialog">查看</button>
+    </div>
+  </section>
+  <section class="ak-personal">
+    <h2>界面外观</h2>
+    <div class="ak-modes" role="group" aria-label="界面外观"><button class="themechoice" role="radio" data-theme-mode="light">浅色</button><button class="themechoice" role="radio" data-theme-mode="dark">深色</button><button class="themechoice" role="radio" data-theme-mode="auto">跟随设备</button></div>
+  </section>
+  <section class="access-setting" aria-labelledby="tvLayoutTitle">
+    <div>
+      <h2 id="tvLayoutTitle">电视布局</h2>
+      <p class="hint" id="tvLayoutHint">仅在本机启用。方向键移动，确定选择，返回关闭。播放时按上下键显示控制栏。</p>
+    </div>
+    <button id="tvLayoutToggle" type="button" class="update-toggle" role="switch" aria-checked="false"
+      aria-labelledby="tvLayoutTitle" aria-describedby="tvLayoutHint">已关闭</button>
+  </section>
+  <section class="access-setting" aria-labelledby="adultContentHeading">
+    <div>
+      <h2 id="adultContentHeading">18+ 内容</h2>
+      <p id="adultContentHint" class="hint" hidden></p>
+    </div>
+    <button type="button" id="adultContentSwitch" class="update-toggle" role="switch"
+      aria-checked="false" aria-labelledby="adultContentHeading" aria-describedby="adultContentHint">已关闭</button>
+  </section>
+  <section id="tvAccountPanel" aria-labelledby="tvAccountsTitle" hidden>
+    <div class="update-heading">
+      <div><h2 id="tvAccountsTitle">电视账号</h2><p class="hint">选择头像和可观看的平台。电视端使用六位数字密码登录。</p></div>
+      <button id="tvAccountsToggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="tvAccountsBody">管理</button>
+    </div>
+    <div id="tvAccountsBody" hidden></div>
+    <p id="tvAccountsNote" role="status" class="hint"></p>
+  </section>
+  <section id="familyPanel" aria-labelledby="familyHeading" hidden>
+    <div class="update-heading">
+      <div><h2 id="familyHeading">家庭模式</h2><p class="hint" id="familyHint"></p></div>
+      <button id="familyToggle" type="button" class="btn ghost" aria-controls="familyBody" aria-expanded="false">设置</button>
+    </div>
+    <p id="familyStatus" role="status" class="hint"></p>
+    <div id="familyBody" hidden></div>
+  </section>
+  <section id="playDevices" aria-labelledby="deviceHeading" hidden>
+    <div class="update-heading"><h2 id="deviceHeading">播放设备</h2><button type="button" id="devicesRefresh" class="btn ghost">刷新</button></div>
+    <p id="deviceInfo" class="hint" role="status"></p>
+    <div id="deviceItems"></div>
+  </section>
+  <section class="access-setting" aria-labelledby="siteAccessHeading">
+    <div>
+      <h2 id="siteAccessHeading">站点 Token 验证</h2>
+      <p id="siteAccessHint" class="hint">正在读取访问设置…</p>
+    </div>
+    <button type="button" id="siteAccessSwitch" class="update-toggle" role="switch"
+      aria-checked="true" aria-labelledby="siteAccessHeading" aria-describedby="siteAccessHint" disabled>读取中</button>
+    <p id="siteAccessStatus" class="hint" role="status"></p>
+  </section>
+  <section class="rec-prefs" aria-labelledby="recHeading">
+    <div class="update-heading">
+      <div>
+        <h2 id="recHeading">推荐偏好</h2>
+        <p class="hint" id="recScope">调整猜你喜欢的题材和推荐反馈</p>
+      </div>
+      <button type="button" id="recToggle" class="btn ghost" aria-expanded="false" aria-controls="recBody">管理</button>
+    </div>
+    <div id="recBody" hidden>
+      <div class="rec-tabs" role="group" aria-label="推荐偏好管理">
+        <button type="button" aria-pressed="true">兴趣画像</button>
+        <button type="button" aria-pressed="false">偏好题材</button>
+        <button type="button" aria-pressed="false">推荐反馈</button>
+      </div>
+      <div id="recContent"></div>
+      <p class="rec-error" role="alert" id="recError"></p>
+    </div>
+  </section>
+  <section class="poster-prefs" aria-labelledby="posterCacheHeading">
+    <div class="update-heading">
+      <div>
+        <h2 id="posterCacheHeading">在线海报缓存</h2>
+        <p id="posterCacheUsage" class="hint" role="status">正在读取…</p>
+      </div>
+      <button type="button" id="posterCacheToggle" class="btn ghost" aria-expanded="false" aria-controls="posterCacheForm" disabled>管理</button>
+    </div>
+    <form id="posterCacheForm" class="hidden">
+      <button type="button" id="posterCacheEnabled" class="update-toggle" role="switch" aria-checked="true" aria-label="启用在线海报缓存">启用缓存</button>
+      <p class="hint">全站共用。海报从写入时算起，到期自动清理。空间不足时优先清理最久未查看的海报。</p>
+      <div class="poster-controls">
+        <label>容量上限（MiB）<input id="posterCacheLimit" type="number" inputmode="numeric" required min="64" max="4096" step="1" aria-describedby="posterCacheRange"></label>
+        <label>保留天数<input id="posterCacheDays" type="number" inputmode="numeric" required min="1" max="90" step="1" aria-describedby="posterCacheRange"></label>
+      </div>
+      <p id="posterCacheRange" class="hint">可设置 64–4096 MiB，保留 1–90 天。仅清理在线缓存，不影响本地海报和视频。</p>
+      <div class="poster-actions">
+        <button type="button" id="posterCacheClear" class="btn ghost" disabled>清空缓存</button>
+        <button id="posterCacheSave" type="submit" class="btn" disabled>保存</button>
+      </div>
+      <p id="posterCacheError" class="hint" role="alert"></p>
+    </form>
+  </section>
+  <section id="transcodeSettings" aria-labelledby="transcodeHeading" hidden>
+    <div class="update-heading">
+      <div>
+        <h2 id="transcodeHeading">硬件加速</h2>
+        <p class="hint">检测服务器能力，设置视频编码和 HEVC 解码方式</p>
+      </div>
+      <button id="btnTranscodeSettings" type="button" class="btn ghost" aria-label="管理硬件加速" aria-haspopup="dialog" aria-controls="transcodeDialog">管理</button>
+    </div>
+  </section>
+  <section id="playDiagSettings" aria-labelledby="playDiagTitle" hidden>
+    <div class="update-heading">
+      <div>
+        <h2 id="playDiagTitle">播放诊断</h2>
+        <p class="hint" id="playDiagState"></p>
+      </div>
+      <button type="button" class="btn ghost" id="playDiagOpen" aria-expanded="false" aria-controls="playDiagBody">查看</button>
+    </div>
+    <div id="playDiagBody" hidden>
+      <div class="play-diag-actions">
+        <button type="button" class="update-toggle" role="switch" aria-label="采集全站播放诊断" aria-checked="false" id="playDiagEnable"></button>
+        <button type="button" class="btn ghost" id="playDiagRefresh">刷新</button>
+        <button type="button" class="btn ghost" id="playDiagClear">清空诊断</button>
+      </div>
+      <p id="playDiagStatus" class="hint" role="status"></p>
+      <div id="playDiagResults"></div>
+    </div>
+  </section>
+  <section id="backupSettings" aria-labelledby="backupTitle" hidden>
+    <div class="update-heading">
+      <div>
+        <h2 id="backupTitle">备份与恢复</h2>
+        <p class="hint">进入恢复模式会暂停服务。确认恢复前可核对内容，备份不含视频原片。</p>
+      </div>
+      <button type="button" class="btn ghost" id="backupOpen" aria-controls="backupBody" aria-expanded="false">管理</button>
+    </div>
+    <div id="backupBody" hidden>
+      <form id="backupAuth" hidden>
+        <label for="backupProof">站点所有者 Token</label>
+        <input type="password" id="backupProof" placeholder="仅本次验证使用" autocomplete="off" spellcheck="false" required />
+        <button type="submit" class="btn ghost">验证</button>
+      </form>
+      <p id="backupStatus" class="hint" role="status"></p>
+      <div id="backupControls" hidden>
+        <form id="backupRules">
+          <label><input type="checkbox" id="backupEnabled" />启用每日备份和变更前检查点</label>
+          <label>北京时间<input type="time" id="backupAt" required /></label>
+          <label>容量上限（MiB）<input type="number" min="256" max="262144" id="backupLimit" required /></label>
+          <label>保留成功日点数<input type="number" min="1" max="30" id="backupKeep" required /></label>
+          <button type="submit" class="btn">保存</button>
+        </form>
+        <p class="hint">超出容量时保留原恢复点并提示。日备轮换不会移除检查点、部署冷备或视频。</p>
+        <div id="backupActions">
+          <button type="button" id="backupRun" class="btn ghost">立即备份</button>
+          <button type="button" id="backupRefresh" class="btn ghost">刷新状态</button>
+        </div>
+        <details id="backupGuide">
+          <summary>如何恢复备份？</summary>
+          <p class="hint">选择日备旁的「恢复」，验证主管理员密码并保存恢复码。确认后服务暂停，进入恢复模式，再选择内容并预览。</p>
+          <dl>
+            <dt>自选恢复</dt><dd>按用户、配置、媒体或播放数据勾选大类和子项。恢复所选项目会覆盖各账号的对应记录，保留当前密码、权限和未选项目。</dd>
+            <dt>分季恢复</dt><dd>只恢复所选季的档案和索引，保留订阅与观看进度。</dd>
+            <dt>整库恢复</dt><dd>观看进度和订阅等记录会回到备份时的状态。保留当前观看用时、统计和儿童申请。账号权限、片库归属、观看限额或队列有变时，整库恢复会暂停。恢复不修改视频，也不能找回丢失的视频。</dd>
+          </dl>
+          <p class="hint" id="backupGuideMode">确认写入前可直接退出。执行恢复前会另建检查点，复核通过后再恢复服务与追更。</p>
+        </details>
+        <ul id="backupList" aria-label="已发布恢复点"></ul>
+      </div>
+    </div>
+  </section>
+  <div id="akSettingsLinks">
+    <button type="button" class="btn ghost" data-command="btnAccessToken">修改站点 Token</button>
+    <section class="update-heading" aria-labelledby="akLibraryTitle">
+      <div><h2 id="akLibraryTitle">下载与媒体库</h2><p class="hint">保存位置、文件整理、媒体资料和追更设置</p></div>
+      <button id="btnLibrary" type="button" class="btn ghost" aria-label="管理下载与媒体库" aria-haspopup="dialog" aria-controls="libraryModal">管理</button>
+    </section>
+    <section class="update-heading" aria-labelledby="akSourcesTitle">
+      <div><h2 id="akSourcesTitle">数据源管理</h2><p class="hint">切换平台、检查连接、查看日志和更新来源</p></div>
+      <button id="btnSettingsSources" type="button" class="btn ghost" aria-label="管理数据源" aria-haspopup="dialog" aria-controls="manageModal">管理</button>
+    </section>
+  </div>
+</section>
+
+<div id="player" class="player hidden">
+  <div class="player-inner">
+    <div id="pBackdrop" class="p-backdrop" aria-hidden="true"></div>
+    <div id="pStage" class="p-stage">
+      <video id="video" playsinline webkit-playsinline preload="metadata" controlslist="nofullscreen"></video>
+      <div id="pLoading" class="p-loading hidden" aria-live="polite"><span class="p-spinner" aria-hidden="true"></span><span id="pLoadingText">正在加载…</span></div>
+      <div class="p-ui">
+        <div class="p-top">
+          <div class="p-heading">
+            <span id="pTitle" class="ptitle"></span>
+            <span id="pMeta" class="pmeta"></span>
+          </div>
+          <div class="p-top-right">
+            <span id="resBadge" class="resbadge hidden" title="当前播放分辨率"></span>
+            <button id="btnClosePlayer" class="p-icon-btn p-close" type="button" title="关闭播放器（Esc）" aria-label="关闭播放器">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#ak-i-arrow-left"></use></svg>
+            </button>
+          </div>
+        </div>
+        <button id="btnCenterPlay" class="p-center" type="button" title="播放 / 暂停（空格）" aria-label="播放 / 暂停">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.9l10.2-6.8c.6-.4.6-1.4 0-1.8L9.6 4.3C8.9 3.9 8 4.4 8 5.2z" fill="currentColor"/></svg>
+        </button>
+        <div id="playerError" class="player-error hidden" role="alert">
+          <span id="playerErrorText"></span>
+          <div class="p-error-actions">
+            <button id="btnPlayerRetry" class="btn ghost mini" type="button">重试</button>
+            <button id="btnPlayerSwitch" class="btn mini" type="button">换数据源</button>
+            <button id="btnPlayerFallback" class="btn mini hidden" type="button"></button>
+          </div>
+        </div>
+        <div class="p-bottom">
+          <div class="p-timeline">
+            <div id="pProgress" class="p-progress" role="slider" tabindex="0" aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="p-track">
+                <div id="pBuffer" class="p-buffer"></div>
+                <div id="pPlayed" class="p-played"><span class="p-knob"></span></div>
+              </div>
+            </div>
+            <div class="p-time"><span id="pCur">00:00</span><span class="p-sep">/</span><span id="pDur">00:00</span></div>
+          </div>
+          <div class="p-bar">
+            <div class="p-left">
+              <button id="btnPrev" class="p-icon-btn" aria-label="上一集" type="button" title="上一集（快捷键 B）">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 5l-9 7 9 7V5zM5 5h2v14H5z" fill="currentColor"/></svg>
+              </button>
+              <button id="btnPlayToggle" class="p-icon-btn" type="button" title="播放 / 暂停（空格）" aria-label="播放 / 暂停">
+                <svg class="p-ico p-ico-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.9l10.2-6.8c.6-.4.6-1.4 0-1.8L9.6 4.3C8.9 3.9 8 4.4 8 5.2z" fill="currentColor"/></svg>
+                <svg class="p-ico p-ico-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>
+              </button>
+              <button id="btnNext" class="p-icon-btn" aria-label="下一集" type="button" title="下一集（快捷键 N）">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5l9 7-9 7V5zm10 0h2v14h-2z" fill="currentColor"/></svg>
+              </button>
+              <button id="btnSeekBack" class="p-icon-btn p-skip" type="button" title="后退 15 秒（←）" aria-label="后退 15 秒">
+                <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                  <path transform="translate(32 0) scale(-1 1)" d="M26.9 11.7A12.05 12.05 0 1 1 16 4.8h3.1m-3.45-3.35L19.1 4.8l-3.45 3.35" stroke-width="2.15"/>
+                  <path transform="translate(16 17) scale(1.08) translate(-16 -17)" d="M10.3 14.08l2.65-1.83v9.4m8.24-9.4h-4.48l-.4 4.1a4.7 4.7 0 0 1 2.28-.57c1.8 0 3.02 1.14 3.02 2.91 0 1.86-1.39 3.07-3.22 3.07-1.1 0-2.02-.37-2.74-1.1" stroke-width="1.95"/>
+                </svg>
+              </button>
+              <button id="btnSeekForward" class="p-icon-btn p-skip" type="button" title="前进 15 秒（→）" aria-label="前进 15 秒">
+                <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M26.9 11.7A12.05 12.05 0 1 1 16 4.8h3.1m-3.45-3.35L19.1 4.8l-3.45 3.35" stroke-width="2.15"/>
+                  <path transform="translate(16 17) scale(1.08) translate(-16 -17)" d="M10.3 14.08l2.65-1.83v9.4m8.24-9.4h-4.48l-.4 4.1a4.7 4.7 0 0 1 2.28-.57c1.8 0 3.02 1.14 3.02 2.91 0 1.86-1.39 3.07-3.22 3.07-1.1 0-2.02-.37-2.74-1.1" stroke-width="1.95"/>
+                </svg>
+              </button>
+              <div class="p-vol">
+                <button id="btnMute" class="p-icon-btn" type="button" title="静音（M）" aria-label="静音">
+                  <svg class="p-ico p-ico-vol" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                  <svg class="p-ico p-ico-muted" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
+                <input id="pVolume" class="p-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="音量" />
+              </div>
+            </div>
+            <div class="p-right">
+              <div class="p-ratewrap">
+                <button id="btnRate" class="p-pill" type="button" aria-label="播放倍速" aria-controls="rateMenu" title="播放倍速（长按画面临时 2×，快捷键 , / .）">1.0×</button>
+                <div id="rateMenu" class="p-menu hidden" role="menu" aria-label="播放倍速">
+                  <div class="p-menu-title">播放速度</div>
+                  <div class="p-rate-list">
+                    <button type="button" class="p-rateopt" data-rate="0.75">0.75×</button>
+                    <button type="button" class="p-rateopt" data-rate="1">1.0×</button>
+                    <button type="button" class="p-rateopt" data-rate="1.25">1.25×</button>
+                    <button type="button" class="p-rateopt" data-rate="1.5">1.5×</button>
+                    <button type="button" class="p-rateopt" data-rate="2">2.0×</button>
+                    <button type="button" class="p-rateopt" data-rate="3">3.0×</button>
+                  </div>
+                  <div class="qnote">长按画面 2×，松开恢复</div>
+                </div>
+              </div>
+              <div class="qwrap">
+                <button id="btnQuality" class="p-pill" type="button" title="清晰度 / 当前分辨率">自动</button>
+                <div id="qualityMenu" class="qmenu hidden" role="group" aria-label="播放显示">
+                  <div class="p-view-tabs">
+                    <button type="button" id="btnQualityTab" aria-controls="qualityOptions">画质</button>
+                    <button type="button" id="btnPictureTab" aria-controls="pictureMenu">画面比例</button>
+                  </div>
+                  <div id="qualityOptions"></div>
+                  <div id="pictureMenu" class="hidden" role="group" aria-label="画面比例">
+                    <div class="p-view-title">画面比例</div>
+                    <div class="p-view-modes">
+                      <button type="button" data-picture="contain" title="保持原比例，完整显示画面"><svg class="icon" aria-hidden="true"><use href="#ak-i-fit-video"/></svg>自适应</button>
+                      <button type="button" data-picture="cover" title="等比例放大，裁剪超出屏幕的部分"><svg class="icon" aria-hidden="true"><use href="#ak-i-fill-video"/></svg>铺满屏幕</button>
+                      <button type="button" data-picture="fill" title="拉伸至整个播放区域，画面可能变形"><svg class="icon" aria-hidden="true"><use href="#ak-i-stretch-video"/></svg>拉伸平铺</button>
+                      <button type="button" data-picture="native" title="按视频的原始尺寸显示"><svg class="icon" aria-hidden="true"><use href="#ak-i-pixel-video"/></svg>原始尺寸</button>
+                      <button type="button" data-picture="16-9">16:9</button>
+                      <button type="button" data-picture="9-16">9:16</button>
+                      <button type="button" data-picture="4-3">4:3</button>
+                    </div>
+                    <div class="p-view-scale">
+                      <span>缩放</span>
+                      <button id="btnZoomOut" type="button" aria-label="缩小画面"><svg class="icon" aria-hidden="true"><use href="#ak-i-minus"/></svg></button>
+                      <span id="pictureScale">100%</span>
+                      <button id="btnZoomIn" type="button" aria-label="放大画面"><svg class="icon" aria-hidden="true"><use href="#ak-i-plus"/></svg></button>
+                      <button id="btnPictureReset" type="button" title="恢复缩放与位置"><svg class="icon" aria-hidden="true"><use href="#ak-i-rotate-ccw"/></svg>复位</button>
+                    </div>
+                    <div class="p-view-prefs">
+                      <button type="button" id="btnPictureDefault">设为默认</button>
+                      <button type="button" id="btnPictureInherit" title="清除本剧画面设置并跟随默认比例">清除本剧设置</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <button id="btnPicture" class="p-pill" type="button" aria-controls="qualityMenu" aria-expanded="false" aria-label="画面比例" title="画面比例">
+                <svg class="icon" aria-hidden="true"><use href="#ak-i-picture-ratio"/></svg>
+              </button>
+              <button id="btnEpisodes" aria-controls="pEpisodePanel" aria-expanded="false" aria-label="选集" class="p-pill" type="button" title="选集">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h2v2H4zM8 6h12v2H8zM4 11h2v2H4zM8 11h12v2H8zM4 16h2v2H4zM8 16h12v2H8z" fill="currentColor"/></svg><span>选集</span>
+              </button>
+              <button id="btnAutoNext" aria-label="自动连播" class="p-pill" type="button" aria-pressed="true" title="自动连播：开启时一集播完自动接下一集，关闭后播完停在当前集（会记住你的选择）"><svg class="icon" aria-hidden="true"><use href="#ak-i-skip-forward"></use></svg>连播 开</button>
+              <button id="btnFull" aria-label="全屏" class="p-pill" type="button" title="全屏（快捷键 F）"><svg class="icon" aria-hidden="true"><use href="#ak-i-maximize"></use></svg>全屏</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <span id="pSeekHint" class="p-seek-hint hidden" aria-hidden="true"></span>
+      <div id="pHud" class="p-hud">
+        <span id="pHoldRate" role="status" class="p-hold-rate hidden" aria-label="正在以两倍速播放，松开恢复">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2 3 5 5-5 5m7-10 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>2×</span>
+        <span aria-hidden="true" id="pHudEp" class="p-hud-ep">第 1 集</span>
+        <span aria-hidden="true" id="pHudTime" class="p-hud-time">00:00 / --:--</span>
+        <span aria-hidden="true" id="pHudState" class="p-hud-state">已暂停</span>
+      </div>
+    </div>
+    <div id="pEpisodePanel" class="p-drawer" role="region" aria-label="选集" aria-hidden="true">
+      <div class="p-drawer-head">
+        <div class="p-drawer-title"><b>选集</b><span id="pEpMeta"></span></div>
+        <button id="btnEpClose" class="p-icon-btn p-drawer-close" type="button" title="收起选集" aria-label="收起选集">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div id="pEpList" class="p-eplist"></div>
+    </div>
+  </div>
+</div>
+
+<div id="importModal" class="modal hidden">
+  <div class="modal-box">
+    <h3>导入数据源（糖葫芦 / CatPawOpen 风格）</h3>
+    <p class="hint">粘贴单个 .js 源码，或填写可直链下载的 URL。脚本需含 spider 对象与 id/name 元信息，接口约定与糖葫芦一致（home / category / detail / search / play）。</p>
+    <label class="lbl">源地址 URL（可选）</label>
+    <input id="impUrl" class="input" placeholder="https://…/xxx.js" />
+    <label class="lbl">源源码（URL 为空时使用）</label>
+    <textarea id="impCode" class="input code" rows="10" placeholder="var spider = { id: '...', name: '...', ... }"></textarea>
+    <div class="modal-actions">
+      <button id="btnImpCancel" class="btn ghost">取消</button>
+      <button id="btnImpOk" class="btn">导入</button>
+    </div>
+    <div id="impMsg" class="impmsg"></div>
+  </div>
+</div>
+
+<div id="manageModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sourceManagerTitle">
+  <div class="modal-box wide">
+    <h3 id="sourceManagerTitle" tabindex="-1">数据源管理</h3>
+    <p id="updateScope" class="hint">只检查和更新独立数据源，保留应用及定制源。</p>
+    <p id="sourceStatus" class="hidden" role="status"></p>
+    <div id="srcList" class="srclist"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" id="updateAllSources" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#ak-i-refresh-cw"></use></svg>检查并更新全部</button>
+      <button id="btnManageClose" class="btn ghost">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="histModal" class="modal hidden">
+  <div class="modal-box wide">
+    <h3>观看历史</h3>
+    <p class="hint">未登录时保存在本浏览器，登录后同步到账号（多设备续播）。点条目即可从上次的位置续播。</p>
+    <div id="histList" class="histlist"></div>
+    <div class="modal-actions">
+      <button id="btnHistClear" class="btn ghost danger">清空历史</button>
+      <button id="btnHistClose" class="btn ghost">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="authModal" class="modal account-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+  <form id="authForm" class="modal-box narrow" method="post">
+    <h3 id="authTitle">登录个人账号</h3>
+    <div class="authtabs" role="group" aria-label="登录方式">
+      <button id="tabLogin" type="button" class="navbtn active" aria-pressed="true" aria-controls="passwordFields">账号密码</button>
+      <button id="tabToken" type="button" class="navbtn" aria-pressed="false" aria-controls="tokenFields">个人 Token</button>
+    </div>
+    <div id="passwordFields">
+      <label class="lbl" for="authUser">用户名</label>
+      <input id="authUser" class="input" maxlength="20" autocomplete="username" placeholder="输入用户名" />
+      <label class="lbl" for="authPass">密码</label>
+      <input id="authPass" class="input" type="password" maxlength="64" autocomplete="current-password" placeholder="输入密码" />
+    </div>
+    <div id="tokenFields" class="hidden">
+      <label class="lbl" for="authToken">个人会话 Token</label>
+      <input id="authToken" class="input" type="password" maxlength="200" autocomplete="off" placeholder="粘贴已有的个人 Token" aria-describedby="authTokenHint" disabled />
+      <p id="authTokenHint" class="hint">仅限本站登录时签发的个人会话 Token。验证后会保存在此浏览器，退出登录会使该 Token 失效。</p>
+    </div>
+    <div class="impmsg" id="authMsg" role="status"></div>
+    <div class="modal-actions">
+      <button id="btnAuthCancel" type="button" class="btn ghost">取消</button>
+      <button id="btnAuthOk" type="submit" class="btn">登录</button>
+    </div>
+    <div class="account-links">
+      <button id="guestPlaylists" type="button" hidden aria-haspopup="dialog" aria-controls="playlistDialog">本机片单</button>
+      <button id="authRegisterLink" type="button">注册新账号</button>
+      <button id="authGateLink" type="button">修改站点 Token</button>
+    </div>
+  </form>
+</div>
+
+<div id="registerModal" class="modal account-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="registerTitle">
+  <form id="registerForm" class="modal-box narrow" method="post">
+    <h3 id="registerTitle">创建个人账号</h3>
+    <p class="hint">注册后可在不同设备上同步观看进度、收藏和追剧记录。</p>
+    <label class="lbl" for="registerUser">用户名</label>
+    <input id="registerUser" class="input" maxlength="20" autocomplete="username" placeholder="3–20 位中文、字母、数字或下划线" />
+    <label class="lbl" for="registerPass">设置密码</label>
+    <input id="registerPass" class="input" type="password" maxlength="64" autocomplete="new-password" placeholder="6–64 位" />
+    <label class="lbl" for="registerConfirm">确认密码</label>
+    <input id="registerConfirm" class="input" type="password" maxlength="64" autocomplete="new-password" placeholder="再次输入密码" />
+    <div class="impmsg" id="registerMsg" role="status"></div>
+    <div class="modal-actions">
+      <button id="btnRegisterCancel" type="button" class="btn ghost">取消</button>
+      <button id="btnRegisterOk" type="submit" class="btn">注册并登录</button>
+    </div>
+    <div class="account-links"><button id="registerLoginLink" type="button">已有账号，去登录</button></div>
+  </form>
+</div>
+
+<div id="delAccountModal" class="modal hidden">
+  <div class="modal-box narrow">
+    <h3>删除账号</h3>
+    <p class="hint">将永久删除当前账号 <b id="delAccountName"></b>，并清除服务端的观看历史、收藏、追剧和播放偏好，以及本机观看记录与倍速偏好。此操作不可恢复。</p>
+    <label class="lbl">当前账号密码</label>
+    <input id="delAccountPass" class="input" type="password" maxlength="64" autocomplete="current-password" placeholder="输入当前密码确认" />
+    <div class="modal-actions">
+      <button id="btnDelAccountCancel" class="btn ghost" type="button">取消</button>
+      <button id="btnDelAccountOk" class="btn ghost danger" type="button">确认删除</button>
+    </div>
+    <div id="delAccountMsg" class="impmsg"></div>
+  </div>
+</div>
+
+<div id="gateModal" class="modal account-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+  <form id="gateForm" class="modal-box narrow" method="post">
+    <h3 id="gateTitle">站点访问口令</h3>
+    <p class="hint" id="gateHint"></p>
+    <div id="gateFields">
+      <label class="lbl" for="gateInput">站点 Token</label>
+      <input id="gateInput" class="input" type="password" maxlength="200" autocomplete="off" placeholder="输入部署时配置的 TOKEN" />
+    </div>
+    <div id="gateMsg" class="impmsg" role="status"></div>
+    <div class="modal-actions">
+      <button id="btnGateClear" class="btn ghost danger hidden" type="button">清除本机口令</button>
+      <button id="btnGateCancel" class="btn ghost" type="button">关闭</button>
+      <button id="btnGateOk" class="btn" type="submit">验证并保存</button>
+    </div>
+  </form>
+</div>
+
+<dialog id="playlistDialog" aria-labelledby="plHeading">
+  <header class="pl-head">
+    <button type="button" id="plBack" aria-label="返回" autofocus><svg class="icon" aria-hidden="true"><use href="#ak-i-arrow-left"></use></svg></button>
+    <h2 id="plHeading">我的片单</h2>
+    <button type="button" id="plClose" aria-label="关闭片单"><svg class="icon" aria-hidden="true"><use href="#ak-i-x"></use></svg></button>
+  </header>
+  <div class="pl-scroll">
+    <p id="plHint" hidden></p>
+    <form id="plForm" hidden>
+      <input type="text" id="plName" maxlength="50" placeholder="片单名称" aria-label="片单名称" autocomplete="off" required>
+      <button type="submit" class="pl-primary">保存</button>
+      <button type="button" id="plCancel">取消</button>
+    </form>
+    <div id="plControls"></div>
+    <p id="plStatus" role="status"></p>
+    <div id="plItems"></div>
+  </div>
+</dialog>
+
+<div id="favModal" class="modal hidden">
+  <div class="modal-box wide">
+    <header class="pl-favs-head">
+      <h3>我的收藏</h3>
+      <button type="button" class="btn ghost mini" id="browsePlaylists" aria-haspopup="dialog" aria-controls="playlistDialog">我的片单<svg class="icon" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg></button>
+    </header>
+    <p class="hint">收藏保存在服务端，换设备登录后依然在。</p>
+    <div id="favList" class="histlist"></div>
+    <div class="modal-actions"><button id="btnFavClose" class="btn ghost">关闭</button></div>
+  </div>
+</div>
+
+<div id="followModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="followTitle">
+  <div class="modal-box wide">
+    <h3 id="followTitle" tabindex="-1">追剧提醒</h3>
+    <div id="followList" class="histlist"></div>
+    <div class="modal-actions">
+      <button id="btnFollowCheck" class="btn ghost">立即检查更新</button>
+      <button id="btnFollowClose" class="btn ghost">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="linkedModal" class="modal hidden" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="linkedTitle" aria-describedby="linkedHint">
+  <div class="modal-box">
+    <h3 id="linkedTitle">授权片单</h3>
+    <p id="linkedHint" class="hint">仅填写你有权播放和下载的公开链接。保存后，本剧的播放、下载和补集都使用这份片单。解除绑定可恢复原线路，已下载的视频会保留。</p>
+    <label class="lbl" for="linkedInput">每行填写集号、空格和链接</label>
+    <textarea id="linkedInput" class="input code" rows="7" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      aria-describedby="linkedRules linkedMessage" placeholder="1 https://media.example.org/01.mp4&#10;2 https://media.example.org/02.m3u8"></textarea>
+    <p class="hint" id="linkedRules">仅支持公网 HTTPS 的 MP4 或 M3U8 直链。请勿粘贴账号、口令、令牌或带查询参数的链接。</p>
+    <div id="linkedMessage" class="impmsg" role="status" aria-live="polite"></div>
+    <div class="modal-actions">
+      <button id="linkedRemove" class="btn ghost danger hidden" type="button">解除绑定</button>
+      <button id="linkedCancel" class="btn ghost" type="button">取消</button>
+      <button id="linkedSave" class="btn" type="button">保存片单</button>
+    </div>
+  </div>
+</div>
+
+<div id="downloadModal" class="modal hidden">
+  <div class="modal-box">
+    <h3 id="dlTitle">下载</h3>
+    <p class="hint" id="dlHint">下载在服务端后台进行，保存到 NAS 挂载的 data/downloads 目录；关闭页面不影响进度。</p>
+    <div id="dlQualityWrap">
+      <label class="lbl">清晰度</label>
+      <select id="dlQuality" class="input select">
+        <option value="best">最高可用</option>
+        <option value="auto">自动</option>
+        <option value="1080p">1080P</option>
+        <option value="720p">720P</option>
+        <option value="540p">540P</option>
+        <option value="480p">480P</option>
+        <option value="360p">360P</option>
+        <option value="compat">兼容 360P（H.264 明文，避免 VVC）</option>
+      </select>
+    </div>
+    <label class="lbl">下载范围</label>
+    <div class="dlscope">
+      <button id="dlScopeAll" class="chip active" type="button">全集</button>
+      <button id="dlScopeOne" class="chip" type="button">当前集</button>
+      <button id="dlScopePick" class="chip" type="button">多选</button>
+      <button id="dlScopeMissing" class="chip" type="button">补齐缺集</button>
+    </div>
+    <div id="dlPick" class="hidden">
+      <div class="dlscope">
+        <button type="button" id="dlSelectAll" class="chip">全选</button>
+        <button type="button" id="dlClear" class="chip">清空</button>
+        <span class="dlscope-note" id="dlCount" aria-live="polite"></span>
+      </div>
+      <div id="dlChoices" role="group" aria-label="选择下载分集"></div>
+    </div>
+    <p id="dlMissingNote" class="dlscope-note hidden">按任务记录和本地文件核对，只下载缺失的可用分集。补集不会重新合并。</p>
+    <div class="lib-destination">
+      <div>
+        <strong id="dlSeriesLabel">媒体库归档</strong>
+        <p class="hint" id="dlSeriesHint" role="status">正在确认系列与季号…</p>
+      </div>
+      <button class="btn ghost mini" id="btnDlOrganize" type="button" disabled>调整归属</button>
+    </div>
+    <label class="lbl" for="dlMerge"><input id="dlMerge" type="checkbox" /> 合并为一个长视频</label>
+    <p class="hint hidden" id="dlKeepHint"></p>
+    <p class="hint" id="dlBudget" role="status"></p>
+    <div class="modal-actions">
+      <button id="btnDlCancel" class="btn ghost" type="button">取消</button>
+      <button id="btnDlOk" class="btn" type="button">开始下载</button>
+    </div>
+    <div id="dlMsg" class="impmsg"></div>
+  </div>
+</div>
+
+<div id="downloadsModal" class="modal hidden">
+  <div class="modal-box wide">
+    <h3>下载任务</h3>
+    <p class="hint" id="dlDirHint">文件保存在服务端 data/downloads 目录（Docker 部署时即挂载的 NAS 目录）。任务在后台进行，可关闭页面。</p>
+    <div id="dlList" class="histlist"></div>
+    <div class="modal-actions">
+      <button id="btnDlLibrary" class="btn ghost" type="button">下载与媒体库</button>
+      <button id="btnDlRefresh" class="btn ghost" type="button">刷新</button>
+      <button id="btnDlClose" class="btn ghost" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="subscriptionsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="subsTitle">
+  <div class="modal-box sub-library">
+    <header class="sub-header">
+      <h3 id="subsTitle">订阅管理</h3>
+      <button id="subsRefresh" type="button" class="btn ghost mini"><svg class="icon" aria-hidden="true"><use href="#ak-i-refresh-cw"></use></svg>刷新</button>
+    </header>
+    <p class="hint" id="subsScope"></p>
+    <p id="subsMsg" class="impmsg" role="status"></p>
+    <div id="subsList" aria-label="已订阅的短剧"></div>
+    <div class="modal-actions">
+      <button id="subsDownloads" class="btn ghost" type="button">下载任务</button>
+      <button id="subsClose" class="btn ghost" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="subscribeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="subEditTitle">
+  <form id="subForm" class="modal-box sub-editor">
+    <header class="sub-header">
+      <h3 id="subEditTitle">订阅短剧</h3>
+      <button type="button" id="subManage" class="btn ghost mini">订阅管理</button>
+    </header>
+    <div id="subScroll">
+      <div class="sub-summary">
+        <strong id="subTitle"></strong>
+        <span id="subSource"></span>
+      </div>
+      <fieldset id="subOptions" disabled>
+        <div class="sub-selects">
+          <div>
+            <span class="option-label"><label for="sub-template">订阅模板</label><button type="button" class="option-help" data-help="套用后可以调整单项。保存前先核对本次涉及的季、集及手动排除。" aria-label="订阅模板说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+            <select id="sub-template" name="template" class="select">
+              <option value="custom">自定义</option>
+              <option value="archive">全季收藏</option>
+              <option value="new">仅追新集</option>
+              <option value="seasons">自动追新季</option>
+              <option value="notify">只提醒</option>
+            </select>
+          </div>
+          <div>
+            <span class="option-label"><label for="sub-delivery">处理方式</label><button type="button" class="option-help" data-help="只提醒会在站内通知。停止自动下载仍保留订阅记录。个人选择不更改站点共享订阅。" aria-label="处理方式说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+            <select id="sub-delivery" name="delivery" class="select">
+              <option value="auto">按设置下载</option>
+              <option value="notify">只提醒</option>
+              <option value="manual">停止自动下载</option>
+            </select>
+          </div>
+        </div>
+        <div class="hint" id="subBudget" role="status"></div>
+        <div id="subPreview" class="sub-policy hidden" role="status"></div>
+        <div class="lib-row">
+          <span class="option-label"><label for="sub-enabled">启用订阅</label><button type="button" class="option-help" data-help="NAS 按设定频率检查这部剧，关闭网页后仍会运行。暂停保留已下载文件，未开始的自动下载分集会重新核对授权。" aria-label="启用订阅说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="sub-enabled" type="checkbox" name="enabled" role="switch" aria-label="启用订阅" checked />
+        </div>
+        <div class="sub-selects">
+          <div>
+            <span class="option-label"><label for="sub-intervalHours">检查频率</label><button type="button" class="option-help" data-help="NAS 定期查询来源的间隔。频率越高，发现新集越快，也会增加对来源的请求。" aria-label="检查频率说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button> </span>
+            <select id="sub-intervalHours" name="intervalHours" class="select">
+              <option value="1">每 1 小时</option>
+              <option value="3">每 3 小时</option>
+              <option value="6" selected>每 6 小时</option>
+              <option value="12">每 12 小时</option>
+              <option value="24">每 24 小时</option>
+            </select>
+          </div>
+          <div>
+            <span class="option-label"><label for="sub-quality">下载画质</label><button type="button" class="option-help" data-help="红果默认下载每集最高可用画质。高清接口异常时保留失败状态供重试。选择自动可回退至兼容画质。其他来源按平台提供的画质下载。" aria-label="下载画质说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button> </span>
+            <select id="sub-quality" name="quality" class="select">
+              <option value="best">最高可用</option>
+              <option value="auto">自动</option>
+              <option value="1080p">1080P</option>
+              <option value="720p">720P</option>
+              <option value="540p">540P</option>
+              <option value="480p">480P</option>
+              <option value="360p">360P</option>
+              <option value="compat">兼容 360P</option>
+            </select>
+          </div>
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="sub-autoUpdate">自动追更</label><button type="button" class="option-help" data-help="建立首次记录后，下载新上线的分集。只想下载今后更新的集数时，请同时关闭自动补集。" aria-label="自动追更说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="sub-autoUpdate" type="checkbox" name="autoUpdate" role="switch" aria-label="自动追更" checked />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="sub-fillMissing">自动补集</label><button type="button" class="option-help" data-help="补齐本季订阅时已有的缺集，以及后来下载过又丢失的分集。关闭追更后，不会自动下载刚上线的新集。" aria-label="自动补集说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="sub-fillMissing" type="checkbox" name="fillMissing" role="switch" aria-label="自动补集" checked />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="sub-retryFailed">失败重试</label><button type="button" class="option-help" data-help="失败后按 1、5、15 分钟重试，此后按本剧检查间隔巡检。只补仍缺且片源可用的分集，跳过暂停、取消和手动排除的分集。" aria-label="失败重试说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="sub-retryFailed" type="checkbox" name="retryFailed" role="switch" aria-label="失败重试" checked />
+        </div>
+        <div id="subOtherSeasons" class="lib-row hidden">
+          <div>
+            <span class="option-label"><label for="sub-includeSeasons">补齐已上线的其他季</label><button type="button" class="option-help" data-help="按红果官方季表为其他已上线的季分别建立订阅并下载。跳过已有订阅，包括暂停的季。关闭此选项不会取消已建立的订阅。" aria-label="补齐已上线的其他季说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+            <small id="subSeasonCount" aria-live="polite"></small>
+          </div>
+          <input id="sub-includeSeasons" type="checkbox" name="includeSeasons" role="switch" aria-label="补齐已上线的其他季" aria-describedby="subSeasonCount" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="sub-autoSeasons">自动下载今后新季</label><button type="button" class="option-help" data-help="本季负责跟踪红果官方季表，今后新上线的季会自动订阅并下载。已上线的季需另选补齐。" aria-label="自动下载今后新季说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button><small id="subSeasons" class="hidden">仅红果</small></span>
+          <input id="sub-autoSeasons" type="checkbox" name="autoSeasons" role="switch" aria-label="自动下载今后新季" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="sub-mergeOnFinish">完结后合并长视频</label><button type="button" class="option-help" data-help="来源明确标记已完结，且全季分集齐全、格式兼容时，按集号合成长视频。无法确认完结时不合并。" aria-label="完结后合并长视频说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="sub-mergeOnFinish" type="checkbox" name="mergeOnFinish" role="switch" aria-label="完结后合并长视频" />
+        </div>
+        <div id="subKeepRow" class="lib-row">
+          <span class="option-label"><label for="sub-keepEpisodes">保留原始分集</label><button type="button" class="option-help" data-help="关闭后，合并成功且校验通过才移除本订阅下载的原分集。手动下载或其他任务仍在使用的文件会保留。" aria-label="保留原始分集说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="sub-keepEpisodes" type="checkbox" name="keepEpisodes" role="switch" aria-label="保留原始分集" checked />
+        </div>
+      </fieldset>
+    </div>
+    <p id="subImpact" class="hint" aria-live="polite"></p>
+    <p id="subMsg" class="impmsg" role="status"></p>
+    <div class="modal-actions">
+      <button id="subRemove" class="btn ghost danger hidden" type="button">取消订阅</button>
+      <button id="subCancel" class="btn ghost" type="button">返回</button>
+      <button id="subSave" class="btn" type="submit" disabled>确认订阅</button>
+    </div>
+  </form>
+</div>
+
+<div id="subRemovalModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="subRemovalTitle" aria-describedby="subRemovalText">
+  <div class="modal-box narrow">
+    <h3 id="subRemovalTitle">订阅已取消</h3>
+    <p class="hint" id="subRemovalText"></p>
+    <div class="modal-actions">
+      <button id="subKeepFiles" class="btn" type="button">保留视频</button>
+      <button id="subDeleteFiles" class="btn ghost danger hidden" type="button">删除本季视频</button>
+    </div>
+  </div>
+</div>
+
+<div id="libraryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="libTitle">
+  <form class="modal-box lib-box" id="libForm">
+    <h3 id="libTitle">下载与媒体库</h3>
+    <p class="hint" id="libScope">全站共用。修改设置不会移动已有文件。</p>
+    <div class="lib-tabs" role="group" aria-label="设置分组">
+      <button type="button" data-page="files" aria-controls="lib-files" aria-pressed="true">文件整理</button>
+      <button type="button" data-page="media" aria-controls="lib-media" aria-pressed="false">媒体资料</button>
+      <button type="button" data-page="follow" aria-controls="lib-follow" aria-pressed="false">下载与追更</button>
+    </div>
+    <fieldset id="libOptions" disabled>
+      <section id="lib-files" aria-label="文件整理">
+        <div class="option-label lbl"><label for="dlSubdir">保存目录</label><button type="button" class="option-help" data-help="请填容器数据目录下的相对路径，不能使用 .. 或宿主机绝对路径。默认使用 downloads。若单独挂载媒体目录，请先核对挂载位置，再修改保存目录。" aria-label="保存目录说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></div>
+        <input id="dlSubdir" class="input" type="text" maxlength="120" placeholder="downloads" autocomplete="off" required />
+        <p class="hint" id="dlDirResolved"></p>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-groupSeries">同系列自动归档</label><button type="button" class="option-help" data-help="有官方季表或可靠合集编号时，将不同季归入同一剧名目录。仅凭相似剧名不会自动合并。" aria-label="同系列自动归档说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-groupSeries" type="checkbox" role="switch" name="groupSeries" aria-label="同系列自动归档" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-seasonFolders">按季建立子目录</label><button type="button" class="option-help" data-help="每季单独存放到 Season 01、Season 02 等目录。补集沿用原目录。" aria-label="按季建立子目录说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-seasonFolders" type="checkbox" role="switch" name="seasonFolders" aria-label="按季建立子目录" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-standardNames">统一分集文件名</label><button type="button" class="option-help" data-help="按“剧名 - S01E03.mp4”命名，表示第 1 季第 3 集，方便媒体库识别。" aria-label="统一分集文件名说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-standardNames" type="checkbox" role="switch" name="standardNames" aria-label="统一分集文件名" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-crossSource">跨平台自动合并</label><button type="button" class="option-help" data-help="仅关联其他平台中剧名一致、季号明确且能唯一匹配的系列。同季冲突会阻止下载，可改为手动整理。" aria-label="跨平台自动合并说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-crossSource" type="checkbox" role="switch" name="crossSource" aria-label="跨平台自动合并" />
+        </div>
+        <div class="lib-example">文件示例<span id="libExample"></span></div>
+      </section>
+      <section id="lib-media" aria-label="媒体资料" class="hidden">
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-poster">保存海报</label><button type="button" class="option-help" data-help="保存可用的剧集海报 poster.jpg 和分季海报。已有同名文件会保留。" aria-label="保存海报说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-poster" type="checkbox" role="switch" name="poster" aria-label="保存海报" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-fanart">保存背景图</label><button type="button" class="option-help" data-help="来源提供可用横图时保存为 fanart.jpg。只有竖版封面时会跳过。" aria-label="保存背景图说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-fanart" type="checkbox" role="switch" name="fanart" aria-label="保存背景图" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-nfo">生成 NFO 文件</label><button type="button" class="option-help" data-help="将剧名、简介及可用的演员、年份等信息写入 tvshow.nfo，方便媒体库读取。" aria-label="生成 NFO 文件说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-nfo" type="checkbox" role="switch" name="nfo" aria-label="生成 NFO 文件" />
+        </div>
+      </section>
+      <section id="lib-follow" aria-label="下载与追更" class="hidden">
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-merge">默认合并为长视频</label><button type="button" class="option-help" data-help="手动下载多集时，默认勾选合并。仅拼接本次成功下载且格式兼容的分集。补集不合并，订阅可单独设置。" aria-label="默认合并为长视频说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-merge" type="checkbox" role="switch" name="merge" aria-label="默认合并为长视频" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-keepEpisodes">保留原始分集</label><button type="button" class="option-help" data-help="开启后同时保留分集和长视频，占用更多空间。关闭后，合并成功且校验通过才移除对应原始分集。" aria-label="保留原始分集说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-keepEpisodes" type="checkbox" role="switch" name="keepEpisodes" aria-label="保留原始分集" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-detectSeasons">检查追剧新季</label><button type="button" class="option-help" data-help="根据红果官方季表检查追剧中的作品，有新季时在“追剧”中提醒。已订阅的作品使用自己的新季设置。" aria-label="检查追剧新季说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-detectSeasons" type="checkbox" role="switch" name="detectSeasons" aria-label="检查追剧新季" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-autoDownloadSeasons">自动下载新一季</label><button type="button" class="option-help" data-help="全站追剧首次检查只提醒，以后红果新季上线时下载当时可用的分集。已订阅的作品使用自己的新季设置。" aria-label="自动下载新一季说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-autoDownloadSeasons" type="checkbox" role="switch" name="autoDownloadSeasons" aria-label="自动下载新一季" />
+        </div>
+        <div class="lib-row">
+          <span class="option-label"><label for="lib-autoRepairOrder">自动校正已核实分集顺序</label><button type="button" class="option-help" data-help="仅站点订阅在定时检查中，同季官方目录与本地分集ID已完全核实、无缺集或计数争议且文件未被占用时才校正。失败保留人工核对，不启动补集或合并。" aria-label="自动校正已核实分集顺序说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+          <input id="lib-autoRepairOrder" type="checkbox" role="switch" name="autoRepairOrder" aria-label="自动校正已核实分集顺序" />
+        </div>
+        <div id="libAutoOrderAuth" class="hidden lib-row">
+          <label for="libAutoOrderToken">开启自动校正需站点管理口令</label>
+          <input id="libAutoOrderToken" type="password" autocomplete="off" placeholder="输入本站管理口令" />
+        </div>
+      </section>
+    </fieldset>
+    <div id="libMsg" role="status" class="impmsg"></div>
+    <div class="modal-actions">
+      <button id="btnLibCancel" type="button" class="btn ghost">取消</button>
+      <button id="btnDlSaveDir" type="submit" class="btn" disabled>保存设置</button>
+    </div>
+  </form>
+</div>
+
+<div id="organizeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="organizeTitle">
+  <form id="organizeForm" class="modal-box narrow">
+    <h3 id="organizeTitle">整理系列</h3>
+    <p class="hint" id="organizeFrom"></p>
+    <label class="lbl" for="organizeTarget">归档方式</label>
+    <select class="input select" id="organizeTarget"></select>
+    <div class="lib-fields">
+      <label class="lbl" for="organizeName">系列名
+        <input id="organizeName" class="input" type="text" autocomplete="off" required />
+      </label>
+      <label class="lbl" for="organizeSeason">第几季
+        <input id="organizeSeason" class="input" type="number" min="1" max="999" step="1" inputmode="numeric" required />
+      </label>
+    </div>
+    <p class="hint" id="organizeHint"></p>
+    <div id="organizeMsg" class="impmsg err" role="alert"></div>
+    <div class="modal-actions">
+      <button id="btnOrganizeCancel" class="btn ghost" type="button">取消</button>
+      <button id="btnOrganizeOk" class="btn" type="submit">确认归属</button>
+    </div>
+  </form>
+</div>
+
+<div id="swUpdateNotice" class="sw-update hidden" role="status" aria-live="polite">
+  <span id="swUpdateText">新版本已准备好，刷新页面后生效。</span>
+  <span class="sw-update-actions">
+    <button id="swUpdateApply" class="btn mini" type="button">立即刷新</button>
+    <button id="swUpdateLater" class="btn mini ghost" type="button">稍后</button>
+  </span>
+</div>
+<div id="toast" class="toast hidden"></div>
+<dialog id="akTVPicker" aria-labelledby="akTVPickerTitle">
+  <h2 id="akTVPickerTitle"></h2>
+  <div id="akTVPickerOptions"></div>
+</dialog>
+<script src="/tv-layout.js"></script>
+<script src="/a11y.js"></script>
+<script src="/vendor/hls.light.min.js"></script>
+<script src="/title-search.js"></script>
+<script src="/storage-budget.js"></script>
+<script src="/season-calendar.js"></script>
+<script src="/follow-calendar.js"></script>
+<script src="/recycle.js"></script>
+<script src="/field-editor.js"></script>
+<script src="/media-versions.js"></script>
+<script src="/episode-nfo.js"></script>
+<script src="/offline.js"></script>
+<script src="/picture.js"></script>
+<script src="/home-activity.js"></script>
+<script src="/v2-discovery.js"></script>
+<script src="/v2-manage.js"></script>
+<script src="/v2-detail.js"></script>
+<script src="/recommend-ui.js"></script>
+<script src="/inbox.js"></script>
+<script src="/play-sessions.js"></script>
+<script src="/viewing-player.js"></script>
+<script src="/backup-panel.js"></script>
+<script src="/play-metrics.js"></script>
+<script src="/transcode-settings.js"></script>
+<script src="/playlists.js"></script>
+<script src="/account-manager.js"></script>
+<script src="/viewing.js"></script>
+<script src="/family.js"></script>
+<script src="/televisions.js"></script>
+<script src="/profile-avatar.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

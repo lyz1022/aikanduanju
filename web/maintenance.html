@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="same-origin">
+  <title>恢复模式 · 爱看短剧</title>
+  <link rel="stylesheet" href="/maintenance.css">
+  <script defer src="/maintenance.js"></script>
+</head>
+<body>
+  <main>
+    <header class="brand">
+      <svg width="32" height="32" aria-hidden="true" viewBox="0 0 40 40">
+        <g fill="#db382a"><path d="M2 14h36v18a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><rect width="36" height="8.8" x="0.3" y="6.5" rx="3.4" transform="rotate(-10 1 14)"/></g>
+        <path fill="#fff" d="m7 8 4-.75 4.4 4.4-4 .8zm10-1.8 4-.7 4.4 4.4-4 .75zm10-1.7 4-.7 4 4.3-4 .8zM16 20a1 1 0 0 1 1.5-.9l10 5.4a1 1 0 0 1 0 1.9l-10 5.4a1 1 0 0 1-1.5-.9Z"/>
+      </svg>
+      爱看短剧
+    </header>
+    <article>
+      <h1>恢复模式</h1>
+      <p id="intro">播放、下载与后台追更已暂停。恢复操作不会改动视频原片。</p>
+      <noscript>请启用 JavaScript 后重新打开本页。请妥善保管临时恢复码。</noscript>
+      <form id="auth" autocomplete="off" hidden>
+        <label for="code">临时恢复码</label>
+        <div class="line">
+          <input type="password" id="code" required autocomplete="off" spellcheck="false" maxlength="256" aria-describedby="codeHint">
+          <button class="primary" type="submit">验证</button>
+        </div>
+        <p class="hint" id="codeHint">输入进入恢复模式前另存的恢复码。其他用户请等待管理员完成恢复。</p>
+      </form>
+      <div id="workspace" hidden>
+        <div class="line" id="source">
+          <div><h2 id="point"></h2><p id="pointId" class="hint"></p></div>
+          <button id="refresh" type="button">刷新状态</button>
+        </div>
+        <section id="ready" hidden>
+          <fieldset id="scope" aria-describedby="scopeHint">
+            <legend>恢复范围</legend>
+            <div class="scope-options">
+              <label><input type="radio" name="scope" value="custom">自选内容</label>
+              <label><input type="radio" name="scope" value="season">单季</label>
+              <label><input type="radio" name="scope" value="library">整库</label>
+            </div>
+          </fieldset>
+          <p id="scopeHint" class="hint"></p>
+          <select id="season" aria-label="选择分季" hidden></select>
+          <div id="customItems" hidden></div>
+          <div id="selection">
+            <p class="hint" id="selected" role="status"></p>
+            <button type="button" id="preview" disabled>核对并预览</button>
+          </div>
+          <div id="plan" hidden aria-labelledby="planTitle">
+            <h2 id="planTitle" tabindex="-1"></h2>
+            <p id="planItems" class="hint"></p>
+            <details id="available" hidden>
+              <summary id="countsTitle">记录和附件数量</summary>
+              <dl id="itemCounts"></dl>
+              <p id="countHint" class="hint">数量相同，内容也可能不同。</p>
+            </details>
+            <dl id="counts"></dl>
+            <p id="evidence" class="hint"></p>
+            <p id="decision"></p>
+            <ul id="reasons"></ul>
+          </div>
+          <div class="actions">
+            <button id="exit" type="button">返回正常服务</button>
+            <button id="apply" class="primary" type="button" hidden>开始恢复</button>
+          </div>
+        </section>
+        <section id="frozen" hidden>
+          <h2 id="phase"></h2>
+          <p id="explain"></p>
+          <details>
+            <summary>回执与检查点</summary>
+            <dl id="receipt"></dl>
+          </details>
+          <p id="verified" role="status"></p>
+          <div class="actions">
+            <button id="rollback" type="button" hidden>回退到检查点</button>
+            <button id="review" class="primary" type="button" hidden>核验结果</button>
+            <button id="release" class="primary" type="button" hidden>确认放行</button>
+          </div>
+        </section>
+      </div>
+      <p id="status" role="status" tabindex="-1">正在检查服务状态…</p>
+      <p class="hint" id="elapsed" hidden></p>
+      <div class="actions" id="reconnect" hidden>
+        <button id="verifyAgain" type="button">重新输入恢复码</button>
+        <button id="check" type="button" class="primary">重新检查状态</button>
+      </div>
+    </article>
+  </main>
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText"></p>
+    <div class="actions">
+      <button id="cancel" type="button" autofocus>取消</button>
+      <button id="confirm" class="primary" type="button">确认</button>
+    </div>
+  </dialog>
+</body>
+</html>

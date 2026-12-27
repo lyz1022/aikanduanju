@@ -1,0 +1,13 @@
+#playDiagSettings[hidden],#playDiagBody[hidden]{display:none}
+#playDiagSettings button{min-width:44px;min-height:44px}
+#playDiagSettings .update-heading>div{flex:1 1 12em}
+#playDiagSettings .play-diag-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-top:12px}
+#playDiagSettings #playDiagEnable{margin-right:auto}
+#playDiagStatus:empty{display:none}
+#playDiagResults{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:12px;margin-top:12px}
+#playDiagResults>.hint{grid-column:1/-1}
+.play-diag-card{background:var(--panel2);border-radius:12px;padding:14px 16px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.play-diag-card h3{font-size:1rem;line-height:1.5;color:var(--text-strong);margin:0 0 8px}
+.play-diag-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;font-size:.875rem;line-height:1.6;padding-top:4px}
+.play-diag-row span:first-child{color:var(--muted)}
+#playDiagSettings :focus-visible{outline:2px solid var(--brand);outline-offset:3px}

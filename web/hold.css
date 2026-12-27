@@ -1,0 +1,41 @@
+/* 提示独立于自动淡出的播放控制栏，长按时仍然可见。 */
+/* 浏览器的页面缩放只在播放画面内让给双指手势，抽屉和菜单仍可原生滚动。 */
+#pStage,#pStage > video{touch-action:none}
+#pStage > video{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+/* 按住时复用右下角集号的位置。控制栏展开时由原倍速按钮显示。 */
+.p-hold-rate{display:inline-flex;align-items:center;gap:3px;color:#fff;
+  font-weight:650;line-height:1;font-variant-numeric:tabular-nums}
+.p-hold-rate svg{width:12px;height:12px}
+.p-hold-rate:not(.hidden) + .p-hud-ep{display:none}
+
+/* 横向拖动只预览，控制栏仍按原状态显示。 */
+.p-seek-hint{position:absolute;z-index:5;top:clamp(68px,18%,120px);left:50%;transform:translateX(-50%);
+  max-width:calc(100% - 32px);padding:8px 14px 10px;border-radius:9px;color:white;background:rgba(16,16,19,.80);
+  line-height:1.35;font-weight:600;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap;
+  pointer-events:none;overflow:hidden}
+.p-seek-hint:after{position:absolute;inset:auto 0 0;content:"";height:3px;
+  background:linear-gradient(90deg,#ff6656 var(--position),#ffffff40 var(--position))}
+
+/* 上下切集，跟手画面位于固定的控制栏和进度条下方。 */
+.p-swipe-track,.p-swipe-panel,.p-swipe-track canvas{
+  position:absolute;inset:0;width:100%;height:100%;pointer-events:none;object-fit:contain}
+.p-swipe-track{z-index:2;will-change:transform}
+.p-swipe-panel{overflow:hidden;background:#111215 center/cover no-repeat}
+.p-swipe-panel:before{content:"";position:absolute;inset:0;background:#0c0c10b8;backdrop-filter:blur(20px)}
+.p-swipe-panel canvas{background:#101012}
+.p-swipe-panel .swipe-next,.p-swipe-panel .swipe-prev{
+  position:absolute;left:0;right:0;text-align:center;opacity:.62;color:white;
+  font:600 15px/1.5 system-ui,sans-serif;text-shadow:0 1px 5px #0009;
+  padding:24px 14px;transition:opacity .12s;overflow-wrap:anywhere}
+.p-swipe-panel .swipe-next{top:0;background:linear-gradient(#0008,transparent)}
+.p-swipe-panel .swipe-prev{bottom:0;background:linear-gradient(transparent,#0008)}
+.p-swipe-panel.ready :is(.swipe-next,.swipe-prev){opacity:1}
+#pStage.swipe-entering #video{opacity:0}
+/* 只露出预览的边缘时也必须有画面，不能留下 contain 的上下黑边。 */
+.p-swipe-panel.has-frame:before{display:none}
+.p-swipe-panel.has-frame canvas{object-fit:cover}
+.p-swipe-panel.has-frame :is(.swipe-next,.swipe-prev){padding-block:16px;background:transparent;text-shadow:0 1px 4px #000,0 0 12px #000}
+
+.p-zoom-hud{position:absolute;z-index:5;pointer-events:none;top:calc(56px + env(safe-area-inset-top,0px));
+  left:50%;transform:translateX(-50%);background:#101014a8;color:#fff;border-radius:18px;
+  font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums;padding:4px 11px}

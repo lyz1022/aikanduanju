@@ -1,0 +1,60 @@
+.pl-favs-head,#playlistDialog :is(.pl-head,.pl-list,.pl-row,.pl-go,#plControls,.pl-actions,#plForm){display:flex;align-items:center}
+.pl-favs-head{margin-inline:var(--gutter,24px);gap:8px;justify-content:space-between;flex-wrap:wrap}
+.pl-favs-head h3{margin:0}
+#authForm #guestPlaylists[hidden],#playlistDialog [hidden]{display:none!important}
+#authForm .account-links{flex-wrap:wrap}
+body:has(#playlistDialog[open]){overflow:hidden}
+#playlistDialog{
+  --pl-pad:22px;
+  margin:auto;padding:0;border:0;width:min(600px,94vw);max-height:88vh;max-height:88dvh;
+  border-radius:18px;background:var(--panel);color:var(--text);box-shadow:0 20px 80px #12080421;overflow:hidden
+}
+#playlistDialog[open]{display:flex;flex-direction:column}
+#playlistDialog::backdrop{background:#17121166}
+#playlistDialog button,#playlistDialog input{font:inherit;font-size:.90625rem;min-height:44px;min-width:44px;color:inherit}
+#playlistDialog button{
+  display:inline-flex;justify-content:center;align-items:center;gap:7px;padding:6px 10px;cursor:pointer;
+  border:0;border-radius:9px;background:none;overflow-wrap:anywhere
+}
+#playlistDialog button:not(:disabled):hover{background:var(--tint);color:var(--brand)}
+#playlistDialog button:disabled{opacity:.55;cursor:default}
+#playlistDialog .icon{width:19px;height:19px;flex:none}
+#playlistDialog :focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+#playlistDialog .pl-head{
+  gap:6px;padding:10px calc(var(--pl-pad) - 10px);border-bottom:1px solid var(--line);flex:none
+}
+#plHeading{flex:1;min-width:0;margin:0;font-size:1.15rem;color:var(--text-strong);line-height:1.4;overflow-wrap:anywhere;max-height:23dvh;overflow-y:auto}
+.pl-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:10px;
+  padding:14px var(--pl-pad) max(18px,env(safe-area-inset-bottom,0px))}
+#playlistDialog :is(.pl-empty,small,#plHint,#plStatus){line-height:1.55;font-size:.844rem;color:var(--muted);overflow-wrap:anywhere}
+#plHint,#plStatus{margin:0 0 8px}
+#plStatus:empty,#plControls:empty{display:none}
+#playlistDialog :is(#plControls,#plForm){flex-wrap:wrap;gap:4px;margin-bottom:10px}
+#playlistDialog #plControls{justify-content:start}
+#playlistDialog #plControls button{background:var(--panel2)}
+#playlistDialog #plControls button:first-child{color:var(--brand);background:var(--tint)}
+#playlistDialog #plName{
+  font-size:1rem;flex:1 1 165px;min-width:0;max-width:100%;padding:7px 12px;border-radius:10px;
+  background:var(--panel2);border:1px solid var(--line)
+}
+#playlistDialog #plForm .pl-primary{padding:8px 16px;color:white;background:var(--solid)}
+#playlistDialog :is(.pl-go,.pl-list){width:100%;min-width:0;text-align:start;gap:12px;padding:12px 5px}
+#playlistDialog .pl-list{padding-block:14px}
+#playlistDialog .pl-go{flex:1}
+#playlistDialog .pl-name{flex:1;min-width:0;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+#playlistDialog .pl-name small{display:block;font-weight:400;margin-top:3px}
+#playlistDialog :is(.pl-list,.pl-go)>.icon{color:var(--muted)}
+#playlistDialog .pl-list>.icon:first-child{color:var(--brand)}
+#playlistDialog .pl-actions .pl-remove{color:var(--brand)}
+#playlistDialog .histcover{width:44px;height:60px;object-fit:cover;border-radius:6px;flex:none}
+#playlistDialog #plItems>*+*{border-top:1px solid var(--line)}
+#playlistDialog #plItems>.pl-list{border-radius:0}
+@media(max-width:680px){
+  #detail .dacts:has(#dPlaylist){grid-template-columns:repeat(5,minmax(0,1fr))}
+  #detail #dActions .btn.ghost{min-width:0;padding-inline:1px;white-space:normal}
+  #playlistDialog{--pl-pad:15px}
+}
+@media(max-width:410px){
+  #playlistDialog #plItems .pl-row{flex-direction:column;align-items:stretch}
+  #playlistDialog .pl-actions{justify-content:start;margin:0 0 5px 49px}
+}

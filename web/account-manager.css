@@ -1,0 +1,160 @@
+#familyPanel[data-account-panel] { container-type:inline-size; }
+#familyPanel[data-account-panel] :is(.ac-row,.ac-bar,.ac-actions) {
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;
+}
+#familyPanel[data-account-panel] :is(.ac-row,.ac-bar) {justify-content:space-between}
+#familyPanel[data-account-panel] .ac-bar {padding:0 0 12px}
+#familyPanel[data-account-panel] :is(.ac-row,.ac-tools) {border-top:1px solid var(--line);padding:12px 0}
+#familyPanel[data-account-panel] :is(.ac-row > div,.ac-bar > strong) {flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+#familyPanel[data-account-panel] :is(.ac-row,.ac-bar) strong {font-weight:600}
+#familyPanel[data-account-panel] .hint {overflow-wrap:anywhere;margin:4px 0}
+#familyPanel[data-account-panel] .ac-usage {font-variant-numeric:tabular-nums}
+#familyPanel[data-account-panel] .ac-clear:not(:disabled):hover {color:var(--brand);border-color:currentColor}
+#familyPanel[data-account-panel] .ac-row .ac-child-actions {flex:1 0 100%;justify-content:flex-end;gap:6px}
+#familyPanel[data-account-panel] .ac-child-actions .btn {white-space:normal;padding-inline:12px}
+#familyPanel[data-account-panel] .ac-child-actions .ac-review {
+  background:var(--tint);border-color:transparent;color:var(--brand);font-weight:600
+}
+#familyPanel[data-account-panel] .ac-pending {
+  display:inline-block;margin-inline-start:8px;color:var(--brand);font-size:13px;font-weight:600
+}
+#familyPanel[data-account-panel] .ac-child-request {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px;
+  padding:16px 0;margin:8px 0 0;border-top:1px solid var(--line);overflow-wrap:anywhere
+}
+#familyPanel[data-account-panel] .ac-request-title {
+  display:flex;justify-content:space-between;align-items:baseline;gap:4px 12px;flex-wrap:wrap;
+  font-size:16px;color:var(--text-strong);grid-column:1/-1
+}
+#familyPanel[data-account-panel] .ac-request-title time {font-size:13px;color:var(--muted)}
+#familyPanel[data-account-panel] .ac-child-request .ac-actions {gap:8px}
+#familyPanel[data-account-panel] .ac-child-request .select {text-overflow:ellipsis;overflow:hidden}
+#familyPanel[data-account-panel] .ac-target {grid-column:1/-1;margin:0}
+#familyPanel[data-account-panel] .ac-target:empty {display:none}
+#familyPanel[data-account-panel] .ac-fields {display:grid;grid-template-columns:2fr 2fr 1fr;gap:12px}
+#familyPanel[data-account-panel] .ac-kind {grid-column:1/-1;display:flex;align-items:baseline;gap:12px;margin:0;font-size:15px}
+#familyPanel[data-account-panel] .ac-kind span {color:var(--muted)}
+#familyPanel[data-account-panel] .ac-field {display:grid;gap:6px;min-width:0;font-size:14px}
+#familyPanel[data-account-panel] :is(.select,.input) {width:100%;max-width:100%;min-width:0;font-size:16px}
+#familyPanel[data-account-panel] :is(.btn,.select,.input,.ac-checks label) {min-height:44px}
+#familyPanel[data-account-panel] form {display:grid;gap:14px;margin:0 0 16px;grid-template-columns:minmax(0,1fr)}
+#familyPanel[data-account-panel] fieldset {margin:0;min-width:0;border:0;padding:0}
+#familyPanel[data-account-panel] legend {font-size:14px;font-weight:600;padding:0 0 4px}
+#familyPanel[data-account-panel] .ac-checks {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr));gap:0 12px}
+#familyPanel[data-account-panel] .ac-checks label {display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;overflow-wrap:anywhere}
+#familyPanel[data-account-panel] .ac-checks input {accent-color:var(--solid,var(--brand));cursor:pointer;width:18px;height:18px;margin:0;flex-shrink:0}
+#familyPanel[data-account-panel] .ac-checks label:has(input:focus-visible) {outline:2px solid var(--brand);outline-offset:2px}
+#familyPanel[data-account-panel] .ac-retry {margin-top:8px}
+#familyPanel[data-account-panel] [aria-busy=true] {opacity:.65}
+.ak-no-platforms :is(#menuSource,#btnHome,#btnRecommend,#btnForYou) {display:none!important}
+@container (max-width:550px){
+  #familyPanel[data-account-panel] .ac-fields {grid-template-columns:minmax(0,1fr)}
+  #familyPanel[data-account-panel] .ac-row:has(.ac-clear,.ac-viewing)>div {flex-basis:100%}
+  #familyPanel[data-account-panel] .ac-row:has(.ac-clear,.ac-viewing) .btn {flex:1 1 auto;white-space:normal;padding-inline:10px}
+  #familyPanel[data-account-panel] .ac-row:has(.ac-viewing) {column-gap:6px}
+  #familyPanel[data-account-panel] .ac-child-request {grid-template-columns:minmax(0,1fr)}
+  #familyPanel[data-account-panel] .ac-child-request .ac-actions {grid-row:4}
+  #familyPanel[data-account-panel] .ac-child-request .btn {flex:1}
+  #familyPanel[data-account-panel] .ac-child-actions .btn {flex:1 1 auto}
+}
+@container (max-width:320px){
+  #familyPanel[data-account-panel] .ac-child-actions .ac-review {flex-basis:100%}
+}
+#familyPanel[data-account-panel] .select,dialog.ac-create .select {
+  -webkit-appearance:none;appearance:none;height:max(44px,2.75rem);padding-inline:12px 34px;
+  background-image:linear-gradient(45deg,transparent 48%,var(--muted) 50% 64%,transparent 66%),
+    linear-gradient(-45deg,transparent 48%,var(--muted) 50% 64%,transparent 66%);
+  background-position:calc(100% - 19px) center,calc(100% - 13px) center;
+  background-repeat:no-repeat;background-size:7px 7px;
+}
+.ak-no-admin :is(#btnDlLibrary,#btnDlOrganize),
+.ak-no-taskView #subsDownloads,
+.ak-no-subscribe #tasksSubscriptions {display:none!important}
+.ak-no-platforms.ak-no-offline .topbar :is(.nav,.searchbox),
+html[data-account-only=true].ak-limited .topbar .nav {display:none!important}
+
+/* 创建表单使用原生对话框。短屏内只滚动字段，保留标题和操作区。 */
+body:has(dialog.ac-create[open]){overflow:hidden}
+dialog.ac-create{
+  box-sizing:border-box;position:fixed;inset:0;margin:auto;padding:0;border:0;
+  width:min(42rem,calc(100% - 28px));max-width:calc(100% - 28px);
+  max-height:calc(100% - 32px);max-height:min(calc(100% - 32px),calc(100dvh - 32px));
+  color:var(--text);background:var(--panel);border-radius:18px;
+  box-shadow:0 24px 90px #21161029;overflow:hidden;container-type:inline-size
+}
+dialog.ac-create[open]{display:flex;flex-direction:column}
+dialog.ac-create::backdrop{background:#17121166;backdrop-filter:blur(3px)}
+dialog.ac-create [hidden]{display:none!important}
+dialog.ac-create form{
+  --pad:26px;display:flex;flex-direction:column;min-height:0;min-width:0;margin:0;
+  font-size:.9375rem;line-height:1.5
+}
+dialog.ac-create header,dialog.ac-create .ac-actions{
+  display:flex;align-items:center;flex:none;gap:10px;padding:16px var(--pad)
+}
+dialog.ac-create header{justify-content:space-between;padding-block:13px;border-bottom:1px solid var(--line)}
+dialog.ac-create h2{margin:0;font-size:1.3125rem;line-height:1.4;font-weight:680;color:var(--text-strong,var(--text))}
+dialog.ac-create .ac-close{
+  display:grid;place-items:center;min-width:44px;height:44px;border:0;border-radius:50%;
+  background:none;color:var(--muted);cursor:pointer;margin-right:-10px
+}
+dialog.ac-create .ac-close:hover{color:var(--text);background:var(--panel2)}
+dialog.ac-create .ac-close .icon{width:21px;height:21px}
+dialog.ac-create .ac-content{
+  padding:20px var(--pad);overflow-y:auto;min-height:0;overscroll-behavior:contain;scroll-padding-block:16px
+}
+dialog.ac-create .ac-fields{display:grid;grid-template-columns:minmax(0,1.22fr) minmax(0,1fr);gap:16px}
+dialog.ac-create .ac-field{display:grid;gap:7px;min-width:0;font-size:.9rem;font-weight:600}
+dialog.ac-create :is(.input,.select){
+  box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:44px;color:inherit;
+  border:1px solid var(--line);border-radius:9px;font:inherit;font-size:1rem;font-weight:400;background-color:var(--bg)
+}
+dialog.ac-create .input{padding:9px 12px}
+dialog.ac-create :is(.input,.select):focus{border-color:var(--brand)}
+dialog.ac-create :is(button,select,input):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+dialog.ac-create .ac-role{display:flex;align-items:center;gap:16px;margin-top:16px}
+dialog.ac-create .ac-role .ac-field{display:flex;align-items:center;gap:12px;flex:none}
+dialog.ac-create .select{width:7.5rem;cursor:pointer}
+dialog.ac-create .hint{margin:0;font-size:.85rem;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
+dialog.ac-create fieldset{margin:0;border:0;min-width:0;padding:0}
+dialog.ac-create legend{padding:0 0 4px;font-size:.9375rem;font-weight:640}
+dialog.ac-create .ac-checks{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:12px;
+}
+dialog.ac-create .ac-checks label{
+  min-width:0;display:flex;align-items:center;min-height:44px;gap:9px;cursor:pointer;
+  font-size:.9375rem;overflow-wrap:anywhere
+}
+dialog.ac-create .ac-checks input{flex:none;width:18px;height:18px;margin:0;cursor:pointer;accent-color:var(--solid,var(--brand))}
+dialog.ac-create .ac-checks label:hover{color:var(--brand)}
+dialog.ac-create .ac-role,dialog.ac-create fieldset:has(+ fieldset:not([hidden])){padding-bottom:17px;border-bottom:1px solid var(--line);margin-bottom:18px}
+dialog.ac-create fieldset .hint{margin-top:6px}
+dialog.ac-create .ac-actions{border-top:1px solid var(--line);justify-content:flex-end}
+dialog.ac-create .btn{min-height:44px;padding:9px 20px;flex:none;font-size:.9375rem}
+dialog.ac-create .btn.ghost{background:transparent}
+dialog.ac-create .ac-status{font-size:.875rem;margin:0 auto 0 0;overflow-wrap:anywhere;color:var(--brand)}
+dialog.ac-create .ac-status:empty{display:none}
+dialog.ac-create button:disabled{cursor:progress;opacity:.6}
+@container (max-width:36rem){
+  dialog.ac-create form{--pad:20px}
+  dialog.ac-create .ac-checks{grid-template-columns:repeat(2,minmax(0,1fr))}
+  dialog.ac-create .ac-fields{grid-template-columns:minmax(0,1fr);gap:12px}
+  dialog.ac-create .ac-role{align-items:stretch;flex-direction:column;gap:8px;margin-top:14px}
+  dialog.ac-create .ac-role .ac-field{justify-content:space-between}
+  dialog.ac-create .ac-actions{flex-wrap:wrap;padding-block:12px}
+  dialog.ac-create .ac-status{flex-basis:100%}
+  dialog.ac-create .ac-actions button{flex:1 1 0;min-width:0;padding-inline:6px;white-space:normal}
+  dialog.ac-create header{padding-block:7px}
+  dialog.ac-create .ac-content{padding-block:15px}
+  dialog.ac-create .ac-role,dialog.ac-create fieldset:has(+ fieldset:not([hidden])){padding-bottom:14px;margin-bottom:14px}
+}
+@container (max-width:20rem){
+  dialog.ac-create form{--pad:16px}
+  dialog.ac-create .ac-checks{grid-template-columns:minmax(0,1fr)}
+  dialog.ac-create .ac-role .ac-field{flex-wrap:wrap}
+}
+@media(max-height:500px){
+  dialog.ac-create{max-height:min(calc(100% - 16px),calc(100dvh - 16px))}
+  dialog.ac-create header{padding-block:4px}
+  dialog.ac-create .ac-actions{padding-block:7px}
+}
