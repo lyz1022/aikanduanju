@@ -228,6 +228,15 @@
   .steps button { border:0; background:none; padding:0 }
   #deploy span { pointer-events:none }
   @media(max-width:600px){ .intro { margin:18px 0 5px } .intro p { font-size:13px } }
+  #copy-main { background:var(--red); color:white; height:48px; border-radius:8px; font-weight:650; justify-content:center; flex:1; font-size:16px }
+  #copy-main:enabled:hover { background:#a9281d }
+  #tag-row { margin-top:14px }
+  #registry-route code { color:var(--green); overflow-wrap:anywhere }
+  .inline { text-decoration:underline; text-underline-offset:3px; color:var(--green) }
+  #url-help { margin-top:8px; font-size:12px }
+  .routes { flex-wrap:nowrap }
+  @media(max-width:620px){.routes { gap:0; justify-content:space-between } .routes button { font-size:14px } .secondary { gap:5px 8px }}
+  @media(max-width:350px){.routes button { font-size:13px } .secondary { font-size:12px }}
 </style>
 </head>
 <body>
@@ -241,8 +250,8 @@
 <main class="wrap">
   <div class="intro">
     <div>
-      <h1>Docker 配置生成器<span id="version"><a href="https://github.com/lyz1022/aikanduanju/releases/tag/v2.4.0">v2.4.0 ↗</a></span></h1>
-      <p>选择部署方式，再设置本机或家庭网络访问。</p>
+      <h1>Docker 配置生成器<span id="version"><a href="https://github.com/lyz1022/aikanduanju/releases/latest">正式版 ↗</a></span></h1>
+      <p>填好访问地址，复制配置到 NAS，Docker 会自动拉取对应架构的镜像。</p>
     </div>
     <svg aria-hidden="true" class="scene" viewBox="0 0 268 98" fill="none" stroke="#224e47" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
       <path d="M3 89h261" stroke="#c9d7cf"/>
@@ -261,12 +270,17 @@
   </div>
   <section id="routes" aria-label="部署方式">
     <div class="routes" role="group" aria-label="选择部署方式">
-      <button type="button" data-route="terminal" aria-pressed="true">在线导入</button>
+      <button type="button" data-route="registry" aria-pressed="true">自动拉取</button>
+      <button type="button" data-route="terminal" aria-pressed="false">终端导入</button>
       <button type="button" data-route="build" aria-pressed="false">在线构建</button>
       <button type="button" data-route="manual" aria-pressed="false">手动导入</button>
     </div>
-    <div class="steps" id="terminal-route">
-      <p>有终端或 SSH 时，填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
+    <div class="steps" id="registry-route">
+      <p>在 NAS 选择「NAS / 局域网」，填写主机 IP。点击「复制配置」，粘贴到 Docker 的 Compose 项目并启动。支持 AMD64 和 ARM64，免登录。</p>
+      <p>固定镜像 <code>ghcr.io/lyz1022/aikanduanju:latest</code>　更新时在原项目中重新拉取并部署。<a href="https://github.com/lyz1022/aikanduanju#以后如何更新" class="inline">更新说明</a></p>
+    </div>
+    <div class="steps" id="terminal-route" hidden>
+      <p>使用 2.4.0 发布附件。填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
       <p>适用于支持 sh 的 Linux、NAS 或 macOS，需要 Docker Compose、curl 和 SHA-256 工具。请在可写目录首次安装，检测到同名项目时退出，保留现有服务。</p>
     </div>
     <div class="steps" id="build-route" hidden>
@@ -274,7 +288,7 @@
       <p>支持用 URL 导入 Compose 文件时，可<button type="button" id="build-link">复制默认配置链接</button>。链接仅限默认本机配置，修改设置后请复制或下载下方 YAML。</p>
     </div>
     <div class="steps" id="manual-route" hidden>
-      <p>选一个镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
+      <p>选择 2.4.0 镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
       <div class="files">
         <span><a id="amd-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-amd64.tar">Intel / AMD 镜像</a><button type="button" data-link="amd-file">复制链接</button></span>
         <span><a id="arm-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-arm64.tar">ARM64 镜像</a><button type="button" data-link="arm-file">复制链接</button></span>
@@ -315,6 +329,10 @@
             </div>
             <label>视频文件夹（选填）<input type="text" id="media" spellcheck="false" autocapitalize="off" placeholder="例如 /media/shorts" aria-describedby="media-help problem"></label>
             <p class="help" id="media-help">留空使用 Docker 数据卷。单独保存时，请填主机上已建好的专用目录，允许 UID 1000 写入。</p>
+            <div id="tag-row">
+              <label>镜像版本（选填）<input type="text" id="tag" placeholder="latest" spellcheck="false" autocapitalize="off" aria-describedby="tag-help problem"></label>
+              <p class="help" id="tag-help">留空跟随最新正式版。要固定版本，请填写已发布的数字版本号，例如 2.4.0。</p>
+            </div>
           </div>
         </details>
         <p id="problem" role="alert" hidden></p>
@@ -323,11 +341,13 @@
           <output id="address"></output>
         </div>
         <div class="actions">
+          <button type="button" id="copy-main" disabled><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M4 16H3V3h12v1"/></svg><span>复制配置</span></button>
           <button type="button" id="deploy" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg><span>复制部署命令</span></button>
           <button type="button" id="download" disabled><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载 compose.yaml</button>
           <button type="button" id="restore">恢复默认</button>
         </div>
-        <div class="secondary" id="secondary"><button type="button" id="import-only">只复制导入镜像的命令</button></div>
+        <div class="secondary" id="secondary"><button type="button" id="fixed-link">复制固定配置链接</button><button type="button" id="import-only">只复制导入镜像的命令</button></div>
+        <p id="url-help" class="help">固定链接只提供默认本机配置。填写 NAS 地址后，请复制配置正文或下载文件。</p>
         <p class="signin"><strong>首次登录</strong>　账号 <code>admin</code>　密码 <code>adminadmin</code><br>全新安装后点击「现在修改」，改密后再开放给家人。已有片库使用原账号。<a href="https://github.com/lyz1022/aikanduanju#首次登录与家庭账号">查看登录步骤</a></p>
       </form>
     </section>
@@ -532,13 +552,16 @@ echo '首次登录请立即修改管理员密码。'
     problem.hidden = false;
     byId('result').hidden = true;
     byId('address').textContent = '';
-    deploy.disabled = download.disabled = copy.disabled = true;
+    byId('copy-main').disabled = deploy.disabled = download.disabled = copy.disabled = true;
     yaml = '';
     paint();
   }
 
   function update() {
     const lan = byId('lan').checked;
+    const tag = byId('tag'), version = tag.value.trim() || 'latest';
+    tag.removeAttribute('aria-invalid');
+    byId('copy-main').querySelector('span').textContent = '复制配置';
     const ip = lan ? host.value.trim() : '127.0.0.1';
     const webPort = Number(port.value);
     const quota = Number(cores.value);
@@ -578,7 +601,15 @@ echo '首次登录请立即修改管理员密码。'
       return invalid(media, '视频目录需以 / 开头，不能是根目录，不能包含 ..、双引号、冒号、反斜杠或 $。');
     }
     yaml = compose({ip, webPort, quota, directory, acceleration, group: Number(gid.value)});
-    if (route === 'build') {
+    if (route === 'registry') {
+      if (version !== 'latest' && !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version)) {
+        return invalid(tag, '请填写已发布的数字版本号，如 2.4.0，或留空跟随 latest。');
+      }
+      const policy = version === 'latest' ? 'always  # 部署时检查最新正式版' : 'missing  # 未缓存时拉取指定版本';
+      yaml = yaml.slice(0, yaml.indexOf('    image:')) +
+        '    image: ghcr.io/lyz1022/aikanduanju:' + version + '  # 自动匹配 AMD64 或 ARM64\n' +
+        '    pull_policy: ' + policy + '\n' + yaml.slice(yaml.indexOf('    restart:'));
+    } else if (route === 'build') {
       yaml = yaml.slice(0, yaml.indexOf('    image:')) +
         '    # 首次启动从 GitHub 下载 2.4.0 源码并构建，需要联网\n' +
         '    build:\n      context: "https://github.com/lyz1022/aikanduanju.git#63fbb9277671b8607552024bc19e519ee29343ef"\n' +
@@ -588,7 +619,7 @@ echo '首次登录请立即修改管理员密码。'
     problem.textContent = '';
     byId('result').hidden = false;
     byId('address').textContent = 'http://' + ip + ':' + webPort;
-    deploy.disabled = download.disabled = copy.disabled = false;
+    byId('copy-main').disabled = deploy.disabled = download.disabled = copy.disabled = false;
     paint();
   }
 
@@ -615,7 +646,7 @@ echo '首次登录请立即修改管理员密码。'
   });
   const deploy = byId('deploy');
   const preview = document.querySelector('.preview');
-  let route = 'terminal', inspectCommand = false;
+  let route = 'registry', inspectCommand = false;
   function command(start) {
     const loader = byId('import-script').textContent.trim();
     const before = start ? byId('check-script').textContent.trim() + '\n' : '';
@@ -635,11 +666,13 @@ echo '首次登录请立即修改管理员密码。'
       button.setAttribute('aria-pressed', String(selected));
       byId(button.dataset.route + '-route').hidden = !selected;
     });
-    const terminal = route === 'terminal';
-    byId('secondary').hidden = !terminal;
+    const terminal = route === 'terminal', registry = route === 'registry';
+    byId('copy-main').hidden = byId('fixed-link').hidden = byId('tag-row').hidden = byId('url-help').hidden = !registry;
+    byId('secondary').hidden = !terminal && !registry;
+    byId('import-only').hidden = !terminal;
     deploy.hidden = !terminal;
-    download.classList.toggle('extra', terminal);
-    if (terminal) byId('secondary').prepend(download);
+    download.classList.toggle('extra', terminal || registry);
+    if (terminal || registry) byId('secondary').prepend(download);
     else byId('restore').before(download);
     update();
     code.parentElement.scrollTop = 0;
@@ -684,6 +717,11 @@ echo '首次登录请立即修改管理员密码。'
     button.addEventListener('click', () => switchRoute(button.dataset.route)));
   document.querySelectorAll('[data-link]').forEach(button =>
     button.addEventListener('click', () => toClipboard(button, byId(button.dataset.link).href, '已复制下载链接。')));
+  byId('copy-main').onclick = event => {
+    if (yaml && route === 'registry') toClipboard(event.currentTarget, yaml, '已复制配置，粘贴到 Docker 的 Compose 项目即可。');
+  };
+  byId('fixed-link').onclick = event => toClipboard(event.currentTarget,
+    'https://lyz1022.github.io/aikanduanju/compose.yaml', '已复制默认本机配置的固定链接。自定义设置请复制配置正文。');
   byId('build-link').onclick = event => toClipboard(event.currentTarget,
     'https://lyz1022.github.io/aikanduanju/compose-online.yaml', '已复制仅本机的默认在线构建配置链接。');
   byId('view-command').onclick = () => {
@@ -707,7 +745,7 @@ echo '首次登录请立即修改管理员密码。'
     button.dataset.original = inspectCommand ? '复制命令' : '复制配置';
     toClipboard(copy, inspectCommand ? command(true) : yaml, '已复制完整内容。');
   };
-  switchRoute('terminal');
+  switchRoute('registry');
 })();
 </script>
 </body>
