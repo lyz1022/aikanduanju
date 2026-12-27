@@ -176,6 +176,58 @@
     #restore,#download { font-size:13px }
     .tuning { grid-template-columns:1fr }
   }
+  .routes,.files,.secondary { display:flex; align-items:center; flex-wrap:wrap }
+  .routes { gap:24px; border-bottom:1px solid var(--rule) }
+  .routes button { padding:8px 0 11px; color:var(--muted); border-bottom:3px solid transparent; font-weight:650 }
+  .routes button[aria-pressed=true] { color:var(--green); border-color:var(--green) }
+  .steps { margin-top:12px; font-size:14px }
+  .steps p + p { color:var(--muted); margin-top:4px; font-size:13px }
+  .steps button,.secondary button { display:inline; color:var(--green); font-weight:600; text-decoration:underline; text-underline-offset:3px }
+  .files { gap:7px 26px; margin-top:8px }
+  .files span { display:inline-flex; gap:10px; align-items:baseline }
+  .files a { font-weight:650; color:var(--red); text-decoration:underline; text-underline-offset:3px }
+  .files button { font-size:13px }
+  #deploy { background:var(--red); color:white; height:48px; border-radius:8px; font-weight:650; justify-content:center; flex:1; font-size:16px }
+  #deploy:enabled:hover { background:#a9281d }
+  .secondary { margin-top:12px; justify-content:space-between; font-size:13px; gap:5px 12px }
+  #copy-alt { margin-top:10px; font-size:14px }
+  #copy-alt textarea { display:block; width:100%; font:13px/1.6 var(--mono); padding:6px }
+  #download.extra { display:inline; width:auto; height:auto; background:none; padding:0; text-align:left; color:var(--green); font-size:13px; flex:none; font-weight:600 }
+  #download.extra:hover { background:none; color:var(--ink) }
+  #download.extra svg { display:none }
+  #version { font-size:14px; color:var(--green); letter-spacing:0; font-family:var(--mono); margin-left:10px; white-space:nowrap }
+  #version a { text-decoration:underline; text-underline-offset:3px }
+  .preview.command pre { color:#d8ede7 }
+  #back-config { text-decoration:underline; text-underline-offset:3px; color:#b6e5d5; font-size:13px }
+  #copy { flex-shrink:0 }
+  .bar h2 { min-width:0 }
+  .preview.command #count,.preview.command h2 svg { display:none }
+  @media(max-width:620px) {
+    .intro { margin:18px 0 8px }
+    .intro h1 { font-size:27px }
+    #version { display:inline-block; font-size:13px; margin-left:5px }
+    .routes { gap:18px; font-size:14px }
+    .routes button { padding-bottom:8px }
+    .steps { font-size:13px; margin-top:10px }
+    .steps p + p { font-size:12px }
+    .files { gap:5px 20px }
+    #deploy { font-size:15px }
+    #back-config { font-size:12px }
+    .preview.command .bar { gap:3px; padding:9px 12px }
+    .preview.command h2 { font-size:13px }
+    .preview.command #copy svg { display:none }
+  }
+
+  .signin { color:#394a43; font-size:13px; padding-top:14px; line-height:1.8 }
+  .signin code { user-select:all; color:#15574c; font-weight:600; font-size:14px }
+  .signin a { text-decoration:underline; text-underline-offset:3px; color:var(--green) }
+  .workspace { margin-top:17px }
+  .intro { margin-block:20px 12px }
+  .intro .scene { width:197px }
+  .intro p { margin-top:5px }
+  .steps button { border:0; background:none; padding:0 }
+  #deploy span { pointer-events:none }
+  @media(max-width:600px){ .intro { margin:18px 0 5px } .intro p { font-size:13px } }
 </style>
 </head>
 <body>
@@ -189,8 +241,8 @@
 <main class="wrap">
   <div class="intro">
     <div>
-      <h1>Docker 配置生成器</h1>
-      <p>选择使用方式，生成可直接导入的 Compose 文件。</p>
+      <h1>Docker 配置生成器<span id="version"><a href="https://github.com/lyz1022/aikanduanju/releases/tag/v2.4.0">v2.4.0 ↗</a></span></h1>
+      <p>选择部署方式，再设置本机或家庭网络访问。</p>
     </div>
     <svg aria-hidden="true" class="scene" viewBox="0 0 268 98" fill="none" stroke="#224e47" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
       <path d="M3 89h261" stroke="#c9d7cf"/>
@@ -207,7 +259,30 @@
       <path d="M251 14l6-6m-4 14 9-1M242 8l1-6" stroke="#dc4633"/>
     </svg>
   </div>
-  <p class="release"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg><span><strong>Docker 版 2.4.0</strong>　下载 <a href="https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-amd64.tar">Intel / AMD 镜像</a> 或 <a href="https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-arm64.tar">ARM64 镜像</a>，在 Docker 导入 <code>.tar</code> 后再导入下方配置。<a href="https://github.com/lyz1022/aikanduanju/releases/tag/v2.4.0">查看发布说明 ↗</a></span></p>
+  <section id="routes" aria-label="部署方式">
+    <div class="routes" role="group" aria-label="选择部署方式">
+      <button type="button" data-route="terminal" aria-pressed="true">在线导入</button>
+      <button type="button" data-route="build" aria-pressed="false">在线构建</button>
+      <button type="button" data-route="manual" aria-pressed="false">手动导入</button>
+    </div>
+    <div class="steps" id="terminal-route">
+      <p>有终端或 SSH 时，填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
+      <p>适用于支持 sh 的 Linux、NAS 或 macOS，需要 Docker Compose、curl 和 SHA-256 工具。请在可写目录首次安装，检测到同名项目时退出，保留现有服务。</p>
+    </div>
+    <div class="steps" id="build-route" hidden>
+      <p>支持 Git 构建的 Compose 管理器只需粘贴下方配置。主机会从 GitHub 获取 2.4.0 源码并构建镜像，首次构建需要联网和额外磁盘空间。</p>
+      <p>支持用 URL 导入 Compose 文件时，可<button type="button" id="build-link">复制默认配置链接</button>。链接仅限默认本机配置，修改设置后请复制或下载下方 YAML。</p>
+    </div>
+    <div class="steps" id="manual-route" hidden>
+      <p>选一个镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
+      <div class="files">
+        <span><a id="amd-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-amd64.tar">Intel / AMD 镜像</a><button type="button" data-link="amd-file">复制链接</button></span>
+        <span><a id="arm-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-arm64.tar">ARM64 镜像</a><button type="button" data-link="arm-file">复制链接</button></span>
+        <span><a id="default-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/compose.yaml">默认本机配置</a><button type="button" data-link="default-file">复制链接</button></span>
+      </div>
+    </div>
+    <p id="copy-alt" hidden role="status"><label>请手动复制下方内容<textarea readonly rows="3"></textarea></label></p>
+  </section>
   <noscript>请启用浏览器的 JavaScript，或前往<a href="https://github.com/lyz1022/aikanduanju#如何部署">部署教程</a>复制完整配置。</noscript>
   <div class="workspace">
     <section class="settings" aria-label="部署设置">
@@ -248,14 +323,18 @@
           <output id="address"></output>
         </div>
         <div class="actions">
+          <button type="button" id="deploy" disabled><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg><span>复制部署命令</span></button>
           <button type="button" id="download" disabled><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载 compose.yaml</button>
           <button type="button" id="restore">恢复默认</button>
         </div>
+        <div class="secondary" id="secondary"><button type="button" id="import-only">只复制导入镜像的命令</button></div>
+        <p class="signin"><strong>首次登录</strong>　账号 <code>admin</code>　密码 <code>adminadmin</code><br>全新安装后点击「现在修改」，改密后再开放给家人。已有片库使用原账号。<a href="https://github.com/lyz1022/aikanduanju#首次登录与家庭账号">查看登录步骤</a></p>
       </form>
     </section>
     <section class="preview" aria-label="配置预览">
       <div class="bar">
-        <h2><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 13h6m-6 4h4"/></svg>compose.yaml <span id="count"></span></h2>
+        <h2><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 13h6m-6 4h4"/></svg><span id="filename">compose.yaml</span> <span id="count"></span></h2>
+        <button type="button" id="back-config" hidden>返回配置</button>
         <button type="button" id="copy" disabled><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M4 16H3V3h12v1"/></svg><span>复制配置</span></button>
       </div>
       <pre tabindex="0" aria-label="完整 YAML 配置"><code id="code"></code></pre>
@@ -266,6 +345,84 @@
   <p class="privacy"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5z"/><path d="m8 11 3 3 5-5"/></svg>配置在当前浏览器内生成，填写的内容不会上传。</p>
 </main>
 <footer class="wrap"><span>爱看短剧 · <a href="https://github.com/lyz1022">lyz1022</a></span><a href="https://github.com/lyz1022/aikanduanju#常见问题与处理办法">常见问题 ↗</a></footer>
+<script type="text/plain" id="check-script">
+docker compose version >/dev/null || fail '请先安装 Docker Compose 插件。'
+[ -w . ] || fail '请切换到可写的工作目录。'
+if [ -e ./aikanduanju ] || [ -L ./aikanduanju ]; then
+  fail '当前目录已有 aikanduanju，已停止以保护原配置。'
+fi
+projects=$(docker ps -aq --filter 'label=com.docker.compose.project=aikanduanju')
+volumes=$(docker volume ls -q --filter 'name=^aikanduanju_aikan-data$')
+[ -z "$projects$volumes" ] || fail '已存在同名项目或数据卷，请先核对已有服务。'
+</script>
+<script type="text/plain" id="import-script">
+#!/bin/sh
+# 爱看短剧 2.4.0。自动选择并校验发布镜像。
+set -eu
+tag='aikanduanju:2.4.0'
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+target=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') || fail '请先启动 Docker 并确认当前用户有访问权限。'
+case "$target" in
+  linux/amd64)
+    arch=amd64
+    expected=92a4dc42b7d798387933586287600913299c31b7b7746aca4aa8624865cc093a
+    manifest=49e33dc926d2267c2df2d9465057e2e1da2a71686056765ce0f35ef9d660f5f6
+    config=dfb51323968eb3e5c7b5bd8fe69745d87b9b0fd39a8259e84052bc2c179d09cd
+    ;;
+  linux/arm64)
+    arch=arm64
+    expected=5d9ada1b897b764251ec1aab9772d95c01cf3a1b925735e8283aec7ff5f3cb23
+    manifest=b9165ac97ce6e3d12281a6f6026a7faf15416773c671d57b1cf27e8f634fd600
+    config=0a806feeadfa912082463d8c7a3acbf5ea739bc02726b470337409ca98492c8c
+    ;;
+  *) fail '请使用 Linux AMD64 或 ARM64 版 Docker。' ;;
+esac
+verify_id() {
+  case "$1" in
+    "sha256:$manifest"|"sha256:$config") return 0 ;;
+    *) fail '同名镜像与本次发布不一致，请先核对本机镜像。' ;;
+  esac
+}
+import_image() {
+  if existing=$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null); then
+    verify_id "$existing"
+    echo '同版本镜像已存在，无需重复下载。'
+    return
+  fi
+  command -v curl >/dev/null || fail '找不到 curl，请使用网页的镜像下载链接。'
+  if command -v sha256sum >/dev/null; then
+    hash_file() { sha256sum "$1"; }
+  elif command -v shasum >/dev/null; then
+    hash_file() { shasum -a 256 "$1"; }
+  else
+    fail '请安装 sha256sum 或 shasum 后重试。'
+  fi
+  tmp=$(mktemp -d) || fail '无法创建临时目录。'
+  trap 'rm -f "$tmp/image.tar"; rmdir "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  echo "正在从 GitHub 下载 $target 镜像…"
+  curl -q -fL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 25 -o "$tmp/image.tar" \
+    "https://github.com/lyz1022/aikanduanju/releases/download/v2.4.0/aikanduanju-2.4.0-linux-$arch.tar"
+  actual=$(hash_file "$tmp/image.tar")
+  [ "${actual%% *}" = "$expected" ] || fail '镜像校验失败，已停止导入。'
+  docker image load -i "$tmp/image.tar"
+  existing=$(docker image inspect --format '{{.Id}}' "$tag")
+  verify_id "$existing"
+}
+import_image
+echo '爱看短剧 2.4.0 镜像已就绪。'
+</script>
+<script type="text/plain" id="start-script">
+umask 077
+mkdir ./aikanduanju
+cat > ./aikanduanju/compose.yaml <<'AIKAN_CONFIG_240'
+@YAML@
+AIKAN_CONFIG_240
+docker compose -p aikanduanju -f ./aikanduanju/compose.yaml config --quiet
+docker compose -p aikanduanju -f ./aikanduanju/compose.yaml up -d
+echo '服务启动后，请在浏览器打开 @ADDRESS@'
+echo '首次登录请立即修改管理员密码。'
+</script>
 <script>
 (() => {
   'use strict';
@@ -375,9 +532,9 @@
     problem.hidden = false;
     byId('result').hidden = true;
     byId('address').textContent = '';
-    download.disabled = copy.disabled = true;
+    deploy.disabled = download.disabled = copy.disabled = true;
     yaml = '';
-    showCode('');
+    paint();
   }
 
   function update() {
@@ -401,7 +558,8 @@
     ].join(' · ');
     for (const field of [host, port, cores, media, gid]) field.removeAttribute('aria-invalid');
     feedback.textContent = '';
-    copy.querySelector('span').textContent = '复制配置';
+    byId('copy-alt').hidden = true;
+    deploy.querySelector('span').textContent = '复制部署命令';
     if (lan && !ip) return invalid(host, '请填写 NAS 或电脑的局域网 IP，例如 10.0.0.88。');
     if (lan && !isLanAddress(ip)) {
       return invalid(host, '请填写 10、172.16 至 172.31 或 192.168 网段的 IPv4 地址，不带协议和端口。');
@@ -420,18 +578,25 @@
       return invalid(media, '视频目录需以 / 开头，不能是根目录，不能包含 ..、双引号、冒号、反斜杠或 $。');
     }
     yaml = compose({ip, webPort, quota, directory, acceleration, group: Number(gid.value)});
-    showCode(yaml);
+    if (route === 'build') {
+      yaml = yaml.slice(0, yaml.indexOf('    image:')) +
+        '    # 首次启动从 GitHub 下载 2.4.0 源码并构建，需要联网\n' +
+        '    build:\n      context: "https://github.com/lyz1022/aikanduanju.git#63fbb9277671b8607552024bc19e519ee29343ef"\n' +
+        yaml.slice(yaml.indexOf('    restart:'));
+    }
     problem.hidden = true;
     problem.textContent = '';
     byId('result').hidden = false;
     byId('address').textContent = 'http://' + ip + ':' + webPort;
-    download.disabled = copy.disabled = false;
+    deploy.disabled = download.disabled = copy.disabled = false;
+    paint();
   }
 
   form.addEventListener('submit', event => event.preventDefault());
   form.addEventListener('input', update);
   byId('restore').addEventListener('click', () => {
     form.reset();
+    inspectCommand = false;
     byId('advanced').open = false;
     update();
     code.parentElement.scrollTop = 0;
@@ -448,26 +613,101 @@
     setTimeout(() => URL.revokeObjectURL(url), 10000);
     feedback.textContent = '请在浏览器的下载列表中查看 compose.yaml。';
   });
-  copy.addEventListener('click', async () => {
-    if (!yaml) return;
-    const text = yaml;
-    try {
-      await navigator.clipboard.writeText(text);
-      if (text !== yaml) return;
-      copy.querySelector('span').textContent = '已复制';
-      feedback.textContent = '已复制完整配置，可粘贴到 Docker 的 Compose 项目中。';
-    } catch {
-      if (text !== yaml) return;
-      const range = document.createRange();
-      range.selectNodeContents(code);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      copy.querySelector('span').textContent = '请手动复制';
-      feedback.textContent = '浏览器未允许自动复制。已选中完整配置，请使用系统复制功能。';
+  const deploy = byId('deploy');
+  const preview = document.querySelector('.preview');
+  let route = 'terminal', inspectCommand = false;
+  function command(start) {
+    const loader = byId('import-script').textContent.trim();
+    const before = start ? byId('check-script').textContent.trim() + '\n' : '';
+    const after = start ? '\n' + byId('start-script').textContent.trim()
+      .replace('@ADDRESS@', () => byId('address').textContent)
+      .replace('@YAML@', () => yaml.trimEnd()) : '';
+    // Quoted here-documents keep shell metacharacters in media paths literal.
+    return "sh <<'AIKAN_INSTALL_240'\n" +
+      loader.replace('\nimport_image\n', () => '\n' + before + 'import_image\n') +
+      after + '\nAIKAN_INSTALL_240\n';
+  }
+  function switchRoute(next) {
+    route = next;
+    inspectCommand = false;
+    document.querySelectorAll('[data-route]').forEach(button => {
+      const selected = button.dataset.route === route;
+      button.setAttribute('aria-pressed', String(selected));
+      byId(button.dataset.route + '-route').hidden = !selected;
+    });
+    const terminal = route === 'terminal';
+    byId('secondary').hidden = !terminal;
+    deploy.hidden = !terminal;
+    download.classList.toggle('extra', terminal);
+    if (terminal) byId('secondary').prepend(download);
+    else byId('restore').before(download);
+    update();
+    code.parentElement.scrollTop = 0;
+  }
+  function paint() {
+    const showing = inspectCommand && route === 'terminal';
+    preview.classList.toggle('command', showing);
+    byId('back-config').hidden = !showing;
+    byId('filename').textContent = showing ? '部署命令' : 'compose.yaml';
+    copy.querySelector('span').textContent = showing ? '复制命令' : '复制配置';
+    code.parentElement.setAttribute('aria-label', showing ? '完整终端命令' : '完整 YAML 配置');
+    if (showing && yaml) {
+      code.textContent = command(true);
+      code.parentElement.hidden = false;
+      byId('empty').hidden = true;
+    } else {
+      showCode(yaml);
     }
-  });
-  update();
+  }
+  async function toClipboard(button, value, message) {
+    if (!value) return;
+    const field = button.querySelector('span') || button;
+    if (!field.dataset.original) field.dataset.original = field.textContent;
+    try {
+      await navigator.clipboard.writeText(value);
+      byId('copy-alt').hidden = true;
+      field.textContent = '已复制';
+      feedback.textContent = message;
+      setTimeout(() => {
+        if (field.textContent === '已复制') field.textContent = field.dataset.original;
+      }, 2200);
+    } catch {
+      const box = byId('copy-alt');
+      box.hidden = false;
+      const area = box.querySelector('textarea');
+      area.value = value;
+      area.focus();
+      area.select();
+    }
+  }
+  document.querySelectorAll('[data-route]').forEach(button =>
+    button.addEventListener('click', () => switchRoute(button.dataset.route)));
+  document.querySelectorAll('[data-link]').forEach(button =>
+    button.addEventListener('click', () => toClipboard(button, byId(button.dataset.link).href, '已复制下载链接。')));
+  byId('build-link').onclick = event => toClipboard(event.currentTarget,
+    'https://lyz1022.github.io/aikanduanju/compose-online.yaml', '已复制仅本机的默认在线构建配置链接。');
+  byId('view-command').onclick = () => {
+    inspectCommand = true;
+    paint();
+    code.parentElement.scrollTop = 0;
+    preview.scrollIntoView({block:'nearest'});
+  };
+  byId('back-config').onclick = () => {
+    inspectCommand = false;
+    paint();
+    code.parentElement.scrollTop = 0;
+  };
+  deploy.onclick = () => {
+    if (yaml) toClipboard(deploy, command(true), '已复制部署命令，在 Docker 主机的终端粘贴运行即可。');
+  };
+  byId('import-only').onclick = event => toClipboard(event.currentTarget, command(false), '已复制仅导入镜像的命令。运行后请使用下方配置。');
+  copy.onclick = () => {
+    if (!yaml) return;
+    const button = copy.querySelector('span');
+    button.dataset.original = inspectCommand ? '复制命令' : '复制配置';
+    toClipboard(copy, inspectCommand ? command(true) : yaml, '已复制完整内容。');
+  };
+  switchRoute('terminal');
 })();
 </script>
 </body>

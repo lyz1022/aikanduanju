@@ -1,0 +1,41 @@
+services:
+  aikanduanju:
+    # 首次启动从 GitHub 下载 2.4.0 源码并构建，需要联网
+    build:
+      context: "https://github.com/lyz1022/aikanduanju.git#63fbb9277671b8607552024bc19e519ee29343ef"
+    restart: unless-stopped
+    cpus: 2.0                  # 建议双核，可改为 1、1.5、4 等，填 0 不额外限核
+
+    ports:
+      # NAS 用户改这里。把 127.0.0.1 换成 NAS 的局域网 IP
+      # 端口冲突只改中间的 18787，保留最后的 8787
+      - "127.0.0.1:18787:8787"
+
+    volumes:
+      - "aikan-data:/app/data"  # 保存账号、进度和视频，默认不用改
+      # 可选。想把视频单独存到 NAS，先建好文件夹，允许 UID 1000 写入
+      # 去掉下一行开头的 # 并把 /media/shorts 换成实际绝对路径
+      # - "/media/shorts:/app/data/downloads"
+
+    environment:
+      TZ: Asia/Shanghai
+      # 可选硬解。兼容 Intel 核显时，先把 109 换成渲染设备的实际组号
+      # 再去掉下面 5 行开头的 # 和一个空格。暂不清楚就保留注释
+      # LIBVA_DRIVER_NAME: iHD
+      # TRANSCODE_ENCODER: vaapi
+      # TRANSCODE_HEVC_HWACCEL: vaapi
+    # devices: ["/dev/dri/renderD128:/dev/dri/renderD128:rw"]
+    # group_add: ["109"]
+
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  aikan-data:
