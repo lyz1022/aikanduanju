@@ -37,6 +37,65 @@ test('日备读屏障繁忙时，依次延后 30 秒、120 秒和 1 小时，复
   assert.equal(api.log.length,3);assert.doesNotMatch(JSON.stringify(api.log),/private-user|aikan-daily|合成剧/);
 });
 
+for(const field of ['dev','ino']){
+  test('列举剧目录前后 '+field+' 改变时拒绝发布日备，保留旧点并重新核验',async t=>{
+    const f=setup(t),api=open(t,f),dir=f.tasks[0].library.seriesDir;
+    await api.run();
+    const before=await api.status();
+    f.advance(24*hour);
+    const {readdir,lstat}=fs;
+    let listed=false,changed=false;
+    t.mock.method(fs,'readdir',async(file,...args)=>{
+      const names=await readdir(file,...args);
+      if(file===dir)listed=true;
+      return names;
+    });
+    t.mock.method(fs,'lstat',async(file,...args)=>{
+      const st=await lstat(file,...args);
+      if(file!==dir||!listed||changed)return st;
+      changed=true;
+      return Object.assign(Object.create(Object.getPrototypeOf(st)),st,{[field]:st[field]+1n});
+    });
+    await assert.rejects(api.run(),{code:'PROTECTED'});
+    const failed=await api.status();
+    assert.ok(changed);
+    assert.deepEqual(failed.lastFailure,{kind:'daily',stage:'source-list',code:'SOURCE_CHANGED',at:f.now()});
+    assert.deepEqual(failed.points,before.points);
+    assert.doesNotMatch(JSON.stringify(api.log),/合成剧|aikan-daily/);
+    f.advance(30000);
+    await api.tick();
+    const recovered=await api.status();
+    assert.equal(recovered.points.length,2);
+    assert.ok(!recovered.lastFailure);
+  });
+}
+
+test('列举期间真实替换同名目录，即使文件清单完全相同也不可放行',async t=>{
+  const f=setup(t),api=open(t,f),dir=f.tasks[0].library.seriesDir;
+  await api.run();
+  const before=await api.status();
+  f.advance(24*hour);
+  const copy=path.join(f.root,'copy'),original=path.join(f.root,'original');
+  await fs.cp(dir,copy,{recursive:true});
+  const {readdir}=fs;
+  let replaced=false;
+  t.mock.method(fs,'readdir',async(file,...args)=>{
+    const names=await readdir(file,...args);
+    if(file===dir&&!replaced){
+      replaced=true;
+      await fs.rename(dir,original);
+      await fs.rename(copy,dir);
+      assert.deepEqual((await readdir(dir)).sort(),[...names].sort());
+    }
+    return names;
+  });
+  await assert.rejects(api.run(),{code:'PROTECTED'});
+  const failed=await api.status();
+  assert.ok(replaced);
+  assert.deepEqual(failed.lastFailure,{kind:'daily',stage:'source-list',code:'SOURCE_CHANGED',at:f.now()});
+  assert.deepEqual(failed.points,before.points);
+});
+
 test('备份时间窗内任务索引变动会中止，仅下一次重新读取后可发布',async t=>{
   const f=setup(t),api=open(t,f);
   const orig=fs.statfs;let changed=false;

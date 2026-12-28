@@ -400,9 +400,10 @@ SOFTWARE.
         <input id="inboxQuery" type="search" placeholder="搜索剧名" aria-label="搜索剧名" autocomplete="off" maxlength="256" />
         <select id="inboxKind" aria-label="消息类型"><option value="">全部类型</option></select>
       </div>
-      <div class="inbox-actions">
+      <div class="inbox-actions" role="group" aria-label="消息筛选和已读操作">
         <button id="inboxAll" type="button" aria-pressed="true">全部</button>
         <button id="inboxUnread" type="button" aria-pressed="false">未读</button>
+        <button id="inboxImportant" type="button" aria-pressed="false" title="重要消息，数字为未读条数">重要</button>
         <button id="inboxReadAll" type="button">全部已读</button>
         <button id="inboxClear" type="button" hidden>清除筛选</button>
       </div>
@@ -1231,8 +1232,11 @@ SOFTWARE.
           <input id="sub-includeSeasons" type="checkbox" name="includeSeasons" role="switch" aria-label="补齐已上线的其他季" aria-describedby="subSeasonCount" />
         </div>
         <div class="lib-row">
-          <span class="option-label"><label for="sub-autoSeasons">自动下载今后新季</label><button type="button" class="option-help" data-help="本季负责跟踪红果官方季表，今后新上线的季会自动订阅并下载。已上线的季需另选补齐。" aria-label="自动下载今后新季说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button><small id="subSeasons" class="hidden">仅红果</small></span>
-          <input id="sub-autoSeasons" type="checkbox" name="autoSeasons" role="switch" aria-label="自动下载今后新季" />
+          <div>
+            <span class="option-label"><label for="sub-autoSeasons">自动下载今后新季</label><button type="button" class="option-help" data-help="本季负责跟踪红果官方季表，今后新上线的季会自动订阅并下载。已上线的季需另选补齐。" aria-label="自动下载今后新季说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
+            <small id="subSeasons" aria-live="polite"></small>
+          </div>
+          <input id="sub-autoSeasons" type="checkbox" name="autoSeasons" role="switch" aria-label="自动下载今后新季" aria-describedby="subSeasons" />
         </div>
         <div class="lib-row">
           <span class="option-label"><label for="sub-mergeOnFinish">完结后合并长视频</label><button type="button" class="option-help" data-help="来源明确标记已完结，且全季分集齐全、格式兼容时，按集号合成长视频。无法确认完结时不合并。" aria-label="完结后合并长视频说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button></span>
@@ -1273,6 +1277,7 @@ SOFTWARE.
       <button type="button" data-page="files" aria-controls="lib-files" aria-pressed="true">文件整理</button>
       <button type="button" data-page="media" aria-controls="lib-media" aria-pressed="false">媒体资料</button>
       <button type="button" data-page="follow" aria-controls="lib-follow" aria-pressed="false">下载与追更</button>
+      <button type="button" data-page="storage" aria-controls="lib-storage" aria-pressed="false">存储空间</button>
     </div>
     <fieldset id="libOptions" disabled>
       <section id="lib-files" aria-label="文件整理">
@@ -1336,6 +1341,13 @@ SOFTWARE.
           <label for="libAutoOrderToken">开启自动校正需站点管理口令</label>
           <input id="libAutoOrderToken" type="password" autocomplete="off" placeholder="输入本站管理口令" />
         </div>
+      </section>
+      <section id="lib-storage" aria-label="存储空间" class="hidden">
+        <div class="lib-space-head">
+          <span id="libSpaceMsg" role="status"></span>
+          <button id="libSpaceRefresh" type="button" aria-label="刷新存储空间"><svg class="icon" aria-hidden="true"><use href="#ak-i-refresh-cw"></use></svg>刷新</button>
+        </div>
+        <ul id="libSpaceList"></ul>
       </section>
     </fieldset>
     <div id="libMsg" role="status" class="impmsg"></div>

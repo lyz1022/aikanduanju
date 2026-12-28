@@ -26,6 +26,11 @@ function fields(e){
     if(clean(e[k]))row[k]=clean(e[k]);
   }
   for(const k of ['count','season','nextCheckAt','at'])if(number(e[k]))row[k]=e[k];
+  if(e.kind==='storage'){
+    for(const k of ['freeBytes','requiredBytes','index'])if(Number.isSafeInteger(e[k])&&e[k]>=0)row[k]=e[k];
+    if(e.epId)row.episodeKey=hash(e.epId);
+    if(e.writeFailure===true)row.writeFailure=true;
+  }
   if(Array.isArray(e.parentIds))row.parentIds=e.parentIds.filter(id=>clean(id)===id);
   if(Array.isArray(e.numbers))row.numbers=[...new Set(e.numbers.filter(number))].sort((a,b)=>a-b);
   if(e.kind==='filled'&&row.numbers?.length&&e.episodeIds?.length===e.numbers.length&&row.numbers.length===e.numbers.length){
@@ -38,7 +43,44 @@ function fields(e){
   return row;
 }
 const dates={specified:'已补充日期',earlier:'提前上线',delayed:'延期上线',changed:'日期调整',withdrawn:'预约已撤回'};
-function describe(e,view){
+function capacityText(bytes){
+  const unit=bytes>=1024**3?'GiB':'MiB';
+  const value=bytes/(unit==='GiB'?1024**3:1024**2);
+  return (bytes>0&&value<0.01?'不足 0.01':Number(value.toFixed(2)))+' '+unit;
+}
+const backupCauses=new Map([
+  ['disk',['备份盘可用空间不足','请检查备份目录所在磁盘']],
+  ['limit',['超过备份容量上限','请检查备份设置']],
+  ['quota',['备份目录的存储配额已用尽','请检查系统配额']]
+]);
+function storageText(e,view,resolved){
+  if(e.reason==='backup'){
+    if(e.recovered)return '备份已恢复';
+    const cause=backupCauses.get(e.change);
+    if(resolved)return '此前'+(cause?.[0]||'备份异常')+'，现已恢复';
+    return cause?cause.join('，'):'备份需要检查';
+  }
+  const area=e.change==='stage'?'转码临时空间':e.change==='media'?'媒体库可用空间':'下载可用空间';
+  if(e.recovered)return area+'已恢复';
+  const parts=[resolved?'此前'+area+'不足，现已恢复':area+'不足'];
+  if(number(view.season))parts.push('第 '+view.season+' 季'+(number(view.episode)?'第 '+view.episode+' 集':''));
+  if(e.writeFailure)return parts.concat(resolved?'当时写入失败':'写入失败，请检查存储配额和磁盘余量').join(' · ');
+  if(e.freeBytes!==undefined)parts.push('当时可用 '+capacityText(e.freeBytes));
+  if(e.requiredBytes)parts.push('含预留需 '+capacityText(e.requiredBytes));
+  return parts.join(' · ');
+}
+// 等级只从授权后的回执和本次复核结果推导。已读不代表故障解除，下载完成时正在补资料也不算失败。
+function priority(e,view,resolved){
+  if(e.kind==='storage'||e.kind==='source'){
+    const category=e.kind==='source'?'来源异常':e.reason==='backup'?'备份异常':e.change==='stage'?'转码空间':'下载空间';
+    if(resolved||e.recovered)return {level:'info',category:resolved?'已解除':'已恢复'};
+    return {level:'error',category};
+  }
+  if(e.kind==='attention')return {level:'warning',category:e.reason==='metadata'?'资料待补':e.reason==='episodes'?'下载失败':'待处理'};
+  if(e.kind==='files'&&view.valid)return {level:'warning',category:e.reason==='poster'?'资料确认':'改名确认'};
+  return {level:'info'};
+}
+function describe(e,view,resolved){
   const season=e.season?'第 '+e.season+' 季 · ':'';
   const retry=view.interval?'仍会按订阅间隔复查':'请查看处理说明';
   switch(e.kind){
@@ -48,10 +90,9 @@ function describe(e,view){
     case 'download':return season+(e.count?e.count+' 集':'全季')+'已下载'+(e.metadataPending?'，资料待补':'');
     case 'filled':return season+'已补回'+(e.numbers?.length?'第 '+e.numbers.join('、')+' 集':'缺集');
     case 'attention':return season+(e.reason==='metadata'?'资料待补':'分集下载未完成')+' · '+retry;
-    case 'source':return e.recovered?'来源已恢复':'来源暂不可用，已限制连续请求';
-    case 'storage':return e.reason==='backup'?(e.recovered?'备份已恢复':'备份需要检查'):
-      e.recovered?'可用空间已恢复':'可用空间不足，原文件已保留';
-    case 'files':return season+(e.reason==='poster'?'有更新的资料待确认':'分集顺序有变化，请核对文件名');
+    case 'source':return e.recovered?'来源已恢复':resolved?'此前来源暂不可用，现已恢复':'来源暂不可用，已限制连续请求';
+    case 'storage':return storageText(e,view,resolved);
+    case 'files':return season+(!view.valid?'原确认事项已失效':e.reason==='poster'?'有更新的资料待确认':'分集顺序有变化，请核对文件名');
   }
 }
 
@@ -80,9 +121,9 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     SET event_id=excluded.event_id WHERE excluded.event_id>event_id`);
   const sent=db.prepare('UPDATE inbox_event SET published=1 WHERE id=?');
   const resolveOld=db.prepare("DELETE FROM inbox_head WHERE event_id IN (SELECT id FROM inbox_event WHERE stream=? AND kind='attention' AND id<?)");
-  const visible=db.prepare(`SELECT e.*,r.opened FROM inbox_head h JOIN inbox_event e ON e.id=h.event_id
+  const visible=db.prepare(`SELECT e.*,r.opened,r.removed FROM inbox_head h JOIN inbox_event e ON e.id=h.event_id
     LEFT JOIN inbox_read r ON r.event_id=e.id AND r.uid=?
-    WHERE (e.owner IS NULL OR e.owner=?) AND coalesce(r.removed,0)=0 AND e.id<=?
+    WHERE (e.owner IS NULL OR e.owner=?) AND (coalesce(r.removed,0)=0 OR e.kind IN ('storage','source')) AND e.id<=?
     ORDER BY e.id DESC`);
   const read=db.prepare(`INSERT INTO inbox_read VALUES(?,?,?,?) ON CONFLICT(uid,event_id)
     DO UPDATE SET opened=excluded.opened,removed=excluded.removed`);
@@ -106,7 +147,11 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     const channel=['attention','download','filled'].includes(kind)?'task':kind;
     const stream=hash([channel,...object,input.origin]);
     const incident=['storage','source'].includes(kind)?[input.incident,!!data.recovered]:null;
-    const topic=hash([kind,...object,incident,data.reason,kind==='files'||kind==='filled'?version:null]);
+    const topicFor=state=>hash([kind,...object,state,data.reason,kind==='files'||kind==='filled'?version:null]);
+    const topic=topicFor(incident);
+    // 只存原故障的主题摘要。备份可能在同一轮连续改变失败原因，成功回执对应整轮。
+    if(incident&&input.incident&&data.recovered&&data.reason!=='backup')
+      data.resolves=topicFor([input.incident,false]);
     const token=hash([topic,kind==='released'||incident?'once':version]);
     const result=put.run(token,topic,stream,sequence,kind,owner,Number(input.adult===true),data.at||now(),
       JSON.stringify(data),stream,sequence,token);
@@ -127,17 +172,31 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     return 'u'+uid;
   }
   function authorized(actor,through=Number.MAX_SAFE_INTEGER,id){
-    const items=[];
+    const items=[],closedTopics=new Set(),closedStreams=new Set();
     for(const row of visible.all(actor.uid,actor.uid,through)){
       if(id&&row.id!==id)continue;
       const cap=access.get(row.kind);
       if(!cap||cap!=='watch'&&!(row.kind==='source'&&row.owner===actor.uid)&&!(actor.uid&&can(actor.uid,cap)===true))continue;
       if(row.adult&&!actor.adult)continue;
       const e={...JSON.parse(row.payload),kind:row.kind,owner:row.owner,adult:!!row.adult,sequence:row.seq};
+      const system=e.kind==='storage'||e.kind==='source';
+      if(row.removed&&!(system&&e.recovered))continue;
       const view=resolve(actor,e);
       if(view?.allowed!==true||view.adult&&!actor.adult)continue;
-      const title=clean(view.title)||e.title||e.name||({storage:'存储与备份',source:'来源状态'})[row.kind]||'本地短剧';
-      items.push({id:row.id,kind:row.kind,title,subtitle:describe(e,view),at:row.at,read:!!row.opened,
+      // 倒序处理。移除恢复通知只影响展示；旧回执按原账号、来源或存储卷和用途匹配。
+      let resolved=false;
+      if(system){
+        const stream=JSON.stringify([row.stream,e.reason,e.reason==='space'&&e.change]);
+        if(e.recovered){
+          if(e.resolves)closedTopics.add(e.resolves);
+          else closedStreams.add(stream);
+          if(row.removed)continue;
+        }else resolved=closedTopics.has(row.topic)||closedStreams.has(stream);
+      }
+      const storage=row.kind==='storage'&&(e.reason==='backup'?'备份与恢复':'下载任务');
+      const title=clean(view.title)||e.title||e.name||storage||(row.kind==='source'?'来源状态':'本地短剧');
+      items.push({id:row.id,kind:row.kind,title,subtitle:describe(e,view,resolved),at:row.at,read:!!row.opened,
+        ...priority(e,view,resolved),
         ...(e.season&&{season:e.season}),...(id&&view.valid===true&&{target:view.target})});
     }
     return items;

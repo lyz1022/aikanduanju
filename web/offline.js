@@ -65,6 +65,18 @@
   // 沿用用户明确选择的跨平台系列。同组分季和所有写操作始终按来源、剧号分别核对。
   const groupKey = s => s.groupId || seasonKey(s);
   const keyBody = s => ({ source:s.source, seriesId:s.seriesId });
+  const pinTime = s => Number.isSafeInteger(s.pinnedAt)&&s.pinnedAt>0 ? s.pinnedAt : 0;
+  function pinIcon() {
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+    svg.setAttribute('class','icon');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    path.setAttribute('d','M8 3h8a1 1 0 0 1 .8 1.6L15.5 6l.8 5.2 2.3 2.4a.8.8 0 0 1-.6 1.4H6a.8.8 0 0 1-.6-1.4l2.3-2.4.8-5.2-1.3-1.4A1 1 0 0 1 8 3ZM12 15v7');
+    path.setAttribute('transform','rotate(36 12 12)');
+    svg.append(path);
+    return svg;
+  }
   // 只用于展示。清理、合并和修复条件始终读取原始字段。
   const shownTotal = s => s.facts?.displayTotal || s.total;
   // 季内集号只取服务端核实的映射。精简书架可能只有续播锚点，不能据下标推断。
@@ -132,6 +144,9 @@
     // 停用来源后在线来源表可能已没有其名称，旧档案仍有原平台编号。
     const matureSources = new Set(['huangguo','huangtao','huangdou','huangju','heitao','jinguoduanju','duanju-one','yeguo']);
     const selected = new Set();
+    const pendingPins=new Set(),pinChanges=new Map();
+    let shelfOwner,pinVersion=0;
+    const pinKey=(id,owner=shelfOwner)=>JSON.stringify([owner,id]);
     const sourceName = id => deps.sourceLabel?.(id) || id;
     const lookup = id => data.items.find(s => seasonKey(s) === id);
     const shelfBook = s => s && books.find(b => b.id===groupKey(s));
@@ -143,6 +158,7 @@
     const accountMode=()=>globalThis.aikanFamily?.accounts?.()===true;
     const personalLibrary=()=>accountMode()&&may('personal')&&may('download')&&!may('admin');
     const canRemove=()=>data.canManage&&may('removeFiles');
+    const canPin=()=>shelfOwner&&shelfOwner!=='guest'&&shelfOwner===deps.viewer?.()&&deps.login?.()!==false&&may('offline');
     const sourceTitle = s => s.sourceName || (s.recovered ? '本地档案' : sourceName(s.source));
     const markedAdult = value => /(?:^|[^0-9])18\s*[+＋]/.test(String(value || ''));
     function isAdult(s) {
@@ -317,6 +333,7 @@
       if (!deps.navigation && location.hash.startsWith('#offline')) history.replaceState(null,'',location.pathname+location.search);
       closePanel();
       selected.clear(); editing = false;
+      shelfOwner=undefined;pinChanges.clear();
       books = []; filtered = []; allSeasons = []; data = {items:[]};
       expandedMatches.clear(); searchOrder = 'score';
       cards.clear(); grid.replaceChildren(); toolbar.replaceChildren();
@@ -394,16 +411,18 @@
     }
     async function refresh(deferRender=false,shelfOnly=false) {
       if (!visible) return false;
-      const request = ++version;
+      const request = ++version,owner=deps.viewer?.(),pinsAt=pinVersion;
       const hint=!shelfOnly && setTimeout(()=>{
         if(request===version && visible && !dialog.open) deps.toast('正在核对本地文件…');
       },600);
       try {
         const response = shelfOnly && deps.readShelf ? await deps.readShelf(!hideAdult()) : await deps.getJson('/api/offline',
           {adult:hideAdult()?'0':'1',...(shelfOnly&&{view:'shelf'})}, {timeoutMs:120000});
-        if (request !== version || !visible) return false;
+        if (request !== version || !visible || owner!==deps.viewer?.()) return false;
         if (!shelfOnly && response.shelf) throw new Error('未能核对本地文件，请刷新重试');
+        shelfOwner=owner;
         allSeasons = response.shelf ? response.items.map(shelfSeason) : response.items;
+        for(const s of allSeasons)syncPin(s,pinsAt);
         data = {...response};
         rebuild();
         // 重拉索引时释放已移除剧目的卡片，允许加载失败的海报重试一次。
@@ -424,7 +443,7 @@
         }
         return true;
       } catch (err) {
-        if (request !== version || !visible) return false;
+        if (request !== version || !visible || owner!==deps.viewer?.()) return false;
         if (books.length || dialog.open) message(err.message);
         else root.replaceChildren(el('div', 'of-empty', note(err.message), button('重新加载',()=>refresh(false,shelfOnly))));
         return false;
@@ -440,15 +459,17 @@
       const hint=setTimeout(()=>{if(current())message('正在核对本季分集…');},600);
       let full;
       try {
-        if (!loading.has(s)) loading.set(s,deps.getJson('/api/offline',
-          {view:'season',...keyBody(s),adult:hideAdult()?'0':'1'},{timeoutMs:30000}));
-        const response=await loading.get(s);
+        if (!loading.has(s)) loading.set(s,{pinsAt:pinVersion,request:deps.getJson('/api/offline',
+          {view:'season',...keyBody(s),adult:hideAdult()?'0':'1'},{timeoutMs:30000})});
+        const pending=loading.get(s),response=await pending.request;
         if (!current()) return;
         full=response.items?.[0];
         if (response.shelf || !full || response.items.length!==1 || seasonKey(full)!==seasonKey(s) ||
             full.season!==s.season || groupKey(full)!==groupKey(s) || !Array.isArray(full.episodes) || (hideAdult() && isAdult(full))) {
           return message('本季信息已变化，请刷新本地列表');
         }
+        syncPin(full,pending.pinsAt);
+        for(const item of allSeasons)if(groupKey(item)===groupKey(full))item.pinnedAt=pinTime(full);
       } catch (error) {
         if (current()) message(error.message || '无法读取本季分集，请重试');
         return;
@@ -505,6 +526,7 @@
         if (!groups.has(id)) groups.set(id, []);
         groups.get(id).push(s);
       }
+      const ownPins=canPin();
       books = [];
       for (const [id, seasons] of groups) {
         seasons.sort((a,b) => a.season - b.season);
@@ -524,6 +546,7 @@
         const calendar={sources,known:new Set(local.map(s=>s.season))};
         const upcoming=visibleSchedule(calendar,sources.flatMap(s=>s.upcoming||[]));
         books.push({id, title, seasons, present, recent, last, seen, issue, calendar, upcoming,
+          pinnedAt:ownPins?pinTime(recent):0,
           count:total(seasons,playableCount),
           bytes:total(seasons,s => s.bytes), keep:seasons.some(s => s.keep), gaps:total(seasons,gapCount)});
       }
@@ -842,7 +865,7 @@
         if (by==='title') return a.title.localeCompare(b.title,'zh-CN');
         if (by==='large') return b.bytes-a.bytes;
         if (by==='count') return b.count-a.count;
-        if (by==='watch') return b.seen-a.seen || b.last-a.last;
+        if (by==='watch') return (!search&&b.pinnedAt-a.pinnedAt) || b.seen-a.seen || b.last-a.last;
         const rank=by==='score'?hits.get(b.id).score-hits.get(a.id).score:0;
         return rank || b.last-a.last;
       });
@@ -891,10 +914,10 @@
       card.images.set(key,image);
       return img;
     }
-    // 用和搜索高亮相同的 UTF-16 下标拆出尾字，避免角标或句末标点独占一行。
+    // 末字、句末标点、异常标记和图钉始终作为一个整体换行，沿用搜索高亮的 UTF-16 下标。
     const titleSegments=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh'):null;
-    function cardTitle(name,title,ranges,badge){
-      if(!badge){
+    function cardTitle(name,title,ranges,badge,pinned){
+      if(!badge&&!pinned){
         if(ranges)TitleSearch.highlight(name,title,ranges);
         else name.textContent=title;
         return;
@@ -910,8 +933,60 @@
         name.textContent=title.slice(0,start);
         tail.textContent=title.slice(start);
       }
-      tail.append(badge);
+      if(badge)tail.append(badge);
+      if(pinned){
+        const mark=el('span','of-pin-mark',pinIcon());
+        mark.setAttribute('role','img');
+        mark.setAttribute('aria-label','已置顶');
+        tail.append(mark);
+      }
       name.append(tail);
+    }
+    // 仅在同一账号内，用读请求发起之后的保存回执纠正旧快照。下一次刷新仍以服务器为准。
+    function syncPin(s,started) {
+      const saved=pinChanges.get(pinKey(groupKey(s)));
+      if(saved&&saved.version>started)s.pinnedAt=saved.at;
+    }
+    function pinButton(book,previous) {
+      const btn=previous||button([pinIcon(),el('span')],null,'btn ghost of-pin');
+      const pinned=!!book.pinnedAt,busy=pendingPins.has(pinKey(book.id));
+      btn.title=pinned?'取消置顶':'置顶到本地观看';
+      btn.lastChild.textContent=pinned?'取消置顶':'置顶';
+      btn.setAttribute('aria-pressed',String(pinned));
+      btn.setAttribute('aria-busy',String(busy));
+      btn.setAttribute('aria-disabled',String(busy));
+      btn.onclick=()=>togglePin(book.id,btn);
+      return btn;
+    }
+    async function togglePin(id,btn) {
+      const book=books.find(b=>b.id===id),s=book?.present.find(available),key=pinKey(id);
+      if(!s||!canPin()||!btn.isConnected||editing||pendingPins.has(key))return;
+      const owner=shelfOwner,pinned=!book.pinnedAt,adult=!hideAdult();
+      // 切出再返回时，上一页已提交的请求可能仍在等待。不得重复提交或更新别人的卡片。
+      const current=()=>visible&&owner===deps.viewer?.()&&may('offline');
+      pendingPins.add(key);
+      pinButton(book,btn);
+      let saved;
+      try {
+        const result=await deps.postJson('/api/offline/pin',{...keyBody(s),groupId:s.groupId||'',pinned,adult},
+          {timeoutMs:10000});
+        if(!current())return;
+        if(!result?.ok||!(pinned?pinTime(result):result.pinnedAt===0))throw new Error('未能确认置顶状态，请刷新后重试');
+        saved=pinTime(result);
+        pinChanges.set(key,{version:++pinVersion,at:saved});
+        if(owner!==shelfOwner)return;
+        for(const item of allSeasons)if(groupKey(item)===id)item.pinnedAt=saved;
+      } catch(error) {
+        if(current()&&btn.isConnected&&adult===!hideAdult())deps.toast(error.message||'置顶状态保存失败');
+      } finally {
+        pendingPins.delete(key);
+      }
+      const latest=current()&&books.find(b=>b.id===id);
+      if(!latest)return;
+      if(saved!==undefined)latest.pinnedAt=saved;
+      const control=view?.season&&groupKey(view.season)===id&&root.querySelector('.of-media .of-pin');
+      if(control)pinButton(latest,control);
+      if(saved!==undefined&&!view&&!editing)shelf();
     }
     function bookCard(b,hit) {
       const s=hit?.target || b.recent, {ep,pos,continuing}=next(s);
@@ -973,7 +1048,7 @@
       }else if(b.keep&&!s.recovered&&!s.external&&!editing){
         node.append(el('span','of-flag','已保护'));
       }
-      cardTitle(name,title,hit?.ranges,badge);
+      cardTitle(name,title,hit?.ranges,badge,!editing&&b.pinnedAt>0);
       if (!editing)seasonSignal(name,b);
       b.node=node;
       return node;
@@ -1292,11 +1367,14 @@
         el('h1','',s.seriesName || s.title),
         el('div','of-note of-facts',el('span','','本地可播 '+num),el('span','',bytes(s.bytes))),
         list.length && labels);
+      const plays=el('div','of-play-row',
+        ep&&button([icon('play'),next(s).needsChoice?'选择分集':playLabel],()=>next(s).needsChoice?details(s,'check'):play(s,ep,pos),'btn'),
+        ep!==s.merged && s.merged?.file && button('长视频',()=>play(s,s.merged)));
       const extra=el('div','of-media-extra',synopsis(s),
-        actions(ep&&button([icon('play'),next(s).needsChoice?'选择分集':playLabel],()=>next(s).needsChoice?details(s,'check'):play(s,ep,pos),'btn'),
-          ep!==s.merged && s.merged?.file && button('长视频',()=>play(s,s.merged)),
+        actions(plays.childElementCount&&plays,
           !s.external && !s.recovered && may('personal') && deps.toggleFav && fav,
           !s.external && !s.recovered && deps.subscriptionButton?.(s),
+          canPin()&&pinButton(shelfBook(s)),
           personalLibrary() && !s.external && !s.recovered && available(s) &&
             button('移出本季',()=>unlistSeason(s),'btn ghost of-unlist','从我的本地观看移出本季')));
       return el('div','of-media detail-hero',backdrop,el('div','d-shade'),cover,title,extra);

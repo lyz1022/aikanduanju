@@ -80,8 +80,12 @@ test("只唤醒已建立可靠基准、启用自动追季的账号，不替未�
   api.seasons=[];api.patch={seasonLookupOk:false};
   await sub.save(2,plan);
   assert.equal(sub.notifyRelease(hint),0);
-  api.patch={};await sub.check(2,source,id);
+  api.patch={builtin:true,seasonLookupOk:true};await sub.check(2,source,id);
+  assert.equal(sub.notifyRelease(hint),0);
+  api.patch.noSeasonTable=true;
+  assert.equal((await sub.check(2,source,id)).waitingSeasonTable,true);
   const before=[row(),row(1)];
+  api.patch.noSeasonTable=false;
   api.seasons=[parent,released];
   assert.equal(sub.notifyRelease(hint),1);
   await scan();

@@ -109,7 +109,8 @@ export function openSeasonCalendar(db,now,onCalendarChange) {
   function save(ctx,entries,{status,reason=null,background=false,prior,eligible}) {
     const at=now();
     const success=status==="ok" || status==="empty";
-    const changes=success&&prior?.version?trackReleases(prior.entries,eligible?entries.filter(eligible):entries):[];
+    const changes=success&&prior?.version?trackReleases(prior.entries,eligible?entries.filter(eligible):entries,
+      at,prior.calendarStatus.lastSuccessAt):[];
     let interval=success?DAY:HOUR;
     for(const row of entries)if(!row.available)interval=Math.min(interval,releaseInterval(row.releaseText,at));
     // 前台读取不能挤掉已到期的后台检查。首次发现已上线的季，交由后台独立复查。

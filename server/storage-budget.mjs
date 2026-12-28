@@ -37,11 +37,25 @@ export function volumeBudget({roles=[],freeBytes,queued=range(0),addition=range(
     insufficient:valid(freeBytes)&&known>=freeBytes};
 }
 
-async function measureVolume(dir){
+// 暂存会随一次转码结束而释放。按卷总量而非当前剩余量保留 5%，
+// 最少 4 MiB，最多 64 MiB。与视频同卷时取两项的较高值，不重复扣除。
+const MiB=1024**2;
+export function stageReserve(totalBytes,mediaFloor=0){
+  const margin=valid(totalBytes)&&totalBytes>0?Math.ceil(totalBytes/20):64*MiB;
+  return Math.max(mediaFloor,Math.min(64*MiB,Math.max(4*MiB,margin)));
+}
+
+// 极空间会把两个不同存储池映射到同一虚拟设备。展示时按已核实的总容量区分，
+// 实际写入预占仍保守按设备号互斥，避免容量调整或挂载变化期间绕开原有保护。
+function reportVolume(device,totalBytes){
+  return JSON.stringify([String(device),valid(totalBytes)?totalBytes:null]);
+}
+
+export async function measureVolume(dir){
   const st=await fs.stat(dir,{bigint:true});
   if(!st.isDirectory())throw fail('DOWNLOAD','无法核实存储目录');
-  const {bavail,bsize}=await fs.statfs(dir,{bigint:true});
-  return {device:String(st.dev),freeBytes:Number(bavail*bsize)};
+  const {bavail,bsize,blocks}=await fs.statfs(dir,{bigint:true});
+  return {device:String(st.dev),freeBytes:Number(bavail*bsize),totalBytes:Number(blocks*bsize)};
 }
 
 // 在 statfs 返回前，另一任务可能已经把预占变成真实文件，甚至已经释放登记。
@@ -69,7 +83,15 @@ export function createStorageGuard(measure=measureVolume){
     entry.written=bytes;
     entry.left=Math.max(0,entry.bytes-bytes);
   }
-  async function check(dir,{owner,bytes=0,reserveBytes=0,hold=false}={}){
+  function claimed(device,totalBytes){
+    let bytes=0;
+    for(const entry of claims.values())if(entry.device===device&&
+      (!valid(totalBytes)||!valid(entry.totalBytes)||entry.totalBytes===totalBytes))bytes+=entry.left;
+    return bytes;
+  }
+  async function check(dir,{owner,bytes=0,reserveBytes=0,hold=false,stageFor,outputBytes=0,minRequirement=0}={}){
+    const media=stageFor?await measure(stageFor):null;
+    if(stageFor&&media?.device==null)throw fail('DOWNLOAD','无法核实媒体卷');
     for(let attempt=0;attempt<2;attempt++){
       const reader={owner,changes:new Map()};
       readers.add(reader);
@@ -79,7 +101,11 @@ export function createStorageGuard(measure=measureVolume){
       const {device,freeBytes}=result;
       if(device==null||!valid(freeBytes)||!valid(bytes)||!Number.isFinite(reserveBytes)||reserveBytes<0)
         throw fail('DOWNLOAD','无法核实存储空间，已停止写入');
-      let floor=reserveBytes,total=bytes;
+      const shared=media&&media.device===device;
+      const reserve=media?stageReserve(result.totalBytes,shared?reserveBytes:0):reserveBytes;
+      const needed=Math.max(bytes+(shared?outputBytes:0),minRequirement-reserve);
+      if(!valid(needed))throw fail('DOWNLOAD','无法核实所需空间');
+      let floor=reserve,total=needed;
       for(const [key,entry] of claims){
         if(key===owner||entry.device!==device)continue;
         total+=entry.left;
@@ -89,17 +115,20 @@ export function createStorageGuard(measure=measureVolume){
       if(available<=(reader.changes.get(device)||0)){
         // 读数可能已经包含并发写入，或登记因取消而释放。只在这一项会改变结论时复核一次。
         if(available>0&&attempt===0)continue;
-        throw Object.assign(new Error('可用空间不足，请释放空间后继续'),{code:'ENOSPC',requiredBytes:bytes+reserveBytes});
+        throw Object.assign(new Error(media?'转码临时空间不足':'媒体库空间不足'),{
+          code:'ENOSPC',bytes,stage:!!media,reserveBytes:reserve,requiredBytes:needed+reserve,
+          freeBytes:Math.max(0,freeBytes-(total-needed)-(reader.changes.get(device)||0))
+        });
       }
       // 当前读数、其他槽的登记与本次预占的提交之间没有新的等待点。
       if(hold){
         release(owner);
-        claims.set(owner,{device,bytes,left:bytes,written:0,reserveBytes});
+        claims.set(owner,{device,totalBytes:result.totalBytes,bytes,left:bytes,written:0,reserveBytes:reserve});
       }
-      return;
+      return {freeBytes,reserveBytes:reserve,requiredBytes:needed+reserve};
     }
   }
-  return {check,release,written};
+  return {check,release,written,claimed};
 }
 
 const seasonKey=(s,id)=>JSON.stringify([s,id]);
@@ -185,7 +214,7 @@ async function collect(dataRoot,tasks,wanted){
   return result;
 }
 
-async function existingParent(dir){
+export async function existingParent(dir){
   for(;;){
     try{await fs.stat(dir);return dir;}
     catch(err){if(err.code!=='ENOENT'||path.dirname(dir)===dir)throw err;}
@@ -209,14 +238,14 @@ export async function estimateStorage({dataRoot,rootDir,stageRoot,tasks,policy={
   const rows=new Map(),locations=new Map();
   async function volume(dir,role){
     if(!locations.has(dir)){
-      let device,freeBytes=null;
+      let device,freeBytes=null,totalBytes=null;
       try{
         if(role==='media')await checkPath(dataRoot,dir);
         const info=await measure(role==='stage'?await existingParent(dir):dir);
-        if(info.device!=null&&valid(info.freeBytes)){device=String(info.device);freeBytes=info.freeBytes;}
+        if(info.device!=null&&valid(info.freeBytes)){device=String(info.device);freeBytes=info.freeBytes;totalBytes=info.totalBytes;}
       }catch{/* 仅预览不可用。不能借其他路径的容量。 */}
-      const identity=device??Symbol();
-      if(!rows.has(identity))rows.set(identity,empty([],freeBytes,recycle?0:null));
+      const identity=device==null?Symbol():reportVolume(device,totalBytes);
+      if(!rows.has(identity))rows.set(identity,{...empty([],freeBytes,recycle?0:null),totalBytes});
       locations.set(dir,rows.get(identity));
     }
     const row=locations.get(dir);
@@ -227,9 +256,9 @@ export async function estimateStorage({dataRoot,rootDir,stageRoot,tasks,policy={
   await volume(dataRoot,'data');
   const stage=await volume(stageRoot,'stage');
   // VVC 输入由 withEncoder 串行暂存并在让出编码器前释放。媒体输出和仍在合并的副本按任务累加。
-  const staged=(amount,floor)=>{
+  const staged=amount=>{
     stage.transcodePeak=peak(stage.transcodePeak,amount);
-    if(amount?.max!==0)stage.reserveBytes=Math.max(stage.reserveBytes,floor);
+    if(amount?.max!==0)stage.reserveBytes=stageReserve(stage.totalBytes,stage.reserveBytes);
   };
   const floor=storageReserve(policy,source,id);
   target.reserveBytes=floor;
@@ -257,8 +286,8 @@ export async function estimateStorage({dataRoot,rootDir,stageRoot,tasks,policy={
         row.queued=plus(row.queued,unwritten(amount,writing?written||0:0));
         output=plus(output,amount);
         if(task.source==='hongguo'&&!exact){
-          if(task._stagedEpisode!==ep)staged(supported?typical.stage:null,taskFloor);
-          else stage.reserveBytes=Math.max(stage.reserveBytes,taskFloor);
+          if(task._stagedEpisode!==ep)staged(supported?typical.stage:null);
+          else stage.reserveBytes=stageReserve(stage.totalBytes,stage.reserveBytes);
         }
       }else if(ep.status==='done')output=plus(output,range(ep.bytes));
     }
@@ -279,7 +308,7 @@ export async function estimateStorage({dataRoot,rootDir,stageRoot,tasks,policy={
   if(!ids||additional!==0){
     target.addition=merge?range(0):null;
     if(merge||request.merge)target.mergePeak=plus(target.mergePeak,null);
-    if(source==='hongguo'&&!merge)staged(null,floor);
+    if(source==='hongguo'&&!merge)staged(null);
   }
   const inputs=[];
   for(const epId of ids||[]){
@@ -298,7 +327,7 @@ export async function estimateStorage({dataRoot,rootDir,stageRoot,tasks,policy={
     const amount=supported?typical.bytes:null;
     target.addition=plus(target.addition,amount);
     output=plus(output,amount);
-    if(source==='hongguo')staged(supported?typical.stage:null,floor);
+    if(source==='hongguo')staged(supported?typical.stage:null);
     count++;
   }
   // 追加选集沿用原任务的合并开关，原有分集在队列中已经计算过。

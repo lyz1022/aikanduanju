@@ -3,6 +3,7 @@ import calendar from '../web/season-calendar.js';
 import {episodeNumber} from './episode-gaps.mjs';
 
 const {parseDate}=calendar;
+const moves=new Set(['earlier','delayed','changed']);
 export function weakerDate(before,after){
   const a=parseDate(before),b=parseDate(after);
   return !!(a&&(!b||a.year&&!b.year||a.day&&!b.day));
@@ -22,6 +23,36 @@ function dateChange(before,after){
   return !a.year&&b.year?'specified':'';
 }
 
+// 同一新排期来自多个入口时，仅继承已核实的比较结果。首次定档或补全日号本身不算改期。
+export function keepChange(row,other){
+  if(!moves.has(other?.change)||row.id!==other.id||row.season!==other.season||
+    row.available||other.available||other.stale||other.verifying)return row;
+  // 最近轮询的入口不一定记录了最近一次变动。
+  if(moves.has(row.change)&&!(other.comparedAt>row.comparedAt))return row;
+  const a=parseDate(row.releaseText),b=parseDate(other.releaseText);
+  if(!a||!b||a.year!==b.year||a.month!==b.month||a.day!==b.day)return row;
+  return {...row,change:other.change,previousText:other.previousText,comparedAt:other.comparedAt};
+}
+
+// 只读展示。不能用两个不同入口恰好见到的日期合成一次改期，也不修改通知和追季的判定。
+export function calendarChange(row,current,at){
+  const {change,previousText,releaseText}=row;
+  const before=parseDate(previousText);
+  if(row.available||current.review||!moves.has(change)||
+    !before||weakerDate(previousText,releaseText)||dateChange(previousText,releaseText)!==change)return;
+  // 无年日期使用核对当日的 30 天窗口，不能因为旧日期刚过去就丢掉天数，也不能滚到另一年。
+  const when=before.year?at:row.comparedAt??at;
+  if(!Number.isSafeInteger(when)||when<=0||when>at)return;
+  const [previous,latest]=calendar.agenda([{upcoming:[{releaseText:previousText}]},{upcoming:[row]}],when);
+  if(latest.date!==current.date)return;
+  if(previous.delta!==null&&latest.delta!==null){
+    const shiftDays=latest.delta-previous.delta;
+    if(!shiftDays)return;
+    return {previousText,change:shiftDays>0?'delayed':'earlier',shiftDays};
+  }
+  return {previousText,change};
+}
+
 export function releaseEvent(row,change){
   return {kind:change==='released'?'released':change==='reserved'?'reservation':'date',change,
     seriesId:row.id,season:row.season,adult:row.adult===true,previousText:row.previousText||'',
@@ -29,7 +60,7 @@ export function releaseEvent(row,change){
 }
 
 // 仅在整张表核实后给新快照标注变更。相同结果沿用原有标注，断网重试不会重发。
-export function trackReleases(before,entries){
+export function trackReleases(before,entries,at,priorAt){
   const previous=new Map(before.map(row=>[row.id,row])),changes=[];
   for(const row of entries){
     const old=previous.get(row.id);
@@ -44,11 +75,15 @@ export function trackReleases(before,entries){
     const previousText=old?.verifying?old.previousText:old?.releaseText;
     const change=!previousText?'reserved':dateChange(previousText,row.releaseText);
     if(!change){
-      if(old?.change){row.change=old.change;row.previousText=old.previousText;}
+      if(old?.change){
+        row.change=old.change;row.previousText=old.previousText;
+        if(moves.has(row.change))row.comparedAt=old.comparedAt??priorAt;
+      }
       continue;
     }
     row.change=change;
     row.previousText=previousText||'';
+    if(moves.has(change))row.comparedAt=at;
     changes.push(releaseEvent(row,change));
   }
   return changes;

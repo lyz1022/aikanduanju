@@ -43,6 +43,7 @@ try{
   await page.waitForFunction(()=>[...document.querySelectorAll('.tv-avatars img')].length===30&&[...document.querySelectorAll('.tv-avatars img')].every(i=>i.naturalWidth===384));
   assert.equal(await dialog.getByText('黄果').count(),0);
   assert.equal(await dialog.getByLabel('同步观看记录').isChecked(),false);
+  await dialog.getByText(/置顶只在网页管理/).waitFor();
   await radios.last().check();
   await dialog.getByLabel('河马剧场').check();
   assert.ok(await dialog.evaluate(r=>r.scrollWidth<=r.clientWidth+1));
@@ -59,6 +60,7 @@ try{
   assert.equal(data.permissions.sync,false);
   assert.deepEqual(data.permissions.platforms.map(p=>p.id),['hema']);
   await root.getByRole('button',{name:'编辑'}).click();
+  await root.getByText('独立观看记录，不显示创建者的本地置顶',{exact:true}).waitFor();
   await root.getByLabel('红果短剧').check();
   await root.getByRole('button',{name:'保存',exact:true}).click();
   await root.getByText(/红果短剧.*河马剧场/).waitFor();

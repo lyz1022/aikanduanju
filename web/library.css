@@ -9,12 +9,24 @@
 #dlMerge{width:16px;height:16px;vertical-align:middle}
 #dlKeepHint{margin:0 0 0 24px;font-size:12px}
 .lib-box{width:min(560px,100%);display:flex;flex-direction:column;overflow:hidden}
-.lib-tabs{display:flex;gap:18px;border-bottom:1px solid var(--line)}
-.lib-tabs button{padding:10px 0;font-size:14px;line-height:1.4;background:none;color:var(--muted);border:0;border-bottom:2px solid transparent}
+.lib-tabs{display:flex;flex-wrap:wrap;gap:0 18px;border-bottom:1px solid var(--line)}
+.lib-tabs button{padding:10px 0;font-size:14px;line-height:1.4;background:none;color:var(--muted);border:0;border-bottom:2px solid transparent;-webkit-tap-highlight-color:transparent}
 .lib-tabs button[aria-pressed="true"]{border-color:var(--brand);color:var(--brand);font-weight:600}
 #libOptions{margin:0;padding:0;min-width:0;min-height:0;border:0;overflow-y:auto;overscroll-behavior:contain}
 #libOptions section{padding-top:4px}
 #libOptions .lbl{color:var(--text);font-size:14px}
+.lib-space-head,#libSpaceList header{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.lib-space-head,#libSpaceList{color:var(--muted);font-size:13px;line-height:1.6}
+#libSpaceRefresh{display:inline-flex;align-items:center;gap:5px;padding:0 2px;flex:none;border:0;background:none;color:var(--text);font-size:inherit}
+#libSpaceRefresh:not(:disabled):hover{color:var(--brand)}
+#libSpaceRefresh .icon{width:16px;height:16px}
+#libSpaceList{margin:0;padding:0;list-style:none;min-height:16em;font-variant-numeric:tabular-nums}
+#libSpaceList li{padding:10px 0;border-top:1px solid var(--line)}
+#libSpaceList strong{color:var(--text-strong);font-size:14px;font-weight:600}
+#libSpaceList [data-state=ok] header span{color:var(--ok-text)}
+#libSpaceList [data-state=unavailable] header span{color:var(--warn-text)}
+#libSpaceList [data-state=insufficient] header span{color:var(--err-text)}
+#libSpaceList p{display:flex;gap:0 14px;flex-wrap:wrap;margin:2px 0 0}
 .lib-row{padding:13px 0;font-size:14px;font-weight:500;line-height:1.6;cursor:pointer}
 .lib-row+.lib-row{border-top:1px solid var(--line)}
 .lib-row small{display:block;color:var(--muted);font-size:12.5px;font-weight:400}
@@ -39,7 +51,7 @@
   #menuAccount #btnLibrary{grid-column:1/-1}
   #libraryModal input,#organizeModal .input{font-size:16px}
   .lib-row{gap:10px;padding:12px 2px}
-  .lib-tabs{gap:12px}
+  .lib-tabs{column-gap:8px;justify-content:space-between}
   .lib-tabs button{font-size:13px}
   #downloadsModal .modal-actions .btn{padding-inline:10px}
 }

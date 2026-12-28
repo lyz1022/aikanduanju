@@ -101,8 +101,8 @@ test('A11.1 分卷计入未写入部分，跳过已存在、已入队、手动�
   assert.deepEqual(media.transcodePeak,range(0));
   assert.deepEqual(stage.roles,['data','stage']);
   assert.deepEqual(stage.transcodePeak,range(50));
-  assert.equal(stage.reserveBytes,2*GiB);
-  assert.deepEqual(stage.remaining,range(30*GiB-50));
+  assert.equal(stage.reserveBytes,64*1024**2);
+  assert.deepEqual(stage.remaining,range(32*GiB-64*1024**2-50));
   assert.equal(media.freeBytes,186*GiB);
   assert.equal(task.dir,rootDir);
 });
@@ -183,7 +183,7 @@ test('A11.1 两条 VVC 任务同时占用输出卷，实际写入进度不按原
   const [media,stage]=(await estimate({request})).volumes;
   assert.deepEqual(media.queued,range(100-25+100,109-25+109));
   assert.deepEqual(stage.transcodePeak,range(70));
-  assert.equal(stage.reserveBytes,2*GiB);
+  assert.equal(stage.reserveBytes,64*1024**2);
 });
 test('A11.1 追加选集沿用原任务的合并策略，只把新集加进一次合并峰值',async t=>{
   const {task,tasks,request,estimate}=await fixture(t);
@@ -246,7 +246,9 @@ test('A11.1 待估分集不能抹去已知的未写入量和低空间警告，�
     assert.equal(mixed.balance,null);
     assert.equal(mixed.remaining,null);
     assert.equal(mixed.insufficient,true);
-    assert.equal((await preview(tasks,181)).insufficient,false);
+    // 未知红果分集可能转码，同卷还要扣除独立于媒体设置的暂存安全线。
+    assert.equal((await preview(tasks,64*1024**2+180)).insufficient,true);
+    assert.equal((await preview(tasks,64*1024**2+181)).insufficient,false);
   }
 });
 

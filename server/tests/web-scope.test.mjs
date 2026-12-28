@@ -23,7 +23,7 @@ async function fixture(t,{httpLogin=true}={}){
   const tasks=[platform,'hongguo'].map((source,i)=>({source,id:'dl-s'+i+'-abcdef',seriesId:'1',episodes:[],title:source}));
   const downloads={storageBudget:async()=>({volumes:[]}),shelfTasks:()=>tasks,unhide:id=>tasks.find(t=>t.id===id),list:()=>({tasks,dir:'/private'}),servePoster:(_,res)=>res.end('poster'),
     serveFile:(_,res)=>res.end('local'),localEpisodes:(source,id)=>({source,id,items:[]})};
-  const offline={action:(uid,op)=>({ok:op==='repair'}),list:()=>({items:tasks,storage:{free:123},settings:{dir:'private'},canManage:true}),
+  const offline={pin:(uid,b,known,permit)=>({ok:permit(b.source,b.seriesId),uid}),action:(uid,op)=>({ok:op==='repair'}),list:()=>({items:tasks,storage:{free:123},settings:{dir:'private'},canManage:true}),
     calendar:()=>({total:1,checked:1,successful:1,items:[{source:'hongguo',seriesId:'1'}]})};
   const catalog={home:async source=>({items:[{source,id:'1',title:registry.get(source).name}]}),
     detail:async(source,id)=>({source,id,title:'剧目',lines:[{flag:'main',episodes:[{id:'ep1',name:'第1集'}]}]}),
@@ -62,8 +62,22 @@ async function fixture(t,{httpLogin=true}={}){
   return {request,admin,member,manage,access,registry,worker,catalog,db,sources};
 }
 
+async function checkPinScope({request,db,admin,member}){
+  const path='/api/offline/pin',body={source:platform,seriesId:'1',groupId:'group',pinned:true,adult:false};
+  assert.equal((await request(null,path,body)).code,401);
+  assert.equal((await request(admin.token,path,body)).code,403);
+  assert.equal((await request(member.token,path,{...body,source:'hongguo'})).code,403);
+  db.prepare('INSERT INTO account_library VALUES(?,?,?,1)').run(admin.user.id,platform,'1');
+  for(const owner of [admin,member]){
+    const result=await request(owner.token,path,{...body,uid:99});
+    assert.equal(result.code,200);
+    assert.equal(result.uid,owner.user.id);
+    assert.equal(result.ok,true);
+  }
+}
+
 test('账号制无匿名浏览和旧口令入口，主管理员管理共享记录，成员本地和在线范围一致',async t=>{
-  const {request,admin,member,worker}=await fixture(t);
+  const f=await fixture(t),{request,admin,member,worker}=f;
   const health=await request(null,'/health');
   assert.equal(health.accountsRequired,true);
   assert.equal(health.tokenSwitchAvailable,false);
@@ -89,6 +103,7 @@ test('账号制无匿名浏览和旧口令入口，主管理员管理共享记�
   assert.deepEqual((await ask('play/fallback?source='+platform+'&id=1')).candidates,[]);
   const sub=await ask('subscriptions');
   assert.deepEqual(sub.items.map(v=>v.owner),[member.user.id]);
+  await t.test('置顶只允许操作本人片库，共用视频与越权来源',()=>checkPinScope(f));
 });
 
 test('Docker 更新目录和授权立即作用于原电视登录，停用源不再签发图片、目录和播放',async t=>{
@@ -166,6 +181,8 @@ test('补集同时要求文件与下载，任务管理允许恢复本平台隐�
   for(const grants of [[],['download'],['download','files'],['download','tasks']]){
     assert.equal((await manage({action:'update',uid,grants,platforms:[platform]})).code,200);
     const m=access.login('testmember',password);
+    const pin=await request(m.token,'/api/offline/pin',{source:platform,seriesId:'1',groupId:'group',pinned:true,adult:false});
+    assert.equal(pin.code,grants.includes('download')?200:403);
     const [repair,unhide]=await Promise.all(ops.map(async([route,body])=>(await request(m.token,route,body)).code));
     assert.equal(repair,grants.includes('files')?200:403);
     const estimate=(source,operation)=>request(m.token,'/api/downloads/storage-budget',{source,id:'1',operation});

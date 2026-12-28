@@ -115,7 +115,7 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
       const st=eligible(ctx,row);
       if(!st||st.mature&&!ctx.adult)continue;
       // 只有服务端追剧日历合并时需要预约剧号。普通列表和公开排期继续只返回季号。
-      items.push({source,season:row.season,...(withTargets&&{id:row.id}),
+      items.push({source,season:row.season,...(withTargets&&{id:row.id,comparedAt:row.comparedAt}),
         ...(releasePolicy&&ctx.uid!=null&&{tracking:releasePolicy(ctx.uid,ctx.parents.map(p=>p.id),row.id)}),
         releaseText:row.releaseText,available:row.available,queued:st.queued,
         ...(row.change&&{change:row.change,previousText:row.previousText}),...(row.verifying&&{verifying:true}),

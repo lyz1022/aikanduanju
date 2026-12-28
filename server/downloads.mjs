@@ -4,7 +4,8 @@ import { createFieldEditor } from './field-editor.mjs';
 import { inheritEditedFields,acceptedFields } from './field-values.mjs';
 import { isMature } from "./recommend-pool.mjs";
 import { planReorder, applyReorder } from "./episode-reorder.mjs";
-import { createStorageGuard, estimateStorage, storageReserve } from "./storage-budget.mjs";
+import { estimateStorage } from "./storage-budget.mjs";
+import { createDownloadSpace, spacePaused, spaceMessage } from "./download-space.mjs";
 import { videoFields, videoFormat } from "./video-format.mjs";
 import { selectForInput, transcodeAttempts, transcodeStageRoot, stageVvcInput, h264Args, dropStage, transcodeEncoderInfo } from "./transcode.mjs";
 import { downloadMp4 } from "./download-mp4.mjs";
@@ -32,6 +33,7 @@ import { createArchiveMigration } from "./archive-migration.mjs";
 import { recoverArchives } from "./archive-recovery.mjs";
 import { backfillArt, serveLocalPoster, localFrame } from "./local-poster.mjs";
 import { inspectMedia, serveVariant } from "./offline-inspect.mjs";
+import { clearPendingNfo, publicationIdentity, videoVersion } from "./video-link.mjs";
 
 // 下载任务：把剧集落盘到数据卷（NAS 挂载点就是 DATA_DIR），支持「全集」与「合并为一个长视频」。
 // 内置红果：走 provider.stream 服务端解密，逐块写 MP4；
@@ -101,6 +103,9 @@ export function createDownloads({
   spawn: spawnProcess = spawn,
   encoderInfo = transcodeEncoderInfo,
   measureStorage,
+  backupDir,
+  onSpaceResume,
+  mayResumeSpace=()=>true,
   deferQueueStart = false,
   restoreQueue = true,
   migrationMode = 'v1',
@@ -300,11 +305,9 @@ export function createDownloads({
     }
   }
 
-  const storage = createStorageGuard(measureStorage);
+  const space=createDownloadSpace({measure:measureStorage,stageRoot:transcodeStageRoot(),backupDir,dataRoot,policy:()=>policy});
+  const storage=space.guard,ensureSpace=space.media;
   const deferredMerge=()=>Object.assign(fail("DOWNLOAD","可用空间不足，已推迟合并并保留分集"),{space:true});
-  function ensureSpace(task, bytes = 0, hold = false) {
-    return storage.check(task.dir,{owner:task,bytes,reserveBytes:storageReserve(policy,task.source,task.seriesId),hold});
-  }
   async function storageBudget(request){
     await load();
     return estimateStorage({dataRoot,rootDir,stageRoot:transcodeStageRoot(),tasks:[...tasks.values()],
@@ -1393,13 +1396,19 @@ export function createDownloads({
     }
     try { await syncDir(path.dirname(file)); }
     catch(error) { error.published=true;throw error; }
-    await fsp.unlink(tmp).catch(() => {});
+    try {
+      await fsp.unlink(tmp);
+      await syncDir(path.dirname(file));
+    } catch(error) {
+      // 成品已经排他发布。保留可核对的异常，不重下视频或按文件名补删。
+      log(JSON.stringify({event:"download_temp_retire_failed",code:error.code||"UNKNOWN"}));
+    }
   }
 
   async function publicationProof(file) {
     const handle=await fsp.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
     try {
-      const stamp=st=>[st.dev,st.ino,st.size,st.mtimeNs].join(":");
+      const stamp=publicationIdentity;
       const st=await handle.stat({bigint:true});
       if(!st.isFile() || st.size<=0n)throw fail("PROTECTED","分集候选无效");
       await handle.sync();
@@ -1422,6 +1431,7 @@ export function createDownloads({
 
   // 原任务始终是唯一播放入口。换片任务只保留下载回执，不参与片库、补集或版本管理。
   function finishRevision(task,ep,owner,original,proof){
+    if(original.nfoPending)original.nfoIdentity=proof.identity;
     const record={bytes:proof.bytes,total:proof.bytes,modified:proof.modified,status:"done",error:""};
     for(const k of ["meta","width","height","duration","codec","channel","quality","fallback"])
       if(ep[k]!==undefined)original[k]=ep[k];else delete original[k];
@@ -1557,6 +1567,7 @@ export function createDownloads({
           catch(error) {
             if(error.code!=="ENOENT")throw error;
             ep.file="";ep.inMerged=true;
+            clearPendingNfo(ep);
           }
         }
         delete task.pruning;
@@ -1624,6 +1635,9 @@ export function createDownloads({
     task._guard.check();
     if(task.replacement==="revision")return commitRevision(task,episode,tmp,proof,previous);
     episode.publishing={...proof,id:episode.epId,file:episode.file};
+    // 与原片发布凭据同一笔持久化。即使 link 成功后马上断电，核实原片时也能恢复待写记录。
+    if(task._nfoRevision&&task._nfoRevision===policy.episodeNfo?.revision()&&library.nfo!==false)
+      episode.publishing.nfoPending=task._nfoRevision;
     try {
       await persistApi("publish_intent");
       task._guard.check();
@@ -1634,13 +1648,25 @@ export function createDownloads({
       else stopStorage("分集发布后目录同步失败，请重新核验");
       throw error;
     }
-    delete episode.publishing;
     finishPublication(task,episode,stat,previous);
+    delete episode.publishing;
+    // 直下视频随后由 ffprobe 打开成品；转码只探测过临时名。在原片交给资料流程前
+    // 按刚登记的发布身份复核。无法证实单链接时保留成品和待写标记，由资料流程独立检查。
+    try {
+      if((await fsp.lstat(file)).nlink!==1)await videoVersion(dataRoot,file,proof,proof.identity);
+    } catch(error) {
+      log(JSON.stringify({event:"download_video_link_review",taskId:task.id,index:episode.index,code:error.code||"UNKNOWN"}));
+    }
   }
 
   function finishPublication(task,episode,stat,previous) {
     // 发布后即便暂停打断接下来的探测，也不能把已成功发布的文件退回 pending。
     Object.assign(episode, { status: "done", bytes: stat.size, total: stat.size, modified: stat.mtimeMs });
+    if(episode.publishing?.nfoPending&&!task.mergeOnly&&!task.replacement){
+      episode.nfoPending=episode.publishing.nfoPending;
+      // 即时生成、暂停恢复和跨进程巡检都核对发布时的原片身份。
+      episode.nfoIdentity=episode.publishing.identity;
+    }
     if (restoring(task, episode)) policy.restored(task.source, task.seriesId, episode.epId, episode.restoreStamp);
     // 正常补回同名文件时，原缺失记录也不得再把新文件判成损坏或参与目录迁移。
     if (!previous && episode.replacesMissing) {
@@ -1672,10 +1698,13 @@ export function createDownloads({
     try {
       const total = Number(stream.total);
       episode.total = total;
+      let stageWrite;
       staged = await stageVvcInput({
         total,
-        beforeWrite:(dir,bytes)=>storage.check(dir,{owner:episode,bytes,hold:true,
-          reserveBytes:storageReserve(policy,task.source,task.seriesId)}).catch(err=>{err.stage=true;throw err;}),
+        async beforeWrite(dir,bytes){
+          stageWrite={bytes,...await space.stage(task,episode,dir,bytes)};
+          guard.check();
+        },
         async chunk(start, end) {
           guard.check();
           const data = await whileRunning(task, runToken, withTimeout(stream.chunk(start, end), 30000, "分块读取超时"));
@@ -1683,7 +1712,14 @@ export function createDownloads({
           if (data.length !== end - start + 1) throw fail("DOWNLOAD", "VVC 视频分块不完整");
           return data;
         },
-      }, controller.signal);
+      }, controller.signal).catch(error=>{
+        if(noSpace(error)){
+          error.stage=true;
+          // 原生写入也可能在预占通过后报错，不能误记成媒体盘故障。
+          if(stageWrite)Object.assign(error,stageWrite,{writeFailure:true});
+        }
+        throw error;
+      });
       guard.check();
       storage.release(episode);
       task._stagedEpisode=episode;
@@ -1742,7 +1778,7 @@ export function createDownloads({
       storage.release(episode);
       delete task._transcodeWritten;
       delete task._stagedEpisode;
-      await fsp.rm(tmp, { force: true }).catch(() => {});
+      if(episode.status!=="done"&&!episode.publishing)await fsp.rm(tmp, { force: true }).catch(() => {});
     }
   }
 
@@ -1847,7 +1883,7 @@ export function createDownloads({
       if (!task.replacement) await probeEpisode(task, episode, runToken);
     } catch (error) {
       if (handle) await handle.close().catch(() => {});
-      await fsp.rm(tmp, { force: true }).catch(() => {});
+      if(episode.status!=="done"&&!episode.publishing)await fsp.rm(tmp, { force: true }).catch(() => {});
       throw error;
     }
   }
@@ -1918,7 +1954,7 @@ export function createDownloads({
       episode.total = stat.size;
       if (!task.replacement) await probeEpisode(task, episode, runToken);
     } catch (error) {
-      await fsp.rm(tmp, { force: true }).catch(() => {});
+      if(episode.status!=="done"&&!episode.publishing)await fsp.rm(tmp, { force: true }).catch(() => {});
       throw error;
     }
   }
@@ -2429,12 +2465,119 @@ export function createDownloads({
         if (task.mergeOnly && (task._shouldRun?.() === false || task._shouldKeep?.())) return;
         await fsp.unlink(file);
         ep.file = "";
+        clearPendingNfo(ep);
         ep.inMerged = !task.mergeOnly; // 跨任务合并的文件归独立长视频任务所有。
       }
       await syncDir(task.dir);
     } finally {
       delete task.pruning;
     }
+  }
+
+  // 新下载与后续补写共用同一套目录核验。允许目录留空位，不按数组下标推断集号。
+  function validateNfoDirectory(owners,detail) {
+    const first=owners.find(t=>!t.mergeOnly),lib=first?.library;
+    const reject=()=>{throw fail("EPISODE_CONFLICT","本季分集身份、集号或目录待核实");};
+    if(!lib||!first.source||!first.seriesId||["archive","external"].includes(first.source)||
+        pendingOrder.has(keyFor(first))||migration.blocked(owners)||
+        owners.some(t=>t.recovered||t.partialOrderHandoff||keyFor(t)!==keyFor(first)||t.dir!==first.dir||
+          t.library?.season!==lib.season||t.library?.groupId!==lib.groupId)||
+        detail?.source!==first.source||String(detail.id)!==first.seriesId||detail.orderPending||
+        detail.season&&Number(detail.season)!==lib.season)reject();
+    if(detail.seasons?.length){
+      const current=detail.seasons.filter(row=>String(row?.id)===first.seriesId);
+      if(current.length!==1||Number(current[0].season)!==lib.season||
+          detail.seasons.some(row=>row!==current[0]&&(row?.current||Number(row?.season)===lib.season)))reject();
+    }
+    const ids=validateSeries(first.source,first.seriesId,detail);
+    checkMetadataRoster(owners,detail);
+    const directory=new Map();
+    for(const [i,row] of detail.episodes.entries()){
+      const number=episodeNumber(row)||Number(/^E([1-9]\d*)$/i.exec(row.name||"")?.[1]);
+      if(!Number.isSafeInteger(number)||number<1||row.provisional||row.numberConflict||
+          row.available===false||row.playable===false)reject();
+      directory.set(ids[i],{id:ids[i],number,name:row.name,desc:row.desc,plot:row.plot});
+    }
+    for(const t of owners)if(!t.mergeOnly)for(const ep of t.episodes){
+      if(!ep.superseded&&(!ep.epId||ep.provisional||ep.numberConflict||
+          !Number.isSafeInteger(ep.number)||directory.get(ep.epId)?.number!==ep.number))reject();
+    }
+    return directory;
+  }
+
+  function readNfoDetail(task) {
+    return catalog.detail(task.source,task.seriesId,{verifyIdentity:true,metadataOnly:true,
+      subscriptionMerge:true,freshSeason:task.source==="hongguo"});
+  }
+
+  function episodeWriter(task,runToken,revision) {
+    const key=keyFor(task),owners=[...tasks.values()].filter(t=>holdsMedia(t)&&keyFor(t)===key);
+    const guard=task._guard;
+    const journal=path.join(task.dir,".aikan-reorder-S"+String(task.library.season).padStart(2,"0")+".json");
+    let directory,checked=false,reported=false;
+    const enabled=()=>library.nfo!==false&&policy.episodeNfo?.revision()===revision;
+    const pending=ep=>ep.nfoPending===revision&&ep.status==="done"&&ep.file&&!ep.superseded&&!ep.inMerged;
+    // 每个空位独占创建前核实开关和播放状态，取得句柄后完成这一份。归属及顺序保护始终有效。
+    const check=(claimed=false)=>{
+      if(task._runToken!==runToken||tasks.get(task.id)!==task||!claimed&&(!enabled()||readers.has(key))||
+          migration.frozen||migration.blocked(owners)||pendingOrder.has(key))
+        throw fail("PROTECTED","本季正在使用或集号尚待核实");
+    };
+    function deferred(stage,error){
+      if(!reported){
+        log(JSON.stringify({event:"episode_nfo_deferred",taskId:task.id,stage,code:error?.code||"UNKNOWN"}));
+        reported=true;
+      }
+    }
+    return async (episode,final=false)=>{
+      if(!enabled()||closing||!final&&task.merge&&task.keepEpisodes===false)return;
+      const rows=episode?[episode]:task.episodes.filter(pending);
+      if(!rows.length&&(!final||task._detail||task.archiveList))return;
+      // 只在缺少本次详情时查询。暂时不可用时先继续下载，收尾最多再查一次，网络请求不占库锁。
+      const appended=task._nfoAppend;
+      if(appended||!checked||final&&(!directory||rows.some(ep=>!directory.has(ep.epId)))){
+        const refresh=!appended&&(checked||!task._detail);
+        delete task._nfoAppend;
+        directory=null;
+        checked=true;
+        try{
+          const detail=refresh?await whileRunning(task,runToken,readNfoDetail(task)):appended||task._detail;
+          guard.check();
+          directory=validateNfoDirectory(owners,detail);
+          task._detail=detail;
+        }catch(error){
+          guard.check();
+          deferred("directory",error);
+          return;
+        }
+      }
+      if(!directory)return;
+      for(const ep of rows){
+        guard.check();
+        if(closing)break;
+        const official=directory.get(ep.epId);
+        if(!pending(ep)||!official||official.number!==ep.number)continue;
+        try{
+          await withSeriesLock("library",async()=>{
+            guard.check();
+            if(closing)return;
+            check();
+            // 运行前已核对整目录和全部暂存文件。持锁写单集时只复查本季的改名凭据。
+            await checkPath(dataRoot,task.dir);
+            const held=await fsp.lstat(journal).catch(e=>{if(e.code!=="ENOENT")throw e;});
+            if(held)throw fail("PROTECTED","分集校正记录待核实");
+            guard.check();
+            if(closing)return;
+            const result=await policy.episodeNfo.freshOne(owners,task,ep,revision,check,official);
+            if(result==="created"||result==="existing")clearPendingNfo(ep);
+          });
+        }catch(error){
+          guard.check();
+          deferred("write",error);
+          if(!enabled()||closing||migration.frozen||readers.has(key)||pendingOrder.has(key))break;
+        }
+      }
+    };
   }
 
   let dispatchSerial=0;
@@ -2452,8 +2595,9 @@ export function createDownloads({
     task._runToken = runToken;
     task._guard = guard;
     task._runDone = runDone;
-    const nfoRevision=!task.mergeOnly&&!task.replacement&&library.nfo!==false&&policy.episodeNfo?.revision();
-    const newEpisodes=nfoRevision?new Set():null;
+    const nfoRevision=!task.mergeOnly&&!task.replacement&&!task.recovered&&task.library&&library.nfo!==false&&policy.episodeNfo?.revision();
+    const writeNfo=nfoRevision?episodeWriter(task,runToken,nfoRevision):null;
+    if(writeNfo)task._nfoRevision=nfoRevision;
     task.canceled = false;
     task._pause = false;
     task._sealed = false;
@@ -2485,6 +2629,7 @@ export function createDownloads({
           }
         }
         await persistBackground("run_start");
+        if(writeNfo)await writeNfo();
         let prepare=task.library&&!task.mergeOnly&&!task.replacement&&!task.recovered&&task.source!=="archive"&&
           (library.poster!==false||library.nfo!==false||library.fanart!==false);
         // 用「取下一个 pending」而不是 for..of：追加分集时数组会变长并重排，迭代器会漏项。
@@ -2533,7 +2678,6 @@ export function createDownloads({
             guard.check();
             episode.status = "done";
             episode.error = "";
-            if(episode.file&&!episode.superseded)newEpisodes?.add(episode);
             observeHealth(()=>sample?.success());
           } catch (error) {
             if(error.indexUncertain||migration.frozen||task.replacement==="revision"&&(episode.publishing||episode.revisionApplied))throw error;
@@ -2554,6 +2698,7 @@ export function createDownloads({
             }
             observeHealth(()=>sample?.failure(error,{disk:noSpace(error)}));
             if (noSpace(error)) {
+              error.episodeIndex=episode.index;
               episode.status = "pending";
               episode.bytes = 0;
               throw error;
@@ -2565,6 +2710,8 @@ export function createDownloads({
           } finally {
             storage.release(task);
           }
+          guard.check();
+          if(writeNfo&&episode.status==="done"&&episode.nfoPending===nfoRevision)await writeNfo(episode);
           guard.check();
           task.updatedAt = Date.now();
           await persistBackground("episode");
@@ -2587,19 +2734,9 @@ export function createDownloads({
           if (!task.mergeOnly) await withSeriesLock("library", () => metadata(task)).catch(() => log(JSON.stringify({ event: "library_metadata_failed", taskId: task.id })));
           guard.check();
           if (shouldMerge) await discardMergedEpisodes(task);
+          if(writeNfo)await writeNfo(null,true);
+          guard.check();
           await withSeriesLock("library", () => archiveCurrent(task,task._detail));
-          if(newEpisodes?.size&&policy.episodeNfo?.revision()===nfoRevision){
-            // 单集 NFO 是可选的附属文件，不修改任务结果或认领已有数据。
-            await withSeriesLock("library",async()=>{
-              const key=keyFor(task),owners=[...tasks.values()].filter(t=>holdsMedia(t)&&keyFor(t)===key);
-              await requireNoOrderRecovery(owners);
-              await policy.episodeNfo.fresh(owners,task,newEpisodes,nfoRevision,()=>{
-                guard.check();
-                if(migration.frozen||readers.has(key)||pendingOrder.has(key)||library.nfo===false)
-                  throw fail("PROTECTED","本季正在使用或集号尚待核实");
-              });
-            }).catch(()=>log(JSON.stringify({event:"episode_nfo_deferred",taskId:task.id})));
-          }
           guard.check();
         }
         const stat = statusOfTask(task);
@@ -2632,9 +2769,16 @@ export function createDownloads({
           }
         } else if (task._runToken === runToken) {
           if(task.mergeOnly&&noSpace(error))task._deferredMerge=true;
-          if(!task.mergeOnly&&noSpace(error))task.spaceIssue={stage:error.stage===true,required:error.requiredBytes||0};
+          if(!task.mergeOnly&&noSpace(error)){
+            task.spaceIssue={stage:error.stage===true,required:error.requiredBytes||0,index:error.episodeIndex,
+              bytes:error.bytes,freeBytes:error.freeBytes,reserveBytes:error.reserveBytes};
+            if(error.writeFailure||!Number.isSafeInteger(error.requiredBytes)){
+              task.spaceIssue.writeFailure=true;
+              task.spaceIssue.freeBytes=await space.remaining(task,error.stage===true);
+            }
+          }
           task.status = noSpace(error) && !task.mergeOnly ? "paused" : "failed";
-          task.error = noSpace(error) ? "可用空间不足，请释放空间后继续" : String((error && error.message) || error).slice(0, 300);
+          task.error = noSpace(error) ? spaceMessage(error.stage) : String((error && error.message) || error).slice(0, 300);
           task.updatedAt = Date.now();
         }
       } finally {
@@ -2642,8 +2786,10 @@ export function createDownloads({
           // 只清理本次 run 的句柄；取消后立即 retry 的新 token/guard/runDone 绝不会被旧 finally 误清。
           task._proc = null;
           task._procExit = null;
+          delete task._nfoRevision;
           if(task.status!=="queued"){
             delete task._detail;
+            delete task._nfoAppend;
             delete task._inputs;
             delete task._shouldRun;
             delete task._shouldKeep;
@@ -3578,6 +3724,8 @@ export function createDownloads({
         active.updatedAt = snapshot.updatedAt;
         throw error;
       }
+      // 追加的分集可能刚刚上线。复用本次详情，写入前重新核对所有旧、新 ID 和集号。
+      if(library.nfo!==false&&policy.episodeNfo?.revision())active._nfoAppend=detail;
       log(JSON.stringify({ event: "download_append", taskId: active.id, episodes: added.length, title: active.title }));
       return {...publicTask(active),appended:true,...(reusedTaskIds&&{reusedTaskIds})};
     }
@@ -3758,19 +3906,24 @@ export function createDownloads({
   }
 
   // 暂停保留已完成分集，当前未完成的一集重新开始；继续只处理 pending，不重试失败集。
-  async function resume(id) {
+  async function resume(id,autoIssue) {
     await load();
     const task = get(id);
     const key = keyFor(task);
     return withSeriesLock(key, async () => {
       if (pendingOrder.has(key)) throw fail("BUSY","请先在文件管理中核对分集顺序");
       if (task !== get(id) || task.status !== "paused") throw fail("BAD_INPUT", "只能继续已暂停的下载任务");
+      if(autoIssue&&!autoCandidate(task,autoIssue))throw fail("BUSY","下载状态已变化");
       await requireNoOrderRecovery([...tasks.values()].filter(t=>keyFor(t)===key));
       if ([...tasks.values()].some(t => t !== task && keyFor(t) === key && reserved(t))) throw fail("BUSY", "本季另有下载任务");
       await checkPath(dataRoot, task.dir);
       const merging=task.merge&&task.merged?.status!=="done"&&task.episodes.every(ep=>ep.status==="done");
-      try { await ensureSpace(task,merging?task.episodes.reduce((n,e)=>n+e.bytes,0):0); }
-      catch (error) { if (noSpace(error)) throw fail("DOWNLOAD", "可用空间不足，请释放空间后继续"); throw error; }
+      const issue=spacePaused(task)&&task.spaceIssue;
+      const output=issue?.stage?task.episodes.find(ep=>ep.status==='pending'&&ep.codec==='vvc')?.total:0;
+      try { await ensureSpace(task,merging?task.episodes.reduce((n,e)=>n+e.bytes,0):output||0); }
+      catch (error) { if (noSpace(error)) throw fail("DOWNLOAD",spaceMessage(false)); throw error; }
+      if(issue&&!await space.available(task,issue.stage,0,!!autoIssue))
+        throw fail("DOWNLOAD",spaceMessage(issue.stage));
       // 订阅的函数授权不随索引落盘。跨重启继续前重新绑定，不能把缺失的回调视为许可。
       if(task.subscription && !task._stillAuthorized && subscriptionResume){
         const pending=task.episodes.filter(e=>e.status==="pending").map(e=>e.epId);
@@ -3781,10 +3934,59 @@ export function createDownloads({
       }
       const snapshot = { status: task.status, error: task.error, updatedAt: task.updatedAt };
       Object.assign(task, { status: "queued", error: "", updatedAt: Date.now() });
-      try { await enqueue(task, "resume"); }
+      try { await enqueue(task, "resume",autoIssue?()=>canCheckSpace()&&task.spaceIssue===autoIssue&&authorizedForSpace(task):undefined); }
       catch (error) { Object.assign(task, snapshot); throw error; }
       return publicTask(task);
     });
+  }
+
+  // 仅重新派发容量保护留下的原任务。手动暂停、订阅撤权、手动删除、改名待核及维护期间均不动。
+  let spaceTimer,spaceScan;
+  const canCheckSpace=()=>loaded&&queueReady&&!closing&&!migration.frozen&&!migrationBusy&&!migrationDispatchHeld&&
+    !indexReadBarrier&&!storageError&&!lastSaveError&&mayResumeSpace();
+  function authorizedForSpace(t){
+    if(t.subscription&&!t._stillAuthorized&&!t._resumeAllowed&&!subscriptionResume)return false;
+    return t.episodes.every(ep=>ep.status!=='pending'||(
+      (!t._stillAuthorized||t._stillAuthorized(ep.epId)===true)&&
+      (!t._resumeAllowed||t._resumeAllowed(ep.epId)===true)&&
+      (!ep.versionOffer||policy.allowVersion?.(t,ep))));
+  }
+  function autoCandidate(t,issue){
+    return canCheckSpace()&&spacePaused(t)&&t.spaceIssue===issue&&t.dir&&!t.hidden&&!t.canceled&&!t._runDone&&
+      !t.mergeOnly&&t.source!=='archive'&&!isArchivedSource(t.source)&&!migration.blocked([t])&&
+      !pendingOrder.has(keyFor(t))&&!mutating.has(keyFor(t))&&!policy.checking?.(t.source,t.seriesId)&&authorizedForSpace(t);
+  }
+  function checkPausedSpace(){
+    if(spaceScan)return spaceScan;
+    if(!canCheckSpace())return Promise.resolve(0);
+    spaceScan=(async()=>{
+      let count=0;
+      // 使用任务快照，避免同轮捞回再次暂停的任务。只追加到原队列尾部。
+      const paused=[...tasks.values()].filter(spacePaused).sort((a,b)=>a.updatedAt-b.updatedAt);
+      for(const task of paused){
+        if(!canCheckSpace())break;
+        try{
+          if(!autoCandidate(task,task.spaceIssue))continue;
+          const resumed=await resume(task.id,task.spaceIssue);
+          count++;
+          if(resumed.replacement!=='revision')onSpaceResume?.(resumed.source,resumed.seriesId);
+        }catch(error){
+          if(!['DOWNLOAD','BUSY','BAD_INPUT','PROTECTED','NOT_FOUND'].includes(error?.code))
+            log(JSON.stringify({event:'space_resume_deferred',taskId:task.id}));
+        }
+      }
+      return count;
+    })().finally(()=>{spaceScan=null;});
+    return spaceScan;
+  }
+  function scheduleSpaceCheck(delay){
+    if(spaceTimer||closing)return;
+    spaceTimer=setTimeout(()=>{
+      spaceTimer=null;
+      checkPausedSpace().catch(()=>log(JSON.stringify({event:'space_check_failed'})))
+        .finally(()=>scheduleSpaceCheck(60000));
+    },delay);
+    spaceTimer.unref();
   }
 
   async function stop(id, pause = false) {
@@ -3803,7 +4005,7 @@ export function createDownloads({
         return publicTask(task);
       }
       if (pause && (task.mergeOnly || task.status === "merging")) throw fail("BAD_INPUT", "合并期间仅可取消");
-      if (pause && task.status === "paused") return publicTask(task);
+      if (pause && task.status === "paused" && !spacePaused(task)) return publicTask(task);
       if (task.status === "queued" || task.status === "paused") {
         return editQueue(async () => {
           const snapshot = { status: task.status, error: task.error, updatedAt: task.updatedAt };
@@ -4366,7 +4568,7 @@ export function createDownloads({
       if(!loaded||migration.frozen||migrationBusy||closing)throw fail('BUSY','当前状态不允许备份');
       return fn();
     })),
-    maintenanceIdle:()=>loaded&&!closing&&!storageError&&!migrationBusy&&!migration.frozen&&!migration.pendingCount&&
+    maintenanceIdle:()=>loaded&&!closing&&!spaceScan&&!storageError&&!migrationBusy&&!migration.frozen&&!migration.pendingCount&&
       migrationQueueIdle()&&!readers.size&&!mutating.size&&!media.busy()&&![...tasks.values()].some(t=>t.status==='queued'),
     migrationStatus:()=>({pending:migration.pendingCount,frozen:migration.frozen,...(storageError && {storageError})}),
     archiveProtection:(source,id)=>migration.frozen?"frozen":
@@ -4421,9 +4623,17 @@ export function createDownloads({
     cancel: id => stop(id),
     pause: id => stop(id, true),
     move,
-    startQueue() { queueReady = true; pump(); },
+    startQueue() {
+      queueReady=true;
+      pump();
+      // 给升级前保存的队列留出原序恢复窗口。
+      scheduleSpaceCheck(180000);
+    },
+    checkPausedSpace,
     async shutdown() {
       closing=true;
+      clearTimeout(spaceTimer);
+      if(spaceScan)await spaceScan;
       observeHealth(()=>offHealth?.());
       queueReady=false;
       await Promise.allSettled([...running].map(t=>t._runDone).filter(Boolean));
@@ -4476,11 +4686,14 @@ export function createDownloads({
       return {source:task.source,seriesId:task.seriesId,cover:task.cover};
     },
     syncArchive: task => archiveCurrent(task),
+    validateNfoDirectory, readNfoDetail,
     withOfflineLock,
     replaceEpisodes,
     storageBudget,
-    spaceRequirement:t=>Math.max(storageReserve(policy,t.source,t.seriesId),t.spaceIssue?.required||0),
-    spaceLocation:(t,stage=t.spaceIssue?.stage)=>stage?transcodeStageRoot():t.dir,
+    storageStatus:async()=>{await load();return space.status(rootDir,tasks.values());},
+    spaceRequirement:space.requirement,
+    spaceLocation:space.location,
+    spaceAvailable:space.available,
     setOfflinePolicy: hooks => { policy = hooks || {}; taskRevision++; },
     retry,
     remove,

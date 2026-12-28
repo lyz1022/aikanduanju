@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { createDownloads } from "../downloads.mjs";
+import { staleLink } from "./stale-link-fixture.mjs";
+import { createOffline } from "../offline.mjs";
+import { openDb } from "../db.mjs";
 
 // 最小 MP4 样本表，只有 1 帧且无音轨。播放器共用的提取逻辑真实运行，
 // 只将 VVC 解码步骤替换为同帧数的测试画面，避免依赖本机 VVC 编码器。
@@ -23,6 +26,39 @@ function sample() {
 }
 
 const available=["ffmpeg","ffprobe"].every(f=>spawnSync(f,["-version"]).status===0);
+test("VVC 以正式文件名复核一次链接状态，首轮下载即写分集 NFO",{skip:!available,timeout:20000},async t=>{
+  const dataDir=await mkdtemp(join(tmpdir(),"download-vvc-links-"));
+  const db=openDb(dataDir),events=[],bytes=sample();
+  const source="hongguo",id="7212345678901234567";
+  const provider={stream:async()=>({codec:"vvc",quality:"1080p",total:bytes.length,chunk:async()=>bytes})};
+  const catalog={detail:async()=>({source,id,title:"山海游记",builtin:true,season:1,totalEpisodes:1,
+    episodes:[{id:"e1",name:"第1集"}],seasons:[{id,season:1,current:true}]})};
+  const downloads=createDownloads({dataDir,provider,catalog,log:raw=>events.push(JSON.parse(raw).event),
+    spawn:(cmd,args,opts)=>cmd.endsWith("ffmpeg")&&args.includes("vvc")?
+      spawn(cmd,["-nostdin","-v","error","-f","lavfi","-i","color=s=128x96:r=25",
+        "-frames:v","1","-c:v","libx264","-f","mp4",args.at(-1)],opts):spawn(cmd,args,opts)});
+  await downloads.ready;
+  const offline=createOffline({dataDir,db,downloads,catalog,canManage:true});
+  t.after(async()=>{offline.stop();await downloads.shutdown();db.close();await rm(dataDir,{recursive:true,force:true});});
+  await downloads.setSettings({subdir:"shorts",library:{poster:false,fanart:false}});
+  await offline.action(0,"episodenfopolicy",{source,seriesId:id,enabled:true,confirm:true},null,null,()=>true);
+  const reads=staleLink(t,file=>String(file).endsWith("S01E01.mp4"),()=>{
+    assert(!events.includes("download_transcode_done"));
+  });
+  const job=await downloads.create({source,id,quality:"best"});
+  while(["running","queued"].includes(downloads.get(job.id).status))await wait(10);
+  const task=downloads.offlineTasks()[0];
+  assert.equal(task.status,"done");
+  assert(events.includes("download_transcode_done"));
+  assert(!events.includes("download_video_link_review"));
+  assert.equal(reads(),1);
+  assert(!task.episodes[0].nfoPending);
+  const names=await readdir(task.dir);
+  assert(names.includes(task.episodes[0].file.replace(/\.mp4$/,".nfo")));
+  assert(!names.some(n=>n.includes(".part")));
+  assert.equal((await offline.scanEpisodeNfo()).created,0);
+});
+
 for(const mode of ["ok","short","mismatch"]) {
   test("VVC 下载校验 "+mode,{skip:!available,timeout:20000},async t=>{
     const dataDir=await mkdtemp(join(tmpdir(),"download-vvc-"));

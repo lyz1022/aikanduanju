@@ -95,14 +95,23 @@ export function televisionRoutes({tv,users,offline,viewing,read,rate,library,rou
       return send(accounts.logout(token));
     }
     if(a.account&&q.get('adult')==='1'&&!a.adult)deny();
+    if(p==='/api/tv/favorites'){
+      if(!a.account||q.size&&!(q.size===1&&q.get('adult')==='0'))deny();
+      if(get)return send(tv.favorites(a));
+      if(method!=='POST')deny();
+      const body=await read(req);
+      return send(await tv.setFavorite(current(),body,current));
+    }
     if(p==='/api/tv/viewing/pulse'&&method==='POST'){
       if(!viewing||!a.account)deny();
       const body=await read(req),actor=current();
       if(!body||!tv.allowed(actor,body.source))deny();
       return send(viewing.pulse({uid:actor.owner,login:actor.login,sync:actor.sync},body));
     }
-    if(get&&['/api/tv/home','/api/tv/search'].includes(p)){
-      const data=await tv.browse(a,url);current();return send(data);
+    if(get&&['/api/tv/home','/api/tv/search','/api/tv/category','/api/tv/recommend'].includes(p)){
+      const data=await tv.browse(a,url),fresh=current();
+      if(!tv.allowed(fresh,q.get('source'))||fresh.account&&q.get('adult')==='1'&&!fresh.adult)deny();
+      return send(data);
     }
     if(get&&p==='/api/tv/detail'){
       const {data}=await tv.directory(a,q.get('source'),q.get('id'),q.get('adult')==='1',true);

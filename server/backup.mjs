@@ -9,6 +9,17 @@ import {absolute,at,capture,control,copyIdentity,directory,entries,idOf,inspectD
 
 const HOUR=3600000;
 const transient=new Set(['BUSY','EBUSY','EAGAIN','ESTALE','SQLITE_BUSY','SQLITE_LOCKED','SOURCE_CHANGED']);
+const targetWrites=new Set(['repository','stage-create','control-write','database-copy','database-permissions',
+  'database-close-wal','attachment-write','manifest-write','publish','publish-sync']);
+function capacityFailure(stage,code){
+  if(stage==='capacity'&&code==='PROTECTED')return 'limit';
+  if(stage==='disk-space'&&code==='PROTECTED')return 'disk';
+  // 源文件、快照锁等步骤出现 I/O 异常时，不推断成目标卷已满。
+  if(targetWrites.has(stage)){
+    if(code==='ENOSPC')return 'disk';
+    if(code==='EDQUOT')return 'quota';
+  }
+}
 // 路径、上游文本、SQLite 语句和异常栈一律不进入站点消息、管理响应或日志。
 const safeCodes=new Set([...transient,'PROTECTED','TIMEOUT','EIO','EPERM','EACCES','EMFILE','ENFILE','ENOSPC','EDQUOT',
   'EEXIST','ENOENT','ENOTDIR','EISDIR','ELOOP','ENOTEMPTY','EROFS','EXDEV','EINVAL','ENAMETOOLONG','ERR_SQLITE_ERROR']);
@@ -151,7 +162,7 @@ async function validate(dir,id,owner,full,phase=()=>{},fresh,expectedDigest){
   return {manifest,dir,digest,identity,list,folders,point:brief(manifest,digest)};
 }
 
-export function createBackups({db,dataDir,backupDir,version,now=Date.now,inbox,snapshot,isPending,offline=false,log=console.warn}){
+export function createBackups({db,dataDir,backupDir,version,now=Date.now,inbox,snapshot,isPending,offline=false,log=console.warn,releaseHeld=()=>false}){
   const root=path.resolve(dataDir);
   if(!offline)db.exec('CREATE TABLE IF NOT EXISTS backup_policy(id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT, prefs TEXT, incident TEXT, nextTry INTEGER)');
   if(!offline&&!db.prepare('SELECT 1 FROM backup_policy WHERE id=1').get())
@@ -168,13 +179,17 @@ export function createBackups({db,dataDir,backupDir,version,now=Date.now,inbox,s
     try{log(JSON.stringify({event:'backup_failed',...lastFailure}));}catch{}
   }
   const repo=backupDir&&path.join(backupDir,'aikan-v1-'+owner);
-  const notify=(failure)=>{
-    if(offline||!!incident===failure||closed)return;
-    const key=incident||randomUUID();
+  const capacityKey='backup:space';
+  const notify=(failure,change)=>{
+    if(offline||closed)return;
+    const previous=incident&&inbox?.position?.(capacityKey);
+    if(!!incident===failure&&(!change||previous===change))return;
+    const key=failure?randomUUID():incident;
     db.exec('SAVEPOINT backup_notice');
     try{
-      inbox?.record({kind:'storage',reason:'backup',incident:key,version:key,sequence:Math.max(1,now()),
+      inbox?.record({kind:'storage',reason:'backup',change,incident:key,version:key,sequence:Math.max(1,now()),
         origin:'backup',recovered:!failure,at:now()});
+      if(change||previous)inbox?.checkpoint?.(capacityKey,change||'');
       db.prepare('UPDATE backup_policy SET incident=? WHERE id=1').run(failure?key:null);
       db.exec('RELEASE backup_notice');
       incident=failure?key:null;
@@ -218,7 +233,9 @@ export function createBackups({db,dataDir,backupDir,version,now=Date.now,inbox,s
     return list.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id));
   }
   async function status(){
+    const spaceCause=incident&&lastFailure?.kind==='daily'&&capacityFailure(lastFailure.stage,lastFailure.code);
     const result={configured:!!repo,policy:prefs,busy:!!job,alert:!!incident,
+      ...(spaceCause&&{spaceCause}),
       ...(lastFailure&&{lastFailure:{...lastFailure}}),...(prefs.enabled&&nextTry&&{nextTry})};
     if(!repo)return {...result,points:[],overdue:false};
     try{
@@ -240,20 +257,34 @@ export function createBackups({db,dataDir,backupDir,version,now=Date.now,inbox,s
     prefs=next;nextTry=0;retries=0;arm();
     return status();
   }
-  async function publish(kind,attempt){
+  async function publish(kind,attempt,guard){
     const phase=stage=>{attempt.stage=stage;};
     phase('repository');
     await check(true);
     phase('list');
     const list=await points();
+    if(guard){
+      // 除已发布点外，核对上轮遗留的暂存目录。不能把新残留误当成原有目录。
+      phase('repository-check');
+      const roots=[];
+      for(const name of await entries(repo,repo)){
+        const st=await at(path.join(repo,name));
+        need(st?.isDirectory());
+        roots.push([name,stamp(st)]);
+      }
+      guard.repository({list,roots});
+    }
     phase('stage-create');
     const id='point-'+randomUUID(),stage=path.join(repo,'.stage-'+id),dest=path.join(repo,id);
     await fs.mkdir(stage,{mode:0o700});
     const identity=await directory(repo,stage);
+    let payloadIdentity;
     try{
       const target=path.join(stage,'payload');
       await fs.mkdir(target,{mode:0o700});
-      const result=await capture({dataDir:root,target,now,snapshot,isPending,limit:prefs.limitMiB*1048576,phase});
+      payloadIdentity=await directory(stage,target);
+      const result=await capture({dataDir:root,target,now,snapshot,isPending,limit:prefs.limitMiB*1048576,phase,
+        checkSource:guard?.source});
       phase('pending-check');
       if(result.pending&&list.find(p=>p.kind===kind)?.pending)
         throw fail('PROTECTED','上次同类备份仍待核，原恢复点已保留');
@@ -310,6 +341,9 @@ export function createBackups({db,dataDir,backupDir,version,now=Date.now,inbox,s
         need(!attempt.stage?.startsWith('point-'));
         need(await check()&&await directory(stage)===identity);
         const {list,folders}=await inventory(stage);
+        // 列举源目录时还未复制任何文件。未知文件或被替换的空目录必须留在现场。
+        if(attempt.stage==='source-list')
+          need(list.size===0&&folders.size===1&&folders.get(path.join(stage,'payload'))===payloadIdentity);
         await cleanOwned(stage,identity,list,folders);
       }catch(error){
         // 清理不完整时保留原错误，不盲目发起下一轮短重试。
@@ -323,11 +357,43 @@ export function createBackups({db,dataDir,backupDir,version,now=Date.now,inbox,s
     nextTry=prefs.enabled?now()+(delay||HOUR):0;
     db.prepare('UPDATE backup_policy SET nextTry=? WHERE id=1').run(nextTry);
   }
+  // 一次维护窗口只受理一个日备请求。只允许在复制附件、写清单之前重新建立完整快照。
+  // 常规调度仍走原来的延迟策略，恢复前检查点及离线恢复均不能在这里重做。
+  async function publishVerified(kind,attempt){
+    const reviewing=kind==='daily'&&!offline&&releaseHeld();
+    const baseline={};
+    function compare(key,value){
+      const fingerprint=sha(json(value));
+      if(!Object.hasOwn(baseline,key))baseline[key]=fingerprint;
+      need(baseline[key]===fingerprint,'备份前后状态已变化，请重新核对');
+    }
+    const guard=reviewing?{
+      repository:value=>compare('repository',value),
+      source:value=>{
+        need(!closed&&releaseHeld()&&!isPending?.(),'已退出维护或存在待核任务');
+        // data_version 覆盖其他连接，total_changes 覆盖本站连接。仅记录指纹，不输出业务数据。
+        compare('source',{...value,version:db.prepare('PRAGMA data_version').get().data_version,
+          changes:db.prepare('SELECT total_changes() AS n').get().n});
+      }
+    }:null;
+    for(let run=1;;run++){
+      try{return await publish(kind,attempt,guard);}
+      catch(error){
+        if(!error?.backupConflict||!error.sourceChange)throw error;
+        const restart=!!guard&&attempt.stage==='source-list'&&!attempt.published&&!attempt.cleanupCode&&
+          error.stable===true&&run<3&&!closed&&releaseHeld();
+        try{log(JSON.stringify({event:'backup_directory_changed',kind,stage:attempt.stage,run,
+          ...error.sourceChange,restart}));}catch{}
+        if(!restart)throw error;
+        // publish 的 finally 已核对并清理本次私有暂存目录。下一轮重新取得屏障、检查原点和库。
+      }
+    }
+  }
   function schedule(kind){
     if(job||closed)throw fail('BUSY','已有备份在执行，请稍后查看');
     serial++;
     const attempt={};
-    job=publish(kind,attempt).then(point=>{
+    job=publishVerified(kind,attempt).then(point=>{
       if(kind==='daily'){
         attempt.stage='record';
         notify(point.pending);
@@ -345,7 +411,7 @@ export function createBackups({db,dataDir,backupDir,version,now=Date.now,inbox,s
         const retryable=transient.has(code)||code==='ENOENT'&&
           ['index-read','source-list','source-verify','control-read','attachment-read'].includes(stage);
         defer(!published&&!cleanupCode&&retryable);
-        notify(true);
+        notify(true,capacityFailure(stage,code));
       }
       throw fail('PROTECTED','备份未通过核验，请检查目录、容量或文件状态');
     }).finally(()=>{job=null;arm();});
@@ -376,7 +442,8 @@ export function createBackups({db,dataDir,backupDir,version,now=Date.now,inbox,s
         if(stale())return;
         lastReview=current;
         if(lastFailure?.kind==='review')lastFailure=undefined;
-        if(!lastFailure||lastFailure.kind==='checkpoint')notify(false);
+        // 重启后旧点仍可读并不代表已能写入新点，空间告警由成功发布的新日备解除。
+        if((!lastFailure||lastFailure.kind==='checkpoint')&&!inbox?.position?.(capacityKey))notify(false);
       }
     }catch(error){
       if(!stale()){

@@ -28,5 +28,7 @@ export function seasonStatus(row) {
   if(['network','unavailable','restricted','suspected','delisted'].includes(a))
     return wait(a,a==='network'?'等待网络恢复':a==='delisted'?'来源已下架':'等待来源复查');
   if(f.missing)return autoFill?wait('missing','等待自动补集'):action('missing','可手动补集','check');
+  if(row.waitingSeasonTable && row.autoSeasons && (!row.delivery || row.delivery==='auto'))
+    return {kind:'wait',reason:'seasonTable',label:'等待官方关联分季'};
   return {kind:'ok'};
 }

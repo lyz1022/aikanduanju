@@ -6,10 +6,12 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
     attention:'待处理',source:'来源状态',storage:'空间与备份',files:'文件变更'};
   const dialog=$('inboxDialog'),body=dialog.querySelector('.inbox-body'),feed=$('inboxFeed'),list=$('inboxList');
   const query=$('inboxQuery'),kind=$('inboxKind'),unread=$('inboxUnread'),all=$('inboxAll'),readAll=$('inboxReadAll');
+  const important=$('inboxImportant'),tabs=[all,unread,important];
+  const isImportant=m=>m.level==='error'||m.level==='warning';
   const prefs=$('inboxPrefs'),toggle=$('inboxPrefsToggle'),quiet=$('inboxQuiet'),from=$('inboxStart'),to=$('inboxEnd');
   const status=$('inboxStatus'),summary=$('inboxSummary'),guestKey='hg_inbox_guest_v1';
   const triggers=document.querySelectorAll('#btnInbox,[data-profile-action="btnInbox"]');
-  let started=false,epoch=0,scope='',showAdult=false,busy=false,data=null,unreadOnly=false,shownEnd=0;
+  let started=false,epoch=0,scope='',showAdult=false,busy=false,data=null,tab=all,shownEnd=0;
   function node(tag,cls,text){
     const el=document.createElement(tag);
     if(cls)el.className=cls;
@@ -24,9 +26,20 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
     $('inboxKinds').append(label);
   }
   const boxes=Array.from($('inboxKinds').querySelectorAll('input'));
-  function badge(on){
-    for(const el of document.querySelectorAll('[data-inbox-dot]'))el.classList.toggle('hidden',!on);
-    for(const el of triggers)el.setAttribute('aria-label',on?'消息，有未读':'消息');
+  function badge(level){
+    for(const el of document.querySelectorAll('[data-inbox-dot]')){
+      el.classList.toggle('hidden',!level);
+      if(level)el.dataset.level=level;
+      else delete el.dataset.level;
+    }
+    const label=!level?'消息':level==='info'?'消息，有未读':'消息，有重要消息未读';
+    for(const el of triggers)el.setAttribute('aria-label',label);
+  }
+  function updateTabs(count,priorityCount){
+    unread.textContent=count===undefined?'未读':'未读 '+count;
+    important.textContent=priorityCount?'重要 '+priorityCount:'重要';
+    important.setAttribute('aria-label',priorityCount?'重要消息，'+priorityCount+' 条未读':'重要消息');
+    for(const button of tabs)button.setAttribute('aria-pressed',String(tab===button));
   }
   function current(token){return token===epoch&&!document.hidden&&scope===viewer()&&showAdult===adult();}
   function clear(){
@@ -35,8 +48,7 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
     list.replaceChildren();
     $('inboxRequests').hidden=true;
     query.value=kind.value=status.textContent=summary.textContent=$('inboxEmpty').textContent='';
-    unreadOnly=false;unread.textContent='未读';
-    unread.setAttribute('aria-pressed','false');all.setAttribute('aria-pressed','true');
+    tab=all;updateTabs();
     $('inboxTitle').textContent='消息';
     summary.hidden=prefs.hidden=feed.hidden=toggle.hidden=$('inboxRetry').hidden=true;
     prefs.reset();body.scrollTop=0;
@@ -102,7 +114,11 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
   async function reminders(result,token){
     const {active,begin,end}=period(result.prefs.quiet);
     const alerts=result.items.filter(m=>!m.read&&!result.prefs.muted.includes(m.kind));
-    badge(!active&&(alerts.length>0||result.requests?.count>0&&!result.prefs.muted.includes('attention')));
+    const requests=result.requests?.count>0&&!result.prefs.muted.includes('attention');
+    let level=alerts.length||requests?'info':null;
+    if(alerts.some(isImportant)||(requests&&result.requests.kind==='parent'))level='warning';
+    if(alerts.some(m=>m.level==='error'))level='error';
+    badge(active?null:level);
     if(!dialog.open)return;
     const count=end&&alerts.filter(m=>m.at>=begin&&m.at<end).length;
     if(!count||(!prefs.hidden&&shownEnd!==end)){summary.textContent='';summary.hidden=true;return;}
@@ -127,6 +143,7 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
   function row(m){
     const item=node('li','inbox-row');
     item.dataset.id=m.id;
+    item.dataset.level=isImportant(m)?m.level:'info';
     function button(action,label,symbol){
       const b=node('button','inbox-'+action);
       b.type='button';b.dataset.action=action;
@@ -141,7 +158,7 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
     time.title=full;time.setAttribute('aria-label',full);
     time.append(node('span','inbox-long',full),node('span','inbox-short',year===new Date().getFullYear()?day+' '+clock:date));
     if(!m.read)button('read','标为已读','check');
-    meta.append(m.read?node('span','','已读'):node('span','inbox-new','未读'),node('span','inbox-kind',kinds[m.kind]),time);
+    meta.append(m.read?node('span','','已读'):node('span','inbox-new','未读'),node('span','inbox-kind',m.category||kinds[m.kind]),time);
     main.append(meta,node('strong','',m.title),node('span','inbox-sub',m.subtitle));
     button('remove','移除消息','trash-2');
     return item;
@@ -160,16 +177,17 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
     }
     const q=query.value.trim().toLowerCase(),filter=Boolean(q||kind.value);
     const items=data.items.filter(m=>(!kind.value||m.kind===kind.value)&&m.title.toLowerCase().includes(q));
-    const fresh=items.filter(m=>!m.read),rows=unreadOnly?fresh:items;
-    unread.textContent='未读 '+fresh.length;
-    unread.setAttribute('aria-pressed',String(unreadOnly));
-    all.setAttribute('aria-pressed',String(!unreadOnly));
-    if(!fresh.length&&document.activeElement===readAll)(unreadOnly?unread:all).focus();
-    readAll.hidden=filter;readAll.disabled=!fresh.length;
+    const fresh=items.filter(m=>!m.read);
+    const rows=tab===unread?fresh:tab===important?items.filter(isImportant):items;
+    // 仅重要栏优先显示未读、系统故障。同级沿用投递顺序，已读后仍能回来处理。
+    if(tab===important)rows.sort((a,b)=>a.read-b.read||(b.level==='error')-(a.level==='error'));
+    updateTabs(fresh.length,fresh.filter(isImportant).length);
+    if(!fresh.length&&document.activeElement===readAll)tab.focus();
+    readAll.hidden=filter||tab===important;readAll.disabled=!fresh.length||readAll.hidden;
     $('inboxClear').hidden=!filter;
     const empty=$('inboxEmpty');
-    empty.hidden=rows.length>0||(!banner.hidden&&!filter);
-    empty.textContent=filter?'没有符合筛选条件的消息':unreadOnly?'暂无未读消息':'暂无消息';
+    empty.hidden=rows.length>0||(!banner.hidden&&!filter&&tab!==important);
+    empty.textContent=filter?'没有符合筛选条件的消息':tab===unread?'暂无未读消息':tab===important?'暂无重要消息':'暂无消息';
     const prior=document.activeElement.closest('.inbox-row'),index=prior?Array.from(list.children).indexOf(prior):-1;
     const action=document.activeElement.dataset.action;
     list.replaceChildren(...rows.map(row));
@@ -257,8 +275,7 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
   $('inboxRetry').onclick=()=>refresh();
   toggle.onclick=()=>settings(true);
   query.oninput=kind.onchange=render;
-  unread.onclick=()=>{unreadOnly=true;render();};
-  all.onclick=()=>{unreadOnly=false;render();};
+  for(const button of tabs)button.onclick=()=>{tab=button;render();};
   $('inboxClear').onclick=()=>{query.value=kind.value='';render();query.focus();};
   readAll.onclick=()=>{
     const through=data.items.reduce((n,m)=>Math.max(n,m.id),0);

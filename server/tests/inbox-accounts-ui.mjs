@@ -17,7 +17,9 @@ const source='hongguo',sources={get:()=>({id:source,name:'红果短剧',builtin:
 const blocked=new Set(),tasks=[];
 const local={source,seriesId:'12',title:'甲的剧',seriesName:'甲的剧',season:1,groupId:'a',
   ready:1,total:1,bytes:50,episodes:[{id:'ep148',number:148,status:'ready',name:'第 148 集',bytes:50,file:'/fixture.mp4'}]};
-const inbox=createNoticeCenter({db,sources,downloads:{shelfTasks:()=>tasks},allowed:(_,e)=>!blocked.has(e.seriesId)});
+const admins=new Set();
+const inbox=createNoticeCenter({db,sources,downloads:{shelfTasks:()=>tasks,noticeAttention:e=>e.reason==='episodes'},
+  can:uid=>admins.has(uid),allowed:(_,e)=>!blocked.has(e.seriesId)});
 function completed(seriesId,title,owner,adult=false){
   tasks.push({source,seriesId,title,adult,library:{season:1},episodes:[{epId:'ep148',number:148,status:'done',file:'fixture.mp4',bytes:50}]});
   for(let i=0;i<100;i++)inbox.inbox.record({source,seriesId,owner,adult,kind:'download',version:'done',
@@ -26,7 +28,8 @@ function completed(seriesId,title,owner,adult=false){
 completed('14','受限作品',null,true);
 completed('11','全家共享');
 completed('13','乙的剧',2);
-inbox.inbox.record({kind:'storage',incident:'1',version:'1',sequence:1});
+const space={kind:'storage',incident:'1',version:'1',sequence:1,reason:'space',change:'stage',origin:'stage'};
+inbox.inbox.record(space);
 const webDir=fileURLToPath(new URL('../../web/',import.meta.url));
 const server=createServer({webDir,inbox,users,sources});
 const engine=process.argv.includes('--webkit')?webkit:chromium;
@@ -128,7 +131,31 @@ try{
   await page.locator('#offlinePage .of-located[data-number="148"]').waitFor();
   assert.equal(await page.locator('#player').isVisible(),false);
   assert.deepEqual(actions,[['u1','all'],['u2','open'],['u2','read'],['u1','open']]);
+  admins.add(1);
+  inbox.inbox.record({source,seriesId:'12',owner:1,kind:'attention',reason:'episodes',sequence:3,version:'retry',season:1});
+  await menu('btnInbox');
+  await box.getByRole('button',{name:'重要消息，2 条未读'}).click();
+  assert.deepEqual(await box.locator('li .inbox-kind').allTextContents(),['转码空间','下载失败']);
+  assert.equal(await page.locator('#accountDot').getAttribute('data-level'),'error');
+  const color=()=>page.locator('#accountDot').evaluate(el=>getComputedStyle(el).backgroundColor);
+  const faultColor=await color();
+  await close();
+  inbox.inbox.record({...space,sequence:2,recovered:true});
+  await menu('btnInbox');
+  await box.getByRole('button',{name:'重要消息，1 条未读'}).click();
+  assert.deepEqual(await box.locator('li .inbox-kind').allTextContents(),['下载失败']);
+  assert.equal(await page.locator('#accountDot').getAttribute('data-level'),'warning');
+  assert.notEqual(await color(),faultColor);
+  await page.click('#inboxAll');
+  await box.getByText('已解除',{exact:true}).waitFor();
+  await close();
+  admins.clear();await menu('btnInbox');
+  await page.click('#inboxImportant');
+  await box.getByText('暂无重要消息',{exact:true}).waitFor();
+  await hide('#accountDot');
+  assert.doesNotMatch(await box.textContent(),/转码空间|下载失败/);
   assert.deepEqual(errors,[]);
+  console.log('PASS',engine.name(),'真实 HTTP 重要消息、桌面头像分级、恢复消警、撤权同步');
   console.log('PASS',engine.name(),'关浏览器后积压、100 次重复回执、访客本机偏好、两账号切换重登、真实分级开关、旧链接撤权、补回后定位第 148 集');
 }finally{
   await browser?.close();

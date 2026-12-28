@@ -44,7 +44,7 @@ async function load(role,width,height){
   p.on('request',r=>{
     const u=new URL(r.url());
     if(u.pathname==='/api/sources')reads.push(u.pathname+'?health='+u.searchParams.get('health'));
-    if(u.pathname==='/api/downloads/settings')reads.push(u.pathname);
+    if(u.pathname==='/api/downloads/settings'||u.pathname==='/api/downloads/storage-status')reads.push(u.pathname);
   });
   await tap(settings);await p.locator('#settings').waitFor();await menu.waitFor({state:'hidden'});
   return {p,tap,reads};
@@ -93,7 +93,7 @@ async function layout(p,selector){
   const issues=await p.locator(selector).evaluate(async root=>{
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
     const bad=[];
-    for(const e of [root,...root.querySelectorAll('.modal-box,.ac-content,.update-heading,.modal-actions,.srcrow,.src-update')]){
+    for(const e of [root,...root.querySelectorAll('.modal-box,.ac-content,.update-heading,.modal-actions,.srcrow,.src-update,.lib-tabs,#libOptions,#libSpaceList li')]){
       const b=e.getBoundingClientRect();
       if(!b.width||!b.height)continue;
       if(b.left< -1||b.right>innerWidth+1||e.scrollWidth>e.clientWidth+1)bad.push(e.id||e.className);
@@ -151,6 +151,64 @@ async function exerciseUpdates(p,tap,reads,level){
   assert(reads.every(r=>r==='/api/sources?health=1'));
   await layout(p,manage);
   console.log('PASS',engine.name(),p.viewportSize().width,'模拟更新回执，自动开关、仅指定源和全部更新均精确一次，未新增历史层');
+}
+async function exerciseSpace(p,tap,reads){
+  const path='/api/downloads/storage-status',selector='#libForm [data-page=storage]';
+  const MiB=1024**2,GiB=1024**3;
+  const locations=[
+    {role:'media',state:'ok',freeBytes:12.61*1024*GiB,reserveBytes:2*GiB},
+    {role:'data',state:'ok',freeBytes:387*GiB,reserveBytes:0,sharedWith:['backup']},
+    {role:'stage',state:'insufficient',freeBytes:77*MiB,reserveBytes:64*MiB,claimedBytes:9*MiB,requiredBytes:84*MiB},
+    {role:'backup',state:'ok',freeBytes:387*GiB,reserveBytes:16*MiB,sharedWith:['data']}
+  ];
+  let count=0;
+  await p.route('**'+path,route=>{
+    assert.equal(route.request().method(),'GET');
+    count++;
+    if(count===2)return route.fulfill({status:500,json:{error:'/private/path'}});
+    return route.fulfill({json:{locations}});
+  });
+  reads.length=0;
+  await tap(library);await p.locator('#libOptions:enabled').waitFor();
+  assert.deepEqual(reads,['/api/downloads/settings']);
+  await tap(selector);
+  const list=p.locator('#libSpaceList');
+  await list.filter({hasText:'任务需 84 MiB'}).waitFor();
+  assert.equal(await list.locator('li').count(),4);
+  assert.match(await list.innerText(),/与备份目录共用空间/);
+  assert.equal(await list.locator('li[data-state=insufficient] strong').innerText(),'转码暂存');
+  assert.deepEqual(reads,['/api/downloads/settings',path]);
+  await layout(p,media);
+  if(process.env.AIKAN_SETTINGS_SHOTS)await p.screenshot({animations:'disabled',
+    path:join(process.env.AIKAN_SETTINGS_SHOTS,'settings-space-'+engine.name()+'-'+p.viewportSize().width+'.png')});
+  await tap('#libSpaceRefresh');
+  await p.locator('#libSpaceMsg').filter({hasText:'刷新重试'}).waitFor();
+  assert.equal(await list.innerText(),'');
+  assert.doesNotMatch(await p.locator(media).innerText(),/private/);
+  assert(await p.locator('#btnDlSaveDir').isEnabled());
+  await tap('#libSpaceRefresh');
+  await list.filter({hasText:'12.61 TiB'}).waitFor();
+  await tap('#btnLibCancel');await p.locator(media).waitFor({state:'hidden'});
+  assert.equal(await list.locator('li').count(),0);
+  assert.equal(count,3);
+  if(p.viewportSize().width===390){
+    // 模拟首次查询较慢，返回设置再打开弹窗后，前一个结果不得覆盖本次读取。
+    const pending=Promise.withResolvers();
+    await p.route('**'+path,route=>pending.resolve(route),{times:1});
+    const open=async()=>{
+      await tap(library);await p.locator('#libOptions:enabled').waitFor();
+      await tap(selector);
+    };
+    await open();
+    const old=await pending.promise;
+    await tap('#btnLibCancel');await p.locator(media).waitFor({state:'hidden'});
+    await open();
+    await list.filter({hasText:'12.61 TiB'}).waitFor();
+    await old.fulfill({json:{locations:[{role:'media',state:'ok',freeBytes:1,reserveBytes:0}]}});
+    await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.match(await list.innerText(),/12.61 TiB/);
+    await tap('#btnLibCancel');await p.locator(media).waitFor({state:'hidden'});
+  }
 }
 async function admin([width,height]){
   const {p,tap,reads}=await load('admin',width,height);
@@ -218,6 +276,7 @@ async function admin([width,height]){
     await close(how,manage,'#btnManageClose',sources,level);
     assert.deepEqual(reads,['/api/downloads/settings','/api/sources?health=1'],'单次打开仅查询一次来源状态');
   }
+  await exerciseSpace(p,tap,reads);await at(p,level);
   if(width===390||width===1440){
     await exerciseUpdates(p,tap,reads,level);
     await close('返回',manage,'#btnManageClose',sources,level);

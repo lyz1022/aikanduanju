@@ -24,6 +24,67 @@ function setup(t){
 const event=(kind,seq,patch={})=>({kind,version:String(seq),sequence:seq,seriesId:'101',source:'hongguo',season:1,
   title:'合成短剧',count:1000, ...patch});
 
+test('重要消息按已核实事件区分下载失败、资料和文件待确认、系统故障，不猜标题或采信外部等级',t=>{
+  const f=setup(t);
+  const samples=[
+    ['reservation',{},'info'],['date',{},'info'],['released',{},'info'],
+    ['download',{metadataPending:true,title:'下载失败 备份异常',level:'error'},'info'],
+    ['filled',{numbers:[3]},'info'],
+    ['attention',{reason:'episodes'},'warning','下载失败'],
+    ['attention',{reason:'metadata'},'warning','资料待补'],
+    ['files',{reason:'order'},'warning','改名确认'],
+    ['storage',{reason:'backup',incident:'backup'},'error','备份异常'],
+    ['storage',{reason:'space',change:'stage',incident:'tmp'},'error','转码空间'],
+    ['source',{incident:'down'},'error','来源异常']
+  ];
+  samples.forEach(([kind,patch],i)=>f.inbox.record(event(kind,i+1,{seriesId:String(i),...patch})));
+  f.restart();
+  const rows=f.list(1).items.reverse();
+  assert.deepEqual(rows.map(m=>m.level),samples.map(s=>s[2]));
+  for(const [i,s]of samples.entries())if(s[3])assert.equal(rows[i].category,s[3]);
+  assert.ok(f.list(2).items.every(m=>m.level==='info'));
+  f.action(1,'read',{id:rows[5].id});
+  assert.equal(f.list(1).items.find(m=>m.id===rows[5].id).level,'warning','已读不等于问题已解决');
+  f.removed.add('7');
+  assert.equal(f.list(1).items.find(m=>m.kind==='files').level,'info','失效的旧版改名提示不再重要');
+});
+
+test('恢复按原故障匹配，移除恢复回执、重启、同一时刻再出错不会让旧错误重新亮起',t=>{
+  const f=setup(t);
+  const store=(n,incident,recovered=false,patch={})=>f.inbox.record(event('storage',n,{
+    reason:'space',origin:'tmp',change:'stage',incident,recovered,...patch
+  }));
+  store(1,'first');store(2,'other',false,{origin:'sata',change:'media'});
+  store(3,'first',true);
+  store(4,'again');
+  assert.deepEqual(f.list(1).items.map(m=>m.level),['error','info','error','info']);
+  f.action(1,'remove',{id:3});
+  assert.deepEqual(f.action(1,'open',{id:3}),{ok:true,changed:true});
+  f.restart();
+  const items=f.list(1).items;
+  assert.deepEqual(items.map(m=>[m.level,m.read]),[['error',false],['error',false],['info',false]]);
+  assert.match(items.at(-1).subtitle,/已恢复/);
+  assert.doesNotMatch(JSON.stringify(items),/first|again|sata|resolves|stream/);
+});
+
+test('同一设备的两笔空间事件只能由各自回执关闭，时间相同也按提交顺序核对',t=>{
+  const f=setup(t);
+  for(const [i,incident]of ['one','two','one'].entries())
+    f.inbox.record(event('storage',i+1,{reason:'space',origin:'disk',incident,recovered:i===2}));
+  assert.deepEqual(f.list(1).items.map(m=>m.level),['info','error','info']);
+});
+
+test('旧版来源恢复回执按原账号和平台核对，隐藏的消息不参与该账号的分级',t=>{
+  const f=setup(t);
+  for(const [i,source]of ['hongguo','hema','hongguo'].entries())
+    f.inbox.record(event('source',i+1,{source,incident:source,recovered:i===2}));
+  f.db.exec("UPDATE inbox_event SET payload=json_remove(payload,'$.resolves') WHERE id=3");
+  f.inbox.record(event('attention',4,{reason:'episodes',adult:true}));
+  assert.deepEqual(f.list(1).items.map(m=>m.level),['info','error','info']);
+  assert.equal(f.list(1,true).items[0].level,'warning');
+  assert.equal(f.list(2,true).items.length,0);
+});
+
 test('B03.1 已提交回执重复 100 次，旧失败晚到，重启和投递重试仅一条季完成',t=>{
   const f=setup(t),job=event('download',5);
   for(let i=0;i<100;i++)f.inbox.record(job);

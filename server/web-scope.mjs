@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 
 const deny=()=>{throw fail('PROTECTED','此账号没有该平台的权限');};
 const idOf=(token,url)=>createHash('sha256').update(token).update('\0').update(url).digest('base64url');
-const bodyRequired=/^\/api\/(?:downloads|subscriptions(?:\/check(?:-series)?|\/preview)?|me\/(?:history|favorites|follows)|offline\/(?:progress|seen|skip|checkseason))$/;
+const bodyRequired=/^\/api\/(?:downloads|subscriptions(?:\/check(?:-series)?|\/preview)?|me\/(?:history|favorites|follows)|offline\/(?:progress|seen|skip|checkseason|pin))$/;
 
 export function createWebScope({access,family,sources,television}){
   // 私有图像代理只接受这个登录实际读过的目录封面。只存摘要，绝不把媒体站的签名写入日志。
@@ -61,7 +61,7 @@ export function createWebScope({access,family,sources,television}){
         if(row.source&&id&&!req.localPermit(row.source,id))deny();
         if(row.source&&id&&paths==='/api/offline/preview'&&!family.library.exclusive(uid,row.source,id))deny();
         if(row.source&&id&&req.localShared(row.source,id)&&
-            !/^\/api\/offline\/(?:progress|seen|skip|unlist|check|fieldeditor|versionlist|episodenfopreview)$/.test(paths))deny();
+            !/^\/api\/offline\/(?:progress|seen|skip|pin|unlist|check|fieldeditor|versionlist|episodenfopreview)$/.test(paths))deny();
         if(row.source&&id&&paths==='/api/offline/fieldeditor'&&b.mode==='apply'&&req.localShared(row.source,id))deny();
       }
     };

@@ -316,6 +316,7 @@ export function createFamily({db,users,downloads,sources,knownMature,access,now=
     if(get&&p==='sources'&&url.searchParams.get('health')!=='1')
       return limited(uid)?{uid,data:{sources:[],active:''}}:{uid};
     if(p==='offline'&&get||p==='offline/shelf'&&method==='POST')return {uid};
+    if(uid&&p==='offline/pin'&&method==='POST'&&(limited(uid)||can(uid,'download')))return {uid};
     if(get&&p==='offline/calendar'&&(limited(uid)||access&&!platform(uid,'hongguo')))return {uid,data:{items:[],total:0,checked:0,successful:0}};
     if(get&&p==='offline/upcoming'&&(limited(uid)||access&&!platform(uid,'hongguo')))return {uid,data:{ok:true,items:[]}};
     if(get&&p==='alerts')return {uid,data:{enabled:false,status:'disabled',alerts:[]}};
@@ -351,7 +352,7 @@ export function createFamily({db,users,downloads,sources,knownMature,access,now=
     if(can(uid,'download')&&can(uid,'files')&&/^offline\/(?:redownload|restore|repair|upgrade|fill|fillpublication|versioncheck|versionstatus|versioncancel|versionfetch)$/.test(p))return {uid};
     if(access&&(/^(?:offline\/(?:preview|confirm)|recycle\/settings)$/.test(p)))denied();
     if(can(uid,'files')&&/^recycle(?:\/(?:settings|preview|apply))?$/.test(p))return {uid};
-    if(can(uid,'files')&&/^offline\/(?:job|preview|confirm|seen|skip|archive|posterpreview|posterapply|fieldsapply|fieldeditor|protect|check|metadata|merge|versionlist|versionpreview|versionapply|versionpolicy|episodenfopreview|episodenfoapply)$/.test(p))return {uid};
+    if(can(uid,'files')&&/^offline\/(?:job|preview|confirm|seen|skip|archive|posterpreview|posterapply|fieldsapply|fieldeditor|protect|check|metadata|merge|versionlist|versionpreview|versionapply|versionpolicy|episodenfopreview|episodenfoapply|episodenforetry)$/.test(p))return {uid};
     denied();
   }
   return {library,localAccess,localScope,claimLocal,register,enter,episode,enabled,profile,publicState,can,limited,adminInfo,allowed,change,bind,inspect,readOnly,audit,accountsRequired:!!access,platform,mediaLogin};

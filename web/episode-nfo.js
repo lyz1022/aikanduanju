@@ -36,8 +36,9 @@ window.openAikanEpisodeNfo=function({deps,panel,current,message,button,el,note,v
       }
       run('policy',{enabled:enable,confirm:true},r=>open(r.message),token);
     }
-    page('后续新下载',box(el('h3','',enable?'为所有剧的新下载生成分集 NFO':'停止自动生成分集 NFO'),
-      note('这项设置影响整个站点。已有文件保持原样，旧分集仍需逐季预览确认。'),
+    page('自动生成分集 NFO',box(el('h3','',enable?'开启全站分集 NFO 自动生成与补齐':'停止自动生成与巡检补齐'),
+      note(enable?'新下载逐集生成，每 6 小时按季检查已有视频。只为目录、分集身份和原片都核实通过的缺失项补写，不覆盖已有文件。':
+        '关闭后全站停止自动生成和巡检补齐。已有文件保持原样，仍可在文件管理中手动补齐。'),
       enable&&note('需同时开启媒体库原有的 NFO 设置。跳过已占用的名称、未核实集号、合并视频和替代版本。'),
       input&&el('label','','核验站点所有者',input),
       row(button('返回预览',()=>open(),'of-link'),button(enable?'确认开启':'确认关闭',save,'btn'))));
@@ -59,7 +60,7 @@ window.openAikanEpisodeNfo=function({deps,panel,current,message,button,el,note,v
         row(button('确认生成 '+count+' 份',()=>run('apply',{token:data.token},r=>open(r.message)),'btn')));
     }
     if(!family||window.aikanFamily?.can('admin'))node.append(
-      el('div','ak-ep-row ak-ep-rule',el('div','',el('strong','','后续新下载'),note('适用于所有剧集')),
+      el('div','ak-ep-row ak-ep-rule',el('div','',el('strong','','自动生成分集 NFO'),note('新下载逐集生成，每 6 小时检查已有视频')),
         button(data.enabled?'关闭自动生成':'开启自动生成',()=>policy(!data.enabled))));
     page('分集 NFO',node);
   }

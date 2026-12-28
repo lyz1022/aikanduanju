@@ -90,6 +90,9 @@ const downloads = createDownloads({
   provider,
   dataDir: DATA_DIR,
   deferQueueStart: true,
+  backupDir:process.env.AIKAN_BACKUP_DIR,
+  onSpaceResume:(source,id)=>subscriptions.retryStarted(source,id),
+  mayResumeSpace:()=>!closing&&!releaseReview.held&&!backups?.busy(),
   restoreQueue: true,
   ffmpeg: process.env.FFMPEG_PATH || "ffmpeg",
   selfBase: "http://127.0.0.1:" + PORT,
@@ -140,12 +143,13 @@ noticeCenter=createNoticeCenter({db,access,localScope:family.localScope,download
 downloadNotices=createDownloadNotices({db,downloads,offline,subscriptions,sources,knownMature,inbox:noticeCenter.inbox});
 const playMetrics=createPlayMetrics({db,sources});
 const backupOptions={db,dataDir:DATA_DIR,backupDir:process.env.AIKAN_BACKUP_DIR,version,sources,knownMature};
+const releaseReview=releaseHold(process.env.AIKAN_BACKUP_DIR,version);
 backups=createBackups({...backupOptions,inbox:noticeCenter.inbox,
-  snapshot:downloads.backupWindow,isPending:()=>!!downloads.migrationStatus().pending});
+  snapshot:downloads.backupWindow,isPending:()=>!!downloads.migrationStatus().pending,
+  releaseHeld:()=>releaseReview.held});
 const restore=backups?createRestore({...backupOptions,api:backups}):null;
 const playSessions=createPlaySessions(db);
 const television=createTelevision({db,users,family,sources,catalog,downloads,knownMature,offline,playSessions,playMetrics});
-const releaseReview=releaseHold(process.env.AIKAN_BACKUP_DIR,version);
 const transcodeSettings = createTranscodeSettings({ db });
 const maintenance=backups&&createMaintenance({dataDir:DATA_DIR,version,
   idle:()=>!closing&&!releaseReview.held&&!backups.busy()&&!subscriptions.busy()&&!seasons.busy()&&
@@ -250,7 +254,7 @@ function shutdown(signal) {
   noticeCenter.stop();
   playMetrics?.stop();
   downloadNotices.stop();
-  offline.stop();
+  const finishingNfo=offline.stop();
   downloads.media.stop();
   subscriptions.stop();
   seasons.stop();
@@ -268,7 +272,7 @@ function shutdown(signal) {
   };
   // P2-10：显式关停并等待 FFmpeg/HLS 任务与官方 SDK 子进程全部 close 后才退出。
   // 各模块都幂等且拒绝新任务；任何一项失败也要收尾，不能把子进程留在后台继续跑。
-  Promise.allSettled([downloads.shutdown(), backups?.stop(), posterCache.close(), shutdownLocalHls(), shutdownHlsTranscode(String(signal || "shutdown")), shutdownAllSdkPlayback(String(signal || "shutdown"))])
+  Promise.allSettled([downloads.shutdown(), backups?.stop(), posterCache.close(), shutdownLocalHls(), shutdownHlsTranscode(String(signal || "shutdown")), shutdownAllSdkPlayback(String(signal || "shutdown")), finishingNfo])
     .then((results) => {
       for (const result of results) {
         if (result.status === "rejected") {

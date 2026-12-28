@@ -648,10 +648,14 @@ const card = (row) => ({
   badge: row.desc || "",
   tags: row.tname || "",
 });
-const cards = (rows) => {
+const cards = (rows, ranked = false) => {
   const items = Array.from(rows)
     .filter((r) => /^\d+$/.test(String(r.url)) && r.title)
-    .map(card);
+    .map(row => {
+      const item = card(row);
+      if (ranked && Number.isSafeInteger(row.rank) && row.rank > 0) item.rank = row.rank;
+      return item;
+    });
   // 首页/分类/搜索的卡片是详情缺元数据时唯一可靠的标题、封面和简介来源。
   cardMeta.rememberMany(items);
   return items;
@@ -775,6 +779,16 @@ export const provider = {
     const id = String(typeId || "short");
     const config = api.CATEGORY_CONFIG[id] || api.CATEGORY_CONFIG.short;
     if (!config) throw new Error("未知分类");
+    if (config.kind === "rank") {
+      // 只读所选榜单的这一页。过滤无效卡片或受限内容后仍保留原名次和源顺序。
+      const data = await api.rankPageRich(config.route, page);
+      if (data?.route !== config.route || !Array.isArray(data.list) || data.pagination?.pageNum !== Number(page))
+        throw new Error("榜单数据与请求页不符");
+      const total = data.pagination.totalPages;
+      const pageCount = Number.isSafeInteger(total) && total > 0 ? total : 0;
+      const items = cards(data.list, true);
+      return { items, page, pageCount, hasMore: items.length > 0 && page < pageCount };
+    }
     if (config.kind === "category") {
       const query = new URLSearchParams(config.query || "");
       for (const [key, value] of Object.entries(filters || {})) {
@@ -824,7 +838,7 @@ export const provider = {
     try {
       const result = await appSearch(keyword, page);
       if (result.list.length)
-        return { items: cards(result.list), page, channel: "app" };
+        return { items: cards(result.list), page, hasMore: result.hasMore, channel: "app" };
     } catch {
       /* App 签名接口被风控时继续走 SSR 兜底 */
     }

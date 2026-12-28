@@ -1,5 +1,6 @@
 import {createMediaVersions,offerTier} from './media-versions.mjs';
 import {createEpisodeNfo} from './episode-nfo.mjs';
+import {createNfoMaintenance} from './episode-nfo-maintenance.mjs';
 import {createRecycle} from './recycle.mjs';
 import {subscriptionActiveSQL} from './season-policy.mjs';
 import { seasonStatus } from './season-status.mjs';
@@ -119,6 +120,8 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     checking:(s,id)=>checking.has(ownerKey(s,id)),knownMature,settings});
   const episodeNfo=createEpisodeNfo({dataDir,downloads,excluded,protectedSeason,checking:(s,id)=>checking.has(ownerKey(s,id)),
     read:k=>cache.get(k),store,checkpoint});
+  const nfoMaintenance=createNfoMaintenance({dataDir,downloads,episodeNfo,excluded,protectedSeason,
+    checking:(s,id)=>checking.has(ownerKey(s,id))});
   downloads.setOfflinePolicy({episodeNfo,allowVersion:mediaVersions.allowed,recycle:recycle.blocked,excluded,cleanStamp,protected:protectedSeason,minFreeGB:(s,id)=>settings(s,id).minFreeGB,
     hasHistory:()=>!!db.prepare("SELECT 1 FROM subscriptions WHERE json_valid(state) AND json_extract(state,'$.done')>0 LIMIT 1").get(),
     checking:(s,id)=>checking.has(ownerKey(s,id)),
@@ -686,6 +689,26 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       return out;
     });
   }
+  // 置顶属于当前账号的系列偏好，只认书架现有归组。原文件、收藏和续播记录不参与写入。
+  const pinKey=(uid,item)=>key('pin',uid,item.groupId||ownerKey(item.source,item.seriesId));
+  async function pin(uid,body,known,permit){
+    const {source,seriesId,groupId,pinned,adult}=body||{};
+    if(typeof source!=='string'||!source||typeof seriesId!=='string'||!seriesId||typeof groupId!=='string'||
+       typeof pinned!=='boolean'||typeof adult!=='boolean')bad('请核对置顶的本地短剧');
+    const check=()=>{
+      if(!canManage||!uid||!permit?.(source,seriesId))throw fail('PROTECTED','当前账号不能置顶这部短剧');
+    };
+    check();
+    const {items}=await index(uid,new Set([ownerKey(source,seriesId)]),{shelf:true,listing:true,known,adult});
+    check();
+    const item=items.find(t=>t.source===source&&t.seriesId===seriesId);
+    if(!item||groupId!==(item.groupId||'')||!(item.ready>0||item.merged))bad('本地短剧已变化，请刷新后重试');
+    if(!adult&&(item.adult||known?.(source+'|'+seriesId)))throw fail('PROTECTED','该短剧当前不可见');
+    const k=pinKey(uid,item),previous=cache.get(k);
+    const pinnedAt=pinned?(previous||Date.now()):0;
+    if(pinnedAt!==(previous||0))store(k,pinnedAt||null);
+    return {ok:true,pinnedAt};
+  }
   async function list(uid,{view,source,seriesId,adult=false,compact=false,anchors=[]}={},known=knownMature){
     if(!canManage)throw fail('PROTECTED','离线管理需站点口令');
     const shelf=view==='shelf', single=view==='season';
@@ -706,6 +729,8 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     const schedules=await seasons.calendar({adult,uid,withTimes:single||!shelf},known);
     const byGroup=new Map(schedules.items.map(r=>[r.groupId,r]));
     for(const item of items){
+      const pinnedAt=uid&&cache.get(pinKey(uid,item));
+      if(pinnedAt)item.pinnedAt=pinnedAt;
       if(known?.(item.source+'|'+item.seriesId))item.adult=true;
       if(item.source==='hongguo' && !item.recovered){
         const entry=byGroup.get(item.groupId);
@@ -1177,6 +1202,8 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       return mediaVersions.action(uid,op,b,fileGuard,knownMature);
     if(['episodenfopreview','episodenfoapply','episodenfopolicy'].includes(op))
       return episodeNfo.action(uid,op,b,fileGuard,knownMature);
+    if(op==='episodenforetry')
+      return nfoMaintenance.retry(b,fileGuard,knownMature,fn=>schedule(uid,'episode-nfo',fn));
     if(op==='settings'&&!s&&!id){store('settings',options(b,settings()));return ok('已保存全局设置');}
     if(op==='checkseason')return seasons.check(b,knownMature);
     if(op==='audit'){
@@ -1358,6 +1385,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
   }
   function start(){
     seasons.start();
+    if(canManage)nfoMaintenance.start();
     if(canManage)recycle.start();
     db.prepare('DELETE FROM offline_trial_receipt WHERE expires<=?').run(Date.now());
     for(const row of cache.get('external')||[])addExternal(row);
@@ -1397,7 +1425,8 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     await cleanupsReady;
     return recycle.action(op,body,user);
   }
-  return {busy:()=>working||mediaVersions.busy()||checking.size>0||recycle.busy()||seasons.busy(),cleanupsReady,list,seasonProtection,recycle:recycleAction,sweepRecycle:recycle.sweep,seasonSummaries,factsRevision,calendar:seasons.calendar,upcoming:seasons.upcoming,action,job,start,serve,maintain,
+  return {busy:()=>working||nfoMaintenance.busy()||mediaVersions.busy()||checking.size>0||recycle.busy()||seasons.busy(),cleanupsReady,list,seasonProtection,recycle:recycleAction,sweepRecycle:recycle.sweep,seasonSummaries,factsRevision,calendar:seasons.calendar,upcoming:seasons.upcoming,action,job,start,serve,maintain,
+    pin,episodeNfoStatus:nfoMaintenance.status,scanEpisodeNfo:nfoMaintenance.scan,
     orderChanged:(s,id)=>!!cache.get(key('orderChanged',s,id)),
-    stop(){audit.stop();mediaVersions.stop();recycle.stop();seasons.stop();clearInterval(timer);timer=null;}};
+    stop(){audit.stop();mediaVersions.stop();recycle.stop();seasons.stop();clearInterval(timer);timer=null;return nfoMaintenance.stop();}};
 }

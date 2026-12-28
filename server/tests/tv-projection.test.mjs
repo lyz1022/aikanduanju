@@ -41,12 +41,13 @@ test('电视首页与搜索只给已授权的作品附加题材，保留去重�
 test('电视片库只返回排序与待补集所需的数值和枚举，不暴露任务详情',t=>{
   const tv=setup(t);
   const item={source,seriesId:'1',seriesName:'远山',title:'远山',season:1,total:9,ready:8,
-    type:'短剧',tags:['悬疑','家庭'],bytes:2**34,gaps:1,downloadedAt:123,
+    type:'短剧',tags:['悬疑','家庭'],bytes:2**34,gaps:1,downloadedAt:123,pinnedAt:1810000000000,
     triage:{kind:'wait',target:secret,label:secret},facts:{reason:'gap',waitingNumbers:[9],note:secret},
     policy:{owner:secret},dir:secret,desc:secret,libraryData:{tags:[secret]},episodes:[]};
   const shelf=JSON.parse(JSON.stringify(tv.localRecord(item,true)));
   assert.deepEqual(shelf,{source,seriesId:'1',seriesName:'远山',title:'远山',season:1,total:9,ready:8,
-    kind:'短剧',tags:['悬疑','家庭'],bytes:2**34,gaps:1,downloadedAt:123,triage:{kind:'wait'},facts:{reason:'gap'},episodes:[]});
+    kind:'短剧',tags:['悬疑','家庭'],bytes:2**34,gaps:1,downloadedAt:123,pinnedAt:1810000000000,triage:{kind:'wait'},facts:{reason:'gap'},episodes:[]});
+  for(const pinnedAt of [0,-1,1.2,1e30,secret,{secret}])assert.equal(tv.localRecord({pinnedAt},true).pinnedAt,undefined);
   assert.deepEqual(tv.localRecord({facts:{reason:'disputed'}},true).facts,{reason:'disputed'});
   const unsafe=tv.localRecord({bytes:1e24,gaps:-2,kind:secret,tags:[null,3,''],facts:{reason:secret},triage:{kind:secret}},true);
   for(const key of ['tags','kind','bytes','gaps','facts','triage'])assert.equal(unsafe[key],undefined);

@@ -2,6 +2,7 @@
 import {randomUUID} from 'node:crypto';
 import {fail} from './errors.mjs';
 import {isMature} from './recommend-pool.mjs';
+import {displayRatings} from './display-ratings.mjs';
 import {episodeNumber} from './episode-gaps.mjs';
 import {createTVAccounts,tvToken,fingerprint} from './tv-accounts.mjs';
 import {tvProgress} from './tv-progress.mjs';
@@ -21,6 +22,27 @@ const live=t=>!t.recovered&&!t.archiveSource&&t.source!=='archive'&&t.source!=='
 const num=n=>Number.isSafeInteger(n)&&n>0?n:0;
 const ready=e=>e.status==='done'&&e.file&&e.bytes>0&&!e.superseded&&!e.inMerged;
 
+// 收藏沿用网页字段长度，避免数据库截断后命中另一部剧。只保存原图或本站稳定的海报入口。
+const favoriteKey=(s,id)=>validId(s)&&s.length<=64&&s===s.trim()&&validId(id)&&id.length<=128&&id===id.trim();
+function localPoster(task){
+  const path='/api/offline/poster/'+task?.id;
+  return disk.test(path)?path:'';
+}
+function favoriteCover(raw,source,id){
+  if(typeof raw!=='string'||raw.length>4096)return '';
+  if(raw.startsWith('/api/cover?')){
+    const q=localUrl(raw).searchParams;
+    const path='/api/cover?'+new URLSearchParams({source,id});
+    return q.get('source')===source&&q.get('id')===id&&path.length<=500?path:'';
+  }
+  const url=raw.startsWith('/api/media?')?localUrl(raw).searchParams.get('u'):raw;
+  if(!/^https?:\/\//i.test(url)||!URL.canParse(url))return '';
+  const image=new URL(url);
+  if(image.username||image.password||image.hash||image.href.length>500||image.pathname.startsWith('/api/tv/')||
+    [...image.searchParams.keys()].some(k=>/^(?:token|at|access_token|authorization|password|api_key|pin)$/i.test(k)))return '';
+  return image.href;
+}
+
 // 只投影当前作品的短标签。地址、路径和凭据整项丢弃，避免截断后变成错误分类。
 function displayLabels(row){
   const tags=new Set();
@@ -36,9 +58,77 @@ function displayLabels(row){
   return {...(tags.size&&{tags:[...tags]}),...(kind&&{kind})};
 }
 
+// 目录来自本平台的首页。只向电视公开显示名和选择用的标识，不转发脚本、参数或站外地址。
+const groups=new Set(['channel','genre','topic','rank','setting','attraction','item']);
+const hongguoRanks=new Set(['rank_hot','rank_human','rank_comic','rank_ai']);
+const filterKeys=new Set(['background','topic','setting','gender','time','sort_type']);
+function categoryGroup(source,entry){
+  if(source==='hongguo'&&hongguoRanks.has(entry.id))return 'rank';
+  if(source==='yeguo'&&['rank','week','month'].includes(entry.id))return 'rank';
+  if(groups.has(entry.group))return entry.group;
+  // 七猫的 tag_id 和西饭的 categoryId@名称没有分组字段。
+  return source==='qimao'||source==='xifan'?'genre':'channel';
+}
+function displayText(value,limit){
+  if(typeof value!=='string')return '';
+  const clean=value.trim();
+  if(/[<>\\/\u0000-\u0008\u000b\u000c\u000e-\u001f]|(?:https?|file|data|javascript):|%(?:2f|3a)|\b(?:bearer|token|authorization|password|secret|cookie|pin|api[ -]?key)\b/i.test(clean))return '';
+  return clean.slice(0,limit);
+}
+function categoryId(source,value){
+  if(typeof value!=='string'||value.length>128||!displayText(value,128))return false;
+  return /^[\p{L}\p{N}][\p{L}\p{N}_.:-]*$/u.test(value)||
+    source==='xifan'&&/^\d+@[\p{L}\p{N}·+＋&＆（）()@ -]+$/u.test(value);
+}
+function shortFilters(list,adult){
+  const result=[];
+  if(!Array.isArray(list))return result;
+  for(const field of list){
+    const key=field?.key,name=displayText(field?.name,32);
+    if(!name||field.hidden||!filterKeys.has(key)||!Array.isArray(field.value)||result.some(g=>g.key===key))continue;
+    if(!adult&&isMature(field))continue;
+    const value=[];
+    for(const item of field.value.slice(0,128)){
+      const n=displayText(item?.n,40),v=item?.v;
+      if(!n||item.hidden||typeof v!=='string'||!/^(?:(?:cate_)?\d{1,16})?$/.test(v)||value.some(opt=>opt.v===v))continue;
+      if(!adult&&isMature({...item,name:n}))continue;
+      value.push({n,v});
+    }
+    if(value.some(opt=>opt.v))result.push({key,name,value});
+  }
+  return result;
+}
+function categoryFilters(raw,fields){
+  if(raw==null||raw==='')return {};
+  if(raw.length>2000)bad();
+  let input;
+  try{input=JSON.parse(raw);}catch{bad();}
+  if(!input||typeof input!=='object'||Array.isArray(input))bad();
+  const result={};
+  for(const [key,v] of Object.entries(input)){
+    const field=fields.find(g=>g.key===key);
+    if(!field||!field.value.some(option=>option.v===v))bad();
+    if(v)result[key]=v;
+  }
+  return result;
+}
+
 export function createTelevision(deps){
-  const {catalog,downloads,sources,family,offline,knownMature,users,now=Date.now}=deps;
+  const {db,catalog,downloads,sources,family,offline,knownMature,users,now=Date.now}=deps;
   const accounts=createTVAccounts(deps),progress=tvProgress(deps);
+  // 独立成员随电视账号级联删除。同步成员只操作创建者的网页收藏，不导入或复制两边的记录。
+  db.exec(`CREATE TABLE IF NOT EXISTS tv_favorites(
+    account INTEGER NOT NULL REFERENCES tv_accounts(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,series TEXT NOT NULL,title TEXT NOT NULL,cover TEXT NOT NULL,
+    stamp INTEGER NOT NULL,season INTEGER NOT NULL,total INTEGER NOT NULL,
+    PRIMARY KEY(account,source,series)) WITHOUT ROWID`);
+  const independent=db.prepare(`SELECT source,series AS id,title,cover,stamp AS at,season,total AS totalEpisodes
+    FROM tv_favorites WHERE account=? ORDER BY stamp DESC,source,series`);
+  const addIndependent=db.prepare(`INSERT INTO tv_favorites(account,source,series,title,cover,stamp,season,total)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(account,source,series) DO NOTHING`);
+  const removeIndependent=db.prepare('DELETE FROM tv_favorites WHERE account=? AND source=? AND series=?');
+  const canFavorite=a=>!!(num(a.account)&&num(a.owner)&&users?.listFavorites&&users?.addFavorite&&
+    users?.removeFavorite&&(!family||family.can?.(a.owner,'personal')));
   const assets=new Map(),details=new Map();
   const auth=token=>{
     if(tvToken(token))return accounts.authenticate(token);
@@ -50,7 +140,7 @@ export function createTelevision(deps){
     if(!source||!sources.get(source)||actor.platforms&&!actor.platforms.includes(source))return false;
     return !family?.limited(actor.owner)&&(!family?.platform||family.platform(actor.owner,source));
   }
-  // 电视是否同步进度只影响历史；片库始终属于创建者，不能拿电视的负数档案 ID 查归属。
+  // 观看记录和置顶按同步设置选择个人档案。片库归属始终用创建者，不能拿独立电视的负数 ID 查归属。
   const localAccess=a=>!family?.accountsRequired||!!offline&&family.localAccess(a.owner);
   const localScope=a=>!family?.accountsRequired?()=>true:
     localAccess(a)?family.localScope(a.owner):()=>false;
@@ -70,7 +160,7 @@ export function createTelevision(deps){
     const list=platforms.filter(s=>adult||!s.adult);
     const local=!!offline&&localAccess(actor);
     return {user:actor.id?{id:actor.id,username:actor.username}:null,permissions:{
-      platforms:list,local,sync:actor.account?actor.sync:!!actor.id,
+      platforms:list,local,sync:actor.account?actor.sync:!!actor.id,favorites:canFavorite(actor),
       localSources:!local?[]:limited?[...new Set((downloads?.shelfTasks?.()||[]).filter(t=>family.allowed(actor.owner,t)).map(t=>t.source))]:
         [...list.map(s=>s.id),...(actor.account||family?.accountsRequired&&!family.can(actor.owner,'admin')?[]:['archive','external'])],adult:!limited&&(!actor.account||platforms.some(s=>s.adult))}};
   }
@@ -101,29 +191,109 @@ export function createTelevision(deps){
     }
     return {url,playlist:isPlaylist(url),rewrite,adult:a.adult,source:a.source,id:a.id};
   }
+  function menu(s,home,adult){
+    if(home.source&&home.source!==s)deny();
+    const sections=new Map();
+    for(const entry of Array.isArray(home.classes)?home.classes:[]){
+      const id=entry?.id,name=displayText(entry?.name,60);
+      if(!categoryId(s,id)||entry.source&&entry.source!==s)continue;
+      const group=categoryGroup(s,entry),first=sections.get(id);
+      // 同一标识对应两种含义或含受限项时，电视不能可靠地区分。
+      if(!name||entry.hidden||!adult&&isMature(entry,sources)||
+        sections.has(id)&&(first?.name!==name||first?.group!==group))sections.set(id,null);
+      else sections.set(id,{id,name,group});
+    }
+    const classes=[...sections.values()].filter(Boolean).slice(0,512);
+    const ids=new Set(classes.map(row=>row.id));
+    // 红果只在「短剧」入口按完整条件查询。榜单和单选分类不接受任意附加参数。
+    const filters={};
+    if(s==='hongguo'&&ids.has('short')){
+      const fields=shortFilters(home.filters?.short,adult);
+      if(fields.length)filters.short=fields;
+    }
+    const homeTid=ids.has(home.homeTid)?home.homeTid:s==='hongguo'&&ids.has('short')?'short':'';
+    const recommendTid=ids.has(home.recommendTid)?home.recommendTid:'';
+    const supportsRecommend=typeof catalog.recommend==='function'&&(s==='hongguo'||!!recommendTid);
+    return {classes,filters,supportsRecommend,...(homeTid&&{homeTid}),...(recommendTid&&{recommendTid})};
+  }
+  function widePoster(actor,s,id,item,adult){
+    const photo=item.wide||item.fanart||item.coverWide||item.coverHUrl;
+    if(typeof photo!=='string'||photo===item.cover||photo===item.poster||photo.length>4096)return '';
+    const target=photo.startsWith('/api/media?')?localUrl(photo).searchParams.get('u'):photo;
+    if(!/^https?:\/\//i.test(target)||!URL.canParse(target))return '';
+    const image=new URL(target);
+    if(image.password||image.username)return '';
+    return ticket(actor,s,id,'/api/media?poster=1&u='+encodeURIComponent(image.href),'jpg',adult);
+  }
   function card(actor,s,it,adult){
     const id=String(it?.id??'');
-    if(!validId(id)||it.source&&it.source!==s||!visible(actor,s,id,it,adult)||!text(it.title))return;
+    if(!validId(id)||it.hidden||it.source&&it.source!==s||!visible(actor,s,id,it,adult)||!text(it.title))return;
     const image=it.cover||it.poster||'';
     const src=/^\/api\/(?:media|cover)\?/.test(image)?image:/^https?:\/\//i.test(image)?
       '/api/media?poster=1&u='+encodeURIComponent(image):'/api/cover?'+new URLSearchParams({source:s,id});
-    return {source:s,id,title:text(it.title),cover:ticket(actor,s,id,src,'jpg',adult),
+    const wide=widePoster(actor,s,id,it,adult);
+    return {source:s,id,title:text(it.title),cover:ticket(actor,s,id,src,'jpg',adult),...(wide&&{wide}),
       season:num(it.season),totalEpisodes:num(it.totalEpisodes)||num(it.total),adult:mature(s,id,it)};
   }
   async function browse(actor,url){
     const q=url.searchParams,s=q.get('source'),page=Number(q.get('page')||1),adult=q.get('adult')==='1';
-    if(!allowed(actor,s)||!adult&&mature(s,''))deny();
-    if(!num(page)||page>500)bad();
-    const term=url.pathname.endsWith('/search')?(q.get('q')||'').trim():null;
-    if(term!==null&&(!term||term.length>80))bad();
-    const result=term===null?await catalog.home(s,page):await catalog.searchTitles(s,term,page,{adult});
+    const mode=url.pathname.split('/').at(-1);
+    if(s==='__all'||!allowed(actor,s)||adult&&actor.account&&!actor.adult||!adult&&mature(s,''))deny();
+    if(!num(page)||page>500||mode!=='category'&&(q.has('extend')||q.has('tid')))bad();
+    let result,extra={},ranking=false;
+    if(mode==='home'){
+      result=await catalog.home(s,page);
+      extra=menu(s,result,adult);
+    }else if(mode==='search'){
+      const term=(q.get('q')||'').trim();
+      if(!term||term.length>80||q.getAll('extra').length>1||q.has('extra')&&!['0','1'].includes(q.get('extra')))bad();
+      // 第四参仅供网页标注订阅和下载，电视的分级及平台授权由下方 card 逐条核实。
+      result=await catalog.searchTitles(s,term,page,undefined,q.get('extra')==='1');
+      if(result.continueExtra===true)extra={continueExtra:true};
+    }else if(mode==='category'){
+      const tid=q.get('tid');
+      if(!categoryId(s,tid)||q.getAll('tid').length!==1||q.getAll('extend').length>1)bad();
+      const published=menu(s,await catalog.home(s,1),adult);
+      const category=published.classes.find(row=>row.id===tid);
+      if(!category)bad();
+      const fields=Object.hasOwn(published.filters,tid)?published.filters[tid]:[];
+      const extend=categoryFilters(q.get('extend'),fields);
+      result=await catalog.category(s,tid,page,extend);
+      if(result.tid!=null&&result.tid!==tid)bad();
+      extra={tid};
+      ranking=category.group==='rank';
+    }else if(mode==='recommend'){
+      if(typeof catalog.recommend!=='function')bad();
+      if(s!=='hongguo'){
+        const published=menu(s,await catalog.home(s,1),adult);
+        if(!published.supportsRecommend)bad();
+        extra={tid:published.recommendTid};
+      }
+      result=await catalog.recommend(page,s);
+      if(extra.tid&&result.tid!=null&&result.tid!==extra.tid)bad();
+    }else bad();
+    if(result.source&&result.source!==s)deny();
+    if((mode==='category'||mode==='recommend')&&result.page!=null&&Number(result.page)!==page)bad();
     const seen=new Set(),items=[];
-    for(const v of [...(Array.isArray(result.featured)?result.featured:[]),...(result.items||[])]){
+    // 单榜、分类和推荐各自保持原始顺序，首页主推不能插到榜首。
+    const featured=mode==='home'&&Array.isArray(result.featured)?result.featured:[];
+    for(const v of [...featured,...(result.items||[])]){
       if(items.length>=100)break;
       const c=card(actor,s,v,adult);
-      if(c&&!seen.has(c.id)){seen.add(c.id);items.push({...c,...displayLabels(v)});}
+      if(!c||seen.has(c.id))continue;
+      seen.add(c.id);
+      const desc=displayText(v.desc||v.description,360);
+      if(desc)c.desc=desc;
+      if(ranking||mode==='recommend'){
+        const bang=displayText(v.bang,60),heat=displayText(v.heat,32);
+        if(bang)c.bang=bang;
+        if((ranking||bang)&&num(v.rank))c.rank=v.rank;
+        if(heat)c.heat=heat;
+        if(Number.isFinite(v.score)&&v.score>0&&v.score<=10)c.score=v.score;
+      }
+      items.push({...c,...displayLabels(v)});
     }
-    return {items,hasMore:result.hasMore===true};
+    return {items,hasMore:result.hasMore===true,...extra};
   }
   async function directory(actor,s,id,adult,refresh=false){
     verify(actor,s,id,null,adult);
@@ -157,6 +327,73 @@ export function createTelevision(deps){
   }
   function taskAllowed(a,t,adult,scope=localScope(a)){
     return !!t&&live(t)&&scope(t.source,t.seriesId)&&visible(a,t.source,t.seriesId,t,adult)&&(adult||!isMature(t.libraryData,sources));
+  }
+  function favoriteState(a,target){
+    if(!canFavorite(a))deny();
+    const rows=a.sync?users.listFavorites(a.owner):independent.all(a.account);
+    const tasks=downloads?.shelfTasks?.()||[],ratings=displayRatings(tasks,knownMature,sources);
+    const scope=localScope(a),local=new Map();
+    const key=(source,id)=>JSON.stringify([source,id]);
+    const wanted=new Set((target?[target]:rows).map(r=>key(r.source,r.id)));
+    for(const t of tasks){
+      const k=key(t.source,t.seriesId);
+      if(!wanted.has(k)||local.has(k))continue;
+      if(t.hidden||t.removed||!taskAllowed(a,t,false,scope)||!text(t.title))continue;
+      if(!t.episodes?.some(ready)&&!(t.merged?.status==='done'&&t.merged.file&&t.merged.bytes>0))continue;
+      local.set(k,t);
+    }
+    const permitted=(s,id,row)=>favoriteKey(s,id)&&!row?.hidden&&!ratings.has(s+'|'+id)&&visible(a,s,id,row,false);
+    return {rows,permitted,task:(s,id)=>local.get(key(s,id))};
+  }
+  function favorites(a){
+    const {rows,permitted,task}=favoriteState(a),items=[];
+    for(const row of rows){
+      const {source:s,id}=row;
+      if(!permitted(s,id,row))continue;
+      const t=task(s,id),cover=favoriteCover(row.cover,s,id)||favoriteCover(t?.cover,s,id);
+      const item=card(a,s,{...row,cover,season:num(row.season)||t?.library?.season,
+        totalEpisodes:num(row.totalEpisodes)||t?.totalEpisodes},false);
+      if(!item)continue;
+      if(!cover)item.cover=localPoster(t);
+      items.push({...item,at:row.at});
+    }
+    return {items};
+  }
+  async function setFavorite(actor,b,current){
+    if(!canFavorite(actor))deny();
+    if(!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).length!==3||
+      !favoriteKey(b.source,b.id)||typeof b.favorite!=='boolean')bad();
+    const {source:s,id,favorite}=b,result={ok:true,favorite};
+    function state(a){
+      if(a.account!==actor.account||a.owner!==actor.owner||a.sync!==actor.sync)deny();
+      const view=favoriteState(a,b);
+      const prior=view.rows.find(row=>row.source===s&&row.id===id);
+      if(!view.permitted(s,id,prior)||prior&&!text(prior.title))deny();
+      return {prior,local:view.task(s,id),permitted:view.permitted};
+    }
+    const {prior,local}=state(actor);
+    if(!!prior===favorite)return result;
+    if(!favorite){
+      if(actor.sync)users.removeFavorite(actor.owner,s,id);
+      else removeIndependent.run(actor.account,s,id);
+      return result;
+    }
+    // 已获准的本地任务可独立提供素材。在线核验可能跨越撤权或网页收藏，写入前须重读。
+    let row;
+    if(local){
+      row={source:s,id,title:local.title,cover:local.cover,season:local.library?.season,totalEpisodes:local.totalEpisodes};
+    }else{
+      row=await catalog.detail(s,id,{metadataOnly:true,verifyIdentity:true});
+      const fresh=state(current());
+      if(fresh.prior)return result;
+      if(row?.source!==s||String(row.id)!==id||!fresh.permitted(s,id,row))deny();
+    }
+    const title=text(row.title),remarks=text(row.remarks);
+    if(!title)deny();
+    const cover=favoriteCover(row.cover||row.poster,s,id)||localPoster(local);
+    if(actor.sync)users.addFavorite(actor.owner,{source:s,id,title,cover,remarks});
+    else addIndependent.run(actor.account,s,id,title,cover,now(),num(row.season),num(row.totalEpisodes)||num(row.total));
+    return result;
   }
   function task(a,path){
     const m=disk.exec(path);if(!m)deny();
@@ -209,6 +446,7 @@ export function createTelevision(deps){
     const out={source,seriesId,seriesName:text(seriesName),title:text(title),season,total,ready,...displayLabels(t),
       addedAt,downloadedAt,contentUpdatedAt,adult,groupId,orderPending,orderWatch,orderChanged};
     for(const key of ['bytes','gaps'])if(Number.isSafeInteger(t[key])&&t[key]>=0)out[key]=t[key];
+    if(Number.isSafeInteger(t.pinnedAt)&&t.pinnedAt>0)out.pinnedAt=t.pinnedAt;
     if(t.triage?.kind==='wait')out.triage={kind:'wait'};
     if(['gap','disputed'].includes(t.facts?.reason))out.facts={reason:t.facts.reason};
     if(t.cover?.startsWith('/api/offline/poster/'))out.cover=t.cover;
@@ -227,5 +465,5 @@ export function createTelevision(deps){
     return {source,id,episodeId:episodeId&&/^[\w.:-]{1,160}$/.test(episodeId)?episodeId:'',epIdx,pos,dur,at,title:text(title),adult};
   }
   const minute=60000;
-  return {localAccess,localScope,localRecord,historyRecord,sample:data=>deps.playMetrics?.sample(data),accounts,auth,summary,asset,ticket,browse,play,directory,progress,context,task,taskAllowed,allowed,visible};
+  return {localAccess,localScope,localRecord,historyRecord,favorites,setFavorite,sample:data=>deps.playMetrics?.sample(data),accounts,auth,summary,asset,ticket,browse,play,directory,progress,context,task,taskAllowed,allowed,visible};
 }

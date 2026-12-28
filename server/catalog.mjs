@@ -226,11 +226,11 @@ function rememberPage(key, page, items) {
 // 统一翻页判定（内置源与 JS 源共用一套规则，禁止「本页条数 >= 24/20 就算还有下一页」的恒真启发式）：
 //   1) 空页一律结束（保留原有判定，避免不规范源一直返回 hasMore=true 造成无限滚动）；
 //   2) page >= MAX_PAGE 一律结束（硬上限）；
-//   3) 源明确声明 hasMore=false（JS 源自己的判断）：直接结束，不再猜；
+//   3) 源明确声明 hasMore=false：直接结束，不再猜；
 //   4) 源给了真实 pagecount：page < pagecount 才算有下一页；
-//   5) 源没给 pagecount：本页必须满页（达到该列表见过的最大页大小），且出现上一页没有的 id；
+//   5) 总页数未知时，必须出现上一页没有的 id。只有变长分页且明确有后页时才免除满页要求；
 //   6) 都判断不了就当作结束。
-function nextPage(items, current, pageCount, memory, explicitHasMore) {
+function nextPage(items, current, pageCount, memory, explicitHasMore, variableSize = false) {
   if (!items.length) return false;
   const page = Number(current) || 1;
   if (page >= MAX_PAGE) return false;
@@ -238,8 +238,8 @@ function nextPage(items, current, pageCount, memory, explicitHasMore) {
   const count = Number(pageCount) || 0;
   if (count > 0) return page < count;
   if (!memory) return false;
-  if (items.length < memory.size) return false;
-  if (!memory.prevIds || !memory.prevIds.size) return true; // 首页没有对照：满页就先给下一页，下一页再判重
+  if (items.length < memory.size && !(variableSize && explicitHasMore === true)) return false;
+  if (!memory.prevIds || !memory.prevIds.size) return true;
   for (const item of items) if (!memory.prevIds.has(String(item.id))) return true;
   return false;
 }
@@ -304,8 +304,9 @@ function createBuiltinSearch(provider) {
         source: "hongguo",
         items,
         page: Number(result.page) || page,
-        // 只透传源给的真实总页数（官网 totalPages），翻页判定统一交给 nextPage。
+        // 官网有真实总页数。App 的游标分页每页长度不固定，需要保留平台的后页标志。
         pageCount: Number(result.pageCount) || 0,
+        hasMore: result.channel === "app" ? result.hasMore : undefined,
         total: Number(result.total) || 0,
         channel: result.channel || "web",
       };
@@ -585,14 +586,7 @@ export function createCatalog({ provider, sources }) {
   function finalizeSearch(payload, keyword, pageNo, key) {
     const raw = Array.isArray(payload.items) ? payload.items : [];
     const current = Number(payload.page) || pageNo;
-    // 翻页判定用「原始条数」：过滤只决定这一页给什么，不改变源还有没有下一页。
-    const hasMore = nextPage(
-      raw,
-      current,
-      payload.pageCount,
-      rememberPage(key, current, raw),
-      payload.hasMore,
-    );
+    const hasMore = nextSearchPage(payload, current, raw, key);
     const base = {
       source: payload.source,
       page: current,
@@ -627,6 +621,12 @@ export function createCatalog({ provider, sources }) {
       fallbackReason: SEARCH_FALLBACK_REASON,
       note: "没有找到与「" + keyword + "」相关的内容，以下是该源返回的热门内容，可换个关键词再试。",
     };
+  }
+
+  function nextSearchPage(payload, current, raw, key) {
+    // 按过滤前的原始页判定。红果 App 可能首屏 6 条、次页 18 条，回翻时不能用次页长度截断首页。
+    return nextPage(raw, current, payload.pageCount, rememberPage(key, current, raw),
+      payload.hasMore, payload.channel === "app");
   }
 
   async function searchPage(entry, kw, pageNo) {
@@ -707,7 +707,7 @@ export function createCatalog({ provider, sources }) {
     }
     const raw = payload.items, current = Number(payload.page) || page;
     const key = "title:" + entry.id + ":" + term;
-    const more = nextPage(raw, current, payload.pageCount, rememberPage(key, current, raw), payload.hasMore);
+    const more = nextSearchPage(payload, current, raw, key);
     result.items = [...rows.values()].map(item => ({...item,...flags?.(entry.id, item.id)})).sort(TitleSearch.compare);
     result.total = result.items.filter(i => i.match.kind === "main").length;
     // 明确有后页时允许越过被过滤的空页。没有分页证据时不循环拉取推荐池。
@@ -731,9 +731,9 @@ export function createCatalog({ provider, sources }) {
     if (local) {
       const entry = entryOf("hongguo");
       if (entry.id !== "hongguo" || entry.type !== "builtin" || !entry.builtin) return null;
-      return seasonResult(id, fresh);
+      return (await seasonResult(id, fresh)).rows;
     }
-    return (await seasonResult(id)) || [];
+    return (await seasonResult(id)).rows || [];
   }
 
   function normalizeSeason(id,row) {
@@ -768,14 +768,21 @@ export function createCatalog({ provider, sources }) {
   }
 
   async function seasonResult(id, fresh = false) {
-    if (typeof provider.seriesSeasons !== "function") return null;
+    if (typeof provider.seriesSeasons !== "function") return { rows:null };
     try {
-      const rows = await withTimeout(provider.seriesSeasons(id, { fresh }), 4000, "季表查询超时");
-      return (Array.isArray(rows) ? rows : [])
+      const result = await withTimeout(provider.seriesSeasons(id, { fresh, evidence:true }), 4000, "季表查询超时");
+      const raw = Array.isArray(result) ? result : result?.value;
+      if (!Array.isArray(raw) || result?.rejected) return { rows:null };
+      const rows = raw
         .map(row=>normalizeSeason(id,row))
         .filter((row) => row.id && row.season > 0);
+      // 只有官方明确未提供视频季表才可预先追季。不能把拒绝、坏行或普通空数组当作凭据。
+      const valid=rows.length===raw.length && (Array.isArray(result) ||
+        ((!result.noSeasonTable || !raw.length) && raw.every(row=>typeof row.playable==="boolean" &&
+          Number.isSafeInteger(row.vod_episodes) && row.vod_episodes>=0)));
+      return { rows, valid, noSeasonTable:!raw.length && result.noSeasonTable===true };
     } catch (error) {
-      if (error?.message === "SERIES_REJECTED") return [];
+      if (error?.message === "SERIES_REJECTED") return { rows:null };
       console.warn(
         JSON.stringify({
           event: "detail_seasons_failed",
@@ -783,7 +790,7 @@ export function createCatalog({ provider, sources }) {
           message: String((error && error.message) || error).slice(0, 200),
         })
       );
-      return null;
+      return { rows:null };
     }
   }
 
@@ -889,8 +896,9 @@ export function createCatalog({ provider, sources }) {
       // 上游对 "__nope__" 这类值回 500，最终变成 502 + axios 英文（review D1/S3）。
       if (!/^\d{1,30}$/.test(String(id))) throw fail("BAD_INPUT", "剧集 id 无效");
       // 季表与详情并行拉取（季表走独立签名接口，串行会让详情多等 200–400ms）；
-      // 内部吞掉所有错误并返回空数组，所以详情失败时也不会留下未处理的 rejection。
-      const seasonsTask = seasonResult(String(id), freshSeason);
+      // 详情和季选择器共用一次查询。详情提供程序仍接收原来的数组或 null。
+      const evidence = seasonResult(String(id), freshSeason);
+      const seasonsTask = evidence.then(result=>result.rows);
       let data;
       try {
         data = await withTimeout(provider.detail(String(id), { seasonsTask, freshSeason }), 30000, "详情加载超时");
@@ -910,7 +918,7 @@ export function createCatalog({ provider, sources }) {
         id: String(ep.id),
         name: ep.title || "第 " + (index + 1) + " 集",
       }));
-      const seasonRows = await seasonsTask;
+      const { rows:seasonRows, valid, noSeasonTable } = await evidence;
       const advertised = seasonRows?.find(row => row.current)?.episodes;
       const verified = completion(data.completionBadge ?? data.badge, data.completionTotal, episodes);
       // 官方季表和详情都须核对，不能将暂时未开放的分集当作已经下载齐全。
@@ -978,7 +986,8 @@ export function createCatalog({ provider, sources }) {
         lines: episodes.length ? [{ flag: "hg", name: "红果（服务端解密）", episodes }] : [],
         episodes,
         seasons: seasonRows || [],
-        seasonLookupOk: seasonRows !== null,
+        seasonLookupOk: seasonRows !== null && valid !== false,
+        ...(noSeasonTable && entry.id==="hongguo" && entry.builtin && String(data.id)===String(id) && {noSeasonTable:true}),
         builtin: true,
         finished: finishedOf(data.badge),
         ...verified,

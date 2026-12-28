@@ -1,6 +1,6 @@
 // 月历是已核实排期和增量的只读投影。追更检查只在原流程成功后补充观察记录。
 import calendar from '../web/season-calendar.js';
-import {trackReleases,weakerDate} from './release-changes.mjs';
+import {calendarChange,keepChange,trackReleases,weakerDate} from './release-changes.mjs';
 import {seasonTag} from './library.mjs';
 import {seasonTable} from './subscriptions.mjs';
 import {isOfficialReservation} from './season-calendar.mjs';
@@ -9,6 +9,15 @@ const k=(source,id)=>JSON.stringify([source,id]);
 const cnDate=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
 const count=n=>Number.isSafeInteger(n)&&n>0;
 const parse=s=>{try{return JSON.parse(s);}catch{return null;}};
+// 只有已核实季表的跨季首次发现记录能给「已上线」落日。不能用预约、轮询或入库时间补日期。
+function firstPlayable(row,source,id,season,today){
+  const date=row.detected;
+  if(source!=='hongguo'||row.available!==true||!count(season)||row.season===season||
+      typeof row.id!=='string'||!/^[1-9]\d{0,29}$/.test(row.id)||row.id===id||
+      typeof date!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(date)||date>today)return '';
+  const stamp=Date.parse(date+'T00:00:00Z');
+  return Number.isFinite(stamp)&&new Date(stamp).toISOString().slice(0,10)===date?date:'';
+}
 export function createFollowCalendar({db,now=Date.now,log=console.warn}){
   db.exec(`
     CREATE TABLE IF NOT EXISTS follow_calendar_log (
@@ -90,7 +99,9 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
               if(weakerDate(prior.releaseText,candidate.releaseText)){
                 candidate.releaseText=prior.releaseText;
                 candidate.stale=true;
-              }else trackReleases([prior],[candidate]);
+              }
+              // 时间暂缺时仍保存上次比较依据，待复核期间不展示变动。
+              if(same)trackReleases([prior],[candidate],time,info.seasonsAt);
             }
             next.push(candidate);
           }else if(released){
@@ -98,7 +109,7 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
             next.push({...base,available:true,detected:prior?.detected||(firstRelease?date:'')});
           }else if(base.reserved&&prior?.releaseText){
             // 同一预约短暂变成不可播，只保留上次排期，不能据此认定已上线。
-            next.push({...base,releaseText:prior.releaseText,stale:true});
+            next.push({...prior,...base,stale:true});
           }
         }
         info.next=next;
@@ -112,6 +123,7 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
   }
   function list({uid,subscriptionUid,follows,subscriptions,local,owned=new Set(),permit,rated,adult}){
     const catalog=new Map(),items=[],plans=new Map(),seen=new Set();
+    const today=now(),todayCN=cnDate(today);
     const premiered=new Set();
     const known=(source,id)=>owned.has(k(source,id))||premiered.has(k(source,id));
     function add(item){
@@ -139,11 +151,13 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
         const pair=k(source,candidate.id);
         const at=info.seasonsAt||snapshot.updated;
         const previous=plans.get(pair);
-        const next={key,at,row:candidate};
+        const next={key,at,row:{...candidate,detected:firstPlayable(candidate,source,id,info.season,todayCN),
+          comparedAt:candidate.comparedAt??info.seasonsAt}};
         // 不同锚点读取时间不一致时，旧预约晚返回也不能覆盖已上线的同一季。
         const preferKnown=previous&&previous.row.season===candidate.season&&!!previous.row.available!==!!candidate.available;
         const [newer,older]=(preferKnown?previous.row.available:previous&&previous.at>at)?[previous,next]:[next,previous];
         if(older){
+          newer.row=keepChange(newer.row,older.row);
           // 同一目标可能由多季分别发现。新锚点第一次看到已上线时没有发现日期，
           // 不能冲掉另一锚点已有的上线记录，也不能降低已确认的分级。
           if(older.row.adult)newer.row.adult=true;
@@ -176,8 +190,10 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
         const parsed=seasonTag(target||book.title);
         base.title=target&&(!parsed.season||parsed.season===row.season)?target:parsed.title;
       }
-      if(row.available&&row.detected){
-        add({...base,local:owned.has(k(book.source,row.id)),kind:'detected',season:row.season,date:row.detected,targetId:row.id,epCount:undefined,adult:!!(base.adult||mature)});
+      if(!book.localSchedule&&row.available&&row.detected){
+        add({...base,local:owned.has(k(book.source,row.id)),kind:'released',dateBasis:'firstPlayable',
+          season:row.season,date:row.detected,targetId:row.id,epCount:undefined,adult:!!(base.adult||mature),
+          ...(row.queued&&{queued:true})});
         return;
       }
 
@@ -185,13 +201,10 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
         base.local=true;
         base.otherSeason=(book.localSchedule?book.localSeason:book.season)>=row.season?'other':'previous';
       }
-      const stamp=calendar.parseDate(row.releaseText);
       // 和本地排期一致，官网不带年时只在已界定的近期窗口定位，不改写原始日期文案。
-      const date=stamp?.day?calendar.agenda([{upcoming:[row]}],now())[0]?.date:'';
-      // 只保留有两次可比较排期作证的延期。首见预约、失效记录及未注明年份的跨年变更不作推断。
-      const change=!row.available&&!row.stale&&!row.verifying&&row.change==='delayed'&&
-        stamp&&calendar.parseDate(row.previousText)&&{change:row.change,previousText:row.previousText};
-      add({...base,kind:row.available?'released':'expected',season:row.season,date:date||undefined,...change,
+      const [current]=calendar.agenda([{upcoming:[row]}],today);
+      const {date,stamp}=current,change=calendarChange(row,current,today);
+      add({...base,kind:row.available?'released':'expected',season:row.season,date:row.available?undefined:date||undefined,...change,
         releaseText:row.releaseText,...(date&&!stamp.year&&{yearUnspecified:true}),stale:!!(row.stale||row.verifying),queued:!!row.queued,epCount:undefined,adult:!!(base.adult||mature)});
     }
     for(const book of local||[]){
@@ -211,15 +224,17 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
         if(remote&&remote.row.season!==row.season)continue;
         if(!adult&&(row.adult||remote?.row.adult))continue;
         if(remote?.row.available&&remote.row.detected){
-          plan(catalog.get(remote.key),remote.row);
+          plan(catalog.get(remote.key),{...remote.row,queued:row.queued});
           continue;
         }
         if(remote?.row.available&&!row.available)continue;
-        let latest=row;
+        const localRow={...row,comparedAt:row.comparedAt??book.calendarStatus?.lastSuccessAt};
+        let latest=localRow;
         if(!row.available&&remote&&!remote.row.stale&&(row.stale||remote.at>book.calendarStatus?.lastSuccessAt)){
           latest=weakerDate(row.releaseText,remote.row.releaseText)?{...row,stale:true}:remote.row;
         }
-        plan({...localParent,localSchedule:true},{...latest,queued:row.queued,adult:row.adult||remote?.row.adult});
+        const schedule=keepChange(latest,latest===localRow?remote?.row:localRow);
+        plan({...localParent,localSchedule:true},{...schedule,queued:row.queued,adult:row.adult||remote?.row.adult});
       }
     }
     for(const [slot,{key,row}]of plans){

@@ -6,6 +6,7 @@
   const today=()=>iso(Date.now()+8*3600000);
   const pad=n=>String(n).padStart(2,'0');
   const labels={released:'已上线',detected:'发现更新',expected:'预计上线'};
+  const moves={earlier:'提前',delayed:'延后',changed:'日期调整'};
   const filters=[['week','未来 7 天'],['month','未来 30 天'],['monthOnly','仅月份'],
     ['unknown','未公布'],['delayed','已延期'],['review','待复核']];
   const count=n=>Number.isSafeInteger(n)&&n>0?n:0;
@@ -34,6 +35,18 @@
     return el;
   }
   const dayLabel=date=>Number(date.slice(5,7))+'月'+Number(date.slice(-2))+'日';
+  const moved=item=>item.kind==='expected'&&!item.stale&&Object.hasOwn(moves,item.change)&&
+    typeof item.previousText==='string'&&typeof item.releaseText==='string'&&
+    item.previousText&&item.releaseText&&item.previousText!==item.releaseText;
+  function moveLine(item){
+    const days=Math.abs(item.shiftDays);
+    const label=moves[item.change]+(Number.isSafeInteger(days)&&days?' '+days+' 天':'');
+    const date=text=>text.replace(/^预计|上线$/g,'');
+    const delta=node('b','fc-'+item.change,node('i','fc-dot'),label);
+    const dates=node('span','fc-dates',node('span','',date(item.previousText)),' → ',node('span','',date(item.releaseText)));
+    dates.title=item.previousText+' → '+item.releaseText;
+    return node('span','fc-status fc-move',delta,dates,item.queued?'已加入下载队列':'');
+  }
   function collect(follows,seasons,items,visible){
     const catalog=new Map(),days=new Map(),unscheduled=[],seen=new Map(),targets=new Set();
     for(const it of follows)if(visible(it))catalog.set(key(it),{...it,follow:it,followed:true});
@@ -85,15 +98,19 @@
       if(!visible(item)||!catalog.get(from)?.follow||targets.has(key(item)))continue;
       add({...item,id:item.fromId,targetId:item.id,kind:'detected',followed:true,date:''});
     }
-    return {catalog:[...catalog.values()],days,unscheduled};
+    // 改期来自原有已授权、去重的预约，跨月展示，不能往月历多放一条旧日期。
+    const changes=[...days.keys()].sort().flatMap(date=>days.get(date)).concat(unscheduled).filter(moved);
+    return {catalog:[...catalog.values()],days,unscheduled,changes};
   }
 
   window.createFollowCalendar=function({$,api,owner,login,adult,isAdult,allowed,sourceLabel,makeCover,makeIcon,open,openLocal,remove}){
     const root=$('followList'),modal=$('followModal');
+    const compact=matchMedia('(max-width:748px)');
     let view=null,version=0;
     const visible=item=>!!item?.source&&!!item.id&&allowed(item)&&(adult()||!isAdult(item));
     const active=v=>v===view&&v.user===owner()&&v.auth===login()&&v.adult===adult()&&
       !modal.classList.contains('hidden');
+    compact.addEventListener('change',()=>{if(view&&active(view))view.fitTabs?.();});
     function reset(){
       version++;
       view=null;
@@ -111,12 +128,15 @@
       const undated=!dayOf(item);
       const mark=all?'':kind==='expected'&&undated?'日期待定':
         kind==='expected'&&item.yearUnspecified&&item.releaseText?item.releaseText:labels[kind]||'日期待定';
-      const change=item.change==='delayed'&&item.previousText&&!item.stale&&
-        item.previousText+' → '+item.releaseText;
+      const change=moved(item)&&(mark===item.releaseText?'原定'+item.previousText.slice(2):
+        item.previousText+' → '+item.releaseText);
       const extra=all?[]:[added?'新增 '+added+' 集':'',item.stale||v.range==='review'?'待复核':'',
         item.queued?'已加入下载队列':'',change||undated&&item.releaseText!==mark&&item.releaseText];
-      if(mark){
+      if(v.tab==='changes')info.append(moveLine(item));
+      else if(mark){
         const line=node('span','fc-status',node('b','fc-'+kind,node('i','fc-dot'),mark));
+        if(kind==='released'&&!undated&&item.dateBasis==='firstPlayable')
+          line.append(node('span','','首次发现可播（北京时间）'),node('span','','非官方首播时间'));
         if(extra.some(Boolean))line.append(extra.filter(Boolean).join(' · '));
         info.append(line);
       }
@@ -150,7 +170,7 @@
     }
     function draw(v,focus){
       if(!active(v))return;
-      const {days,catalog,unscheduled}=v.data;
+      const {days,catalog,unscheduled,changes}=v.data;
       const month=v.month,[year,m]=month.split('-').map(Number),now=today();
       const dates=[...days.keys()].filter(k=>k.startsWith(month+'-')).sort();
       const monthly=dates.reduce((sum,k)=>sum+days.get(k).length,0);
@@ -207,7 +227,7 @@
       const navs=node('div','fc-tabs');
       navs.setAttribute('role','group');navs.setAttribute('aria-label','提醒范围');
       for(const [tab,label,n]of [['month',v.day?'当天更新':'本月更新',v.day?days.get(v.day)?.length||0:monthly],
-        ['unknown','日期待定',unscheduled.length],['all','全部',catalog.length]]){
+        ['unknown','日期待定',unscheduled.length],['changes','日期变动',changes.length],['all','全部',catalog.length]]){
         const b=control(tab,'fc-tab',label+' '+n,()=>{v.tab=tab;v.day='';v.range='';},label,node('small','',String(n)));
         b.setAttribute('aria-pressed',String(v.tab===tab));
         navs.append(b);
@@ -216,16 +236,39 @@
       select.setAttribute('aria-label','筛选排期');
       select.add(new Option('按月查看',''));
       for(const [value,name]of filters)select.add(new Option(name,value));
-      select.value=v.range||'';
       select.onchange=()=>{
         if(!active(v))return;
-        choose('');v.range=select.value;
-        if(v.range)v.tab='range';
+        choose('');
+        if(select.value==='all')v.tab='all';
+        else if(select.value){v.tab='range';v.range=select.value;}
         draw(v,'range');
       };
       buttons.set('range',select);
-      navs.append(node('label','fc-filter'+(v.range?' fc-active':''),makeIcon('sliders-horizontal'),select));
+      const filter=node('label','fc-filter',makeIcon('sliders-horizontal'),select);
+      navs.append(filter);
       const list=node('div','fc-list');
+      // 窄屏把清单收进原有筛选菜单。旋转时只移交入口和焦点，保留同一份已授权清单。
+      const allTab=buttons.get('all'),option=new Option('追剧清单','all');
+      const heading=v.tab==='all'&&node('h4','fc-date fc-range','追剧清单 · '+catalog.length+' 项',
+        control('clear','fc-clear','清除筛选',()=>choose(''),'清除筛选'));
+      v.fitTabs=()=>{
+        const narrow=compact.matches,showList=narrow&&v.tab==='all';
+        const focused=document.activeElement;
+        if(narrow){
+          allTab.remove();select.add(option);
+          if(heading)list.prepend(heading);
+          if(focused===allTab)(showList?select:buttons.get(v.tab)).focus({preventScroll:true});
+        }else{
+          option.remove();navs.insertBefore(allTab,filter);
+          if(heading){
+            heading.remove();
+            if(focused===select||heading.contains(focused))allTab.focus({preventScroll:true});
+          }
+        }
+        select.value=showList?'all':v.range||'';
+        filter.classList.toggle('fc-active',!!v.range||showList);
+      };
+      v.fitTabs();
       if(v.error)list.append(node('p','fc-notice','更新日历暂时无法读取，请稍后再试。'));
       // 页面只筛选本次请求已授权的排期。以服务端已定位的日期为准，月级预约不补日号。
       let visibleDays=days,waiting=[];
@@ -278,12 +321,13 @@
         for(const item of waiting)list.append(entry(v,item,false));
         if(!v.range&&!dates.length&&!v.day)list.append(node('p','fc-empty','这个月还没有更新记录'));
       }else{
-        const all=v.tab==='all',items=all?catalog:unscheduled;
-        if(!items.length)list.append(node('p','fc-empty',all?'还没有追剧或订阅':'没有日期待定的提醒'));
+        const all=v.tab==='all',items=all?catalog:v.tab==='changes'?changes:unscheduled;
+        if(!items.length&&!v.error)list.append(node('p','fc-empty',all?'还没有追剧或订阅':
+          v.tab==='changes'?'暂无预计上线日期变动':'没有日期待定的提醒'));
         for(const item of items)list.append(entry(v,item,all));
       }
       root.replaceChildren(left,node('section','fc-agenda',navs,list));
-      if(focus==='range'&&getComputedStyle(root).display==='block'){
+      if((focus==='range'||focus==='changes'||focus==='unknown'||focus==='all')&&getComputedStyle(root).display==='block'){
         // 手机日历和清单共用滚动区。深滚后切换筛选，让新列表首行对齐固定栏。
         const top=list.getBoundingClientRect().top-navs.getBoundingClientRect().bottom;
         if(top<0)root.scrollTop+=top;
@@ -295,7 +339,7 @@
         const overflow=buttons.get(v.day).getBoundingClientRect().bottom-left.getBoundingClientRect().bottom;
         if(overflow>0)left.scrollTop+=overflow+2;
       }
-      if((v.day||focus==='range')&&focused&&getComputedStyle(root).display==='block'){
+      if((v.day||focus==='range'||focus==='changes')&&focused&&getComputedStyle(root).display==='block'){
         const visibleHeight=root.getBoundingClientRect().bottom-list.getBoundingClientRect().top;
         if(visibleHeight<100)root.scrollTop+=Math.min(list.offsetHeight,148)-visibleHeight;
       }
@@ -316,7 +360,7 @@
       v.error=!Array.isArray(result?.items);
       v.data=collect(follows,seasons,v.error?[]:result.items,visible);
       if(!v.tab)v.tab=[...v.data.days.keys()].some(day=>day.startsWith(v.month))?'month':
-        v.data.unscheduled.length?'unknown':'all';
+        v.data.unscheduled.length?'unknown':compact.matches&&v.data.changes.length?'changes':'all';
       v.loading=false;
       root.removeAttribute('aria-busy');
       draw(v);

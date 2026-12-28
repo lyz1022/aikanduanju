@@ -30,14 +30,16 @@ test("缺集、重复集、非连续集、矛盾状态均不允许完结合并",
   assert.equal((await catalogFor(tags).detail("qimao", "123")).subscriptionComplete, false);
 });
 
-test("红果合成徽标不触发合并，官方单季响应可作为新季基准", async () => {
+test("红果合成徽标不触发合并，季表接口拒绝不能作为官方明确空表", async () => {
   const c = createCatalog({sources:{get:id=>({id,type:"builtin"})}, provider:{
     detail:async()=>({badge:"全2集",completionBadge:"",title:"样本",episodes:[{id:"11"},{id:"12"}]}),
     seriesSeasons:async()=>{throw Error("SERIES_REJECTED");},
   }});
   const row = await c.detail("hongguo","123");
   assert.equal(row.subscriptionComplete,false);
-  assert.equal(row.seasonLookupOk,true);
+  assert.equal(row.seasonLookupOk,false);
+  assert.equal(row.noSeasonTable,undefined);
+  assert.deepEqual(row.seasons,[]);
 });
 
 import { createServer } from "../http.mjs";

@@ -5,6 +5,7 @@ import {subscriptionActiveSQL} from './season-policy.mjs';
 import {createInbox,evidenceKey} from './inbox.mjs';
 import {displayRatings} from './display-ratings.mjs';
 import {isMature} from './recommend-pool.mjs';
+import {existingParent} from './storage-budget.mjs';
 
 const schedule=new Set(['reservation','date','released']);
 const key=(source,id)=>JSON.stringify([source,id]);
@@ -27,9 +28,11 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
     const tasks=downloads.shelfTasks();
     actor.marked=displayRatings(tasks,knownMature,sources);
     actor.byKey=new Map();
+    actor.byTask=new Map();
     actor.localScope=localScope?.(actor.uid);
     for(const t of tasks){
       if(actor.localScope&&!actor.localScope(t.source,t.seriesId))continue;
+      actor.byTask.set(t.id,t);
       const k=key(t.source,t.seriesId);
       if(!actor.byKey.has(k))actor.byKey.set(k,[]);
       actor.byKey.get(k).push(t);
@@ -37,7 +40,16 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
   }
   function resolve(actor,e){
     if(!allowed(actor.uid,e))return;
-    if(e.kind==='storage')return {allowed:true,valid:true,target:{kind:e.reason==='backup'?'backups':'storage'}};
+    if(e.kind==='storage'){
+      const info={allowed:true,valid:true,target:{kind:e.reason==='backup'?'backups':'storage'}};
+      // 存储状态属于全站。剧名、季、集只在管理员本人的片库内按当前权限解析。
+      if(!e.taskId||e.reason!=='space')return info;
+      snapshot(actor);
+      const item=actor.byTask.get(e.taskId);
+      if(!item||item.hidden||!allowed(actor.uid,item)||!actor.adult&&actor.marked.rated(item)?.adult)return info;
+      const ep=e.episodeKey&&item.episodes?.find((ep,i)=>ep.epId&&(ep.index??i)===e.index&&evidenceKey(ep.epId)===e.episodeKey);
+      return {...info,title:item.title,season:item.library?.season,episode:ep?.displayNumber??ep?.number};
+    }
     const entry=sources?.get?.(e.source);
     if(e.kind==='source'){
       const adult=isMature({source:e.source},sources);
@@ -153,47 +165,97 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
       if(events.length<500)break;
     }
   }
+  // 媒体库按卷去重。转码只有一个全局暂存根，和媒体库同卷也必须能区分两种用途。
+  // tmpfs 的设备号可能随容器重建改变，仅复核当前暂存根，不依赖旧容器的设备号。
+  const slot=(dev,stage)=>stage?'stage':dev;
+  const device=dir=>stat(dir,{bigint:true}).then(st=>st.isDirectory()?String(st.dev):null,()=>null);
+  function location(task,stage){
+    const dir=downloads.spaceLocation?.(task,stage)||task.dir;
+    return stage?existingParent(dir).catch(()=>null):dir;
+  }
+  function loadPaused(previous,byId){
+    paused.clear();
+    if(!previous)return;
+    for(const [dev,state] of JSON.parse(previous)){
+      if(state.stage&&dev!=='stage'){
+        // 旧版暂存阈值含媒体库预留。只对仍有同笔阻塞凭据的任务重算。
+        const task=byId.get(state.task);
+        const floor=task?.spaceIssue?.stage&&task.spaceIssue.required===state.required?
+          downloads.spaceRequirement?.(task,true):null;
+        if(Number.isFinite(floor))state.required=floor;
+        else state.legacy=true;
+      }
+      paused.set(slot(dev,state.stage),state);
+    }
+  }
   // 只有从空间暂停恢复到足够预留才报恢复。手动取消和路径不可读都不能推断为恢复。
   async function capacity(){
     const tasks=downloads.shelfTasks();
     const byId=new Map(tasks.map(t=>[t.id,t]));
     const blocked=new Set();
     const previous=inbox.position(activeVolumes);
-    paused.clear();
-    if(previous)for(const [dev,entry] of JSON.parse(previous))paused.set(dev,entry);
+    loadPaused(previous,byId);
     for(const t of tasks){
       if(t.status!=='paused'||!t.error?.includes('空间不足')||!t.dir)continue;
-      const dir=downloads.spaceLocation?.(t)||t.dir;
-      const dev=await stat(dir,{bigint:true}).then(st=>String(st.dev),()=>null);
+      const issue=t.spaceIssue,stage=issue?.stage===true;
+      const dir=await location(t,stage);
+      if(!dir||closed)continue;
+      const dev=await device(dir);
       if(!dev||closed)continue;
-      blocked.add(dev);
-      const required=downloads.spaceRequirement?.(t);
-      const state=paused.get(dev)||{incident:randomUUID(),required:0,silent:previous===undefined};
+      const id=slot(dev,stage);
+      blocked.add(id);
+      const required=Number.isSafeInteger(issue?.reserveBytes)&&Number.isSafeInteger(issue?.required)?
+        issue.required:downloads.spaceRequirement?.(t,stage);
+      const state=paused.get(id)||{incident:randomUUID(),required:0,silent:previous===undefined};
       state.task=t.id;
-      state.stage=t.spaceIssue?.stage===true;
+      state.stage=stage;
       state.required=Math.max(state.required,Number.isFinite(required)?required:0);
-      if(state.silent)paused.set(dev,state);
-      if(!paused.has(dev)){
+      const ep=t.episodes?.find((ep,i)=>(ep.index??i)===issue?.index);
+      if(issue?.writeFailure)state.writeFailed={task:t.id,episode:ep?.epId&&evidenceKey(ep.epId)};
+      if(state.silent)paused.set(id,state);
+      if(!paused.has(id)){
         inbox.atomic(()=>{
-          inbox.record({kind:'storage',incident:state.incident,version:state.incident,sequence:now(),origin:dev,reason:'space'});
-          inbox.checkpoint(activeVolumes,JSON.stringify([...paused,[dev,state]]));
+          inbox.record({kind:'storage',incident:state.incident,version:state.incident,sequence:now(),origin:id,reason:'space',
+            taskId:t.id,change:stage?'stage':'media',index:issue?.index,epId:ep?.epId,
+            freeBytes:issue?.freeBytes,requiredBytes:required,writeFailure:issue?.writeFailure});
+          inbox.checkpoint(activeVolumes,JSON.stringify([...paused,[id,state]]));
         });
-        paused.set(dev,state);
+        paused.set(id,state);
       }
     }
-    for(const [dev,{task,stage,incident,required,silent}] of paused){
+    for(const [id,{task,stage,incident,required,silent,legacy,writeFailed}] of paused){
       const t=byId.get(task);
-      if(!t?.dir||blocked.has(dev))continue;
-      const dir=downloads.spaceLocation?.(t,stage)||t.dir;
-      if(await stat(dir,{bigint:true}).then(st=>String(st.dev),()=>null)!==dev)continue;
-      const disk=await statfs(dir).catch(()=>null);
-      const floor=downloads.spaceRequirement?.(t);
-      if(!disk||!Number.isFinite(floor)||disk.bavail*disk.bsize<=Math.max(floor,required)||closed)continue;
+      if(blocked.has(id))continue;
+      if(!t||t.status==='canceled'){paused.delete(id);continue;}
+      if(!t.dir)continue;
+      // 实际写入受配额限制时，statfs 即使一直显示大量余量也无法证明写入已恢复。
+      if(writeFailed){
+        const original=byId.get(writeFailed.task);
+        const written=writeFailed.episode&&original?.episodes?.some(ep=>ep.epId&&ep.status==='done'&&
+          ep.bytes>0&&evidenceKey(ep.epId)===writeFailed.episode);
+        if(!written){
+          if(!original||['canceled','failed','done'].includes(original.status))paused.delete(id);
+          continue;
+        }
+      }
+      const dir=await location(t,stage);
+      if(!dir||closed)continue;
+      const dev=await device(dir);
+      if(!dev||slot(dev,stage)!==id||closed)continue;
+      const floor=downloads.spaceRequirement?.(t,stage);
+      if(!Number.isFinite(floor))continue;
+      // 暂存根容量可变。实测时用原需求作下限，由下载器按当前卷再算预留。
+      const minimum=stage&&downloads.spaceAvailable?0:floor;
+      const need=legacy&&t.status==='done'?minimum:Math.max(minimum,required);
+      const ready=downloads.spaceAvailable?await downloads.spaceAvailable(t,stage,need):
+        await statfs(dir).then(d=>d.bavail*d.bsize>need,()=>false);
+      if(!ready||closed)continue;
       inbox.atomic(()=>{
-        if(!silent)inbox.record({kind:'storage',incident,version:incident,sequence:now(),origin:dev,reason:'space',recovered:true});
-        inbox.checkpoint(activeVolumes,JSON.stringify([...paused].filter(([id])=>id!==dev)));
+        if(!silent)inbox.record({kind:'storage',incident,version:incident,sequence:now(),origin:id,reason:'space',
+          change:stage?'stage':'media',recovered:true});
+        inbox.checkpoint(activeVolumes,JSON.stringify([...paused].filter(([key])=>key!==id)));
       });
-      paused.delete(dev);
+      paused.delete(id);
     }
     if(!closed&&previous!==JSON.stringify([...paused]))inbox.checkpoint(activeVolumes,JSON.stringify([...paused]));
   }
@@ -206,7 +268,16 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
   }
   function start(){
     if(timer||closed)return;
-    try{ingestSources();}catch{failed();}
+    try{
+      ingestSources();
+      // 等待队列一旦启动就会清掉 spaceIssue。先用原记录匹配旧点位。
+      const previous=inbox.position(activeVolumes);
+      if(previous&&previous!=='[]'){
+        loadPaused(previous,new Map(downloads.shelfTasks().map(t=>[t.id,t])));
+        const saved=JSON.stringify([...paused]);
+        if(saved!==previous)inbox.checkpoint(activeVolumes,saved);
+      }
+    }catch{failed();}
     off=health?.onEvent(()=>{try{ingestSources();}catch{failed();}});
     timer=setInterval(()=>flush().catch(failed),30000);
     timer.unref?.();

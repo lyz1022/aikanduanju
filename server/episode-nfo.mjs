@@ -5,11 +5,12 @@ import {constants} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 import {fail} from './errors.mjs';
-import {checkPath,episodeFile,matchesFile,seasonDir} from './library.mjs';
+import {checkPath,episodeFile,seasonDir} from './library.mjs';
 import {nfoText} from './library-metadata.mjs';
 import {readAuditArchive} from './season-archive.mjs';
 import {episodeNumber} from './episode-gaps.mjs';
 import {openRegular} from './offline-inspect.mjs';
+import {videoVersion} from './video-link.mjs';
 import {isMature} from './recommend-pool.mjs';
 import {displayFields} from './field-values.mjs';
 
@@ -21,9 +22,6 @@ const key='episode-nfo-new';
 const noun='需要文件管理权限或站点所有者权限';
 const validName=f=>typeof f==='string'&&path.basename(f)===f&&!/[\\\x00-\x1f]/.test(f)&&/[.]mp4$/i.test(f);
 const numberOf=ep=>episodeNumber(ep)||Number(/^E([1-9]\d*)$/i.exec(ep?.name||'')?.[1]);
-function identity(st){
-  return [st.dev,st.ino,st.size,st.mtimeNs,st.ctimeNs,st.nlink].join(':');
-}
 const dirIdentity=st=>[st.dev,st.ino].join(':');
 function fields(list){
   return [...new Set((Array.isArray(list)?list:[]).slice(0,100).map(x=>nfoText(x?.name||x,120)).filter(Boolean))];
@@ -48,14 +46,6 @@ async function directory(root,dir){
   const st=await fs.lstat(dir,{bigint:true});
   requireState(st.isDirectory());
   return dirIdentity(st);
-}
-async function videoVersion(root,file,ep){
-  const {handle,stat}=await openRegular(root,file);
-  try{
-    const version=await handle.stat({bigint:true});
-    requireState(stat.nlink===1&&version.nlink===1n&&matchesFile(stat,ep)&&Number.isFinite(ep.modified)&&stat.size>0);
-    return identity(version);
-  }finally{await handle.close();}
 }
 const entity=st=>[st.dev,st.ino,st.mode,st.uid,st.gid,st.birthtimeNs].join(':');
 const creator=st=>entity(st)+':'+st.nlink;
@@ -161,7 +151,7 @@ async function writeOne(root,plan,row,folder,opened,valid){
       }
       requireState(await videoVersion(root,path.join(plan.dir,row.file),row.ep)===row.signature);
       if(recheckDir)requireState(await directory(root,plan.dir)===plan.dirId);
-      valid(row);
+      valid(row,true);
     };
     if(recheckDir){
       // 仅容许创建后的第一次路径查询返回不同标识。原目录句柄从未变化，
@@ -172,7 +162,7 @@ async function writeOne(root,plan,row,folder,opened,valid){
       await guard();
     }
     await verifyEmpty(root,target,file,initial,guard,recheckDir);
-    valid(row);
+    valid(row,true);
     await file.writeFile(row.content);
     await file.sync();
     await verifyCreated(root,target,file,initial,Buffer.from(row.content),guard);
@@ -215,7 +205,7 @@ export function createEpisodeNfo({dataDir,downloads,excluded,protectedSeason,che
     if(point?.pending)throw fail('PROTECTED','备份检查点含待核事务，已暂缓写入');
     return point;
   }
-  async function build(tasks,s,id,only,detail){
+  async function build(tasks,s,id,only,detail,verifiedRows,checked){
     canRun(s,id);
     const owners=tasks.filter(t=>!t.mergeOnly);
     const task=owners.find(t=>t.archiveRecord),lib=task?.library;
@@ -225,12 +215,21 @@ export function createEpisodeNfo({dataDir,downloads,excluded,protectedSeason,che
       '缺少可核对的本季档案或目录尚待确认');
     const dir=task.dir,dirId=await directory(dataDir,dir);
     const doc=await readAuditArchive(dataDir,owners);
-    requireState(doc&&task.archiveList?.rows?.length&&task.archiveList.at===doc.lastVerifiedAt,
+    // 自动补缺可另以同季最新、逐项校验的目录佐证未登记的集号。人工预览仍只认原档。
+    const saved=task.archiveList;
+    requireState(doc&&(saved?.rows?.length?saved.at===doc.lastVerifiedAt:
+      !saved&&!doc.lastVerifiedAt&&verifiedRows?.size),
       '原始档案或集号目录待核对，未生成分集 NFO');
-    const roster=index(task.archiveList.rows,'id');
-    index(task.archiveList.rows,'number');
+    const roster=index(saved?.rows,'id'),numbers=index(saved?.rows,'number');
     const byId=index(doc.episodes,'id');
-    index(doc.episodes,'number');
+    const archivedNumbers=index(doc.episodes,'number');
+    for(const row of verifiedRows?.values()||[]){
+      requireState((!roster.has(row.id)||roster.get(row.id).number===row.number)&&
+        (!numbers.has(row.number)||numbers.get(row.number).id===row.id)&&
+        (!archivedNumbers.has(row.number)||archivedNumbers.get(row.number).id===idFor(row.id))&&
+        (!byId.has(idFor(row.id))||byId.get(idFor(row.id)).number===row.number),'分集目录与原档不一致');
+      if(!roster.has(row.id))roster.set(row.id,row);
+    }
     const season=displayFields(doc,task.editor?.season);
     const series=displayFields({title:doc.seriesName},task.editor?.series);
     // 下载当次存在可核实的单集简介时使用该值。手动补档仅依赖本地已核实资料。
@@ -269,6 +268,7 @@ export function createEpisodeNfo({dataDir,downloads,excluded,protectedSeason,che
       let signature;
       try{signature=await videoVersion(dataDir,path.join(dir,ep.file),ep);}
       catch{counts.uncertain++;continue;}
+      if(checked?.has(ep)&&checked.get(ep)!==signature){counts.uncertain++;continue;}
       const fresh=incoming.get(ep.epId);
       const verified=fresh&&numberOf(fresh)===ep.number&&
         (fresh.number==null||fresh.number===ep.number);
@@ -290,8 +290,8 @@ export function createEpisodeNfo({dataDir,downloads,excluded,protectedSeason,che
       const opened=await folder.stat({bigint:true});
       requireState(opened.isDirectory()&&dirIdentity(opened)===plan.dirId);
       for(const row of plan.files){
-        await writeOne(dataDir,plan,row,folder,opened,()=>{
-          valid();canRun(s,id);requireState(!excluded(s,id,row.ep.epId));
+        await writeOne(dataDir,plan,row,folder,opened,(_,claimed)=>{
+          valid(claimed);canRun(s,id);requireState(!excluded(s,id,row.ep.epId));
         });
         created++;
       }
@@ -363,13 +363,65 @@ export function createEpisodeNfo({dataDir,downloads,excluded,protectedSeason,che
         sample:plan.files[0]?.content,files:plan.files.map(({number,name})=>({number,name}))};
     },{skipClean:true});
   }
-  // 调用方已持媒体库锁。只认本轮成功完成的原片对象，绝不遍历回填历史分集。
-  async function fresh(tasks,task,only,proof,guard){
-    const valid=()=>{guard();requireState(proof&&proof===revision());};
+  // 刚落盘的原片尚未进入本季 JSON，必须同时有下载凭据和已核实的来源目录。
+  // 仅写这一集，不依赖整季收尾，不用数组位置推断集号。
+  async function freshOne(owners,task,ep,proof,guard,official){
+    const {source:s,seriesId:id,library:lib,dir}=task;
+    const valid=(claimed=false)=>{
+      guard(claimed);canRun(s,id);
+      requireState(proof&&(claimed||revision()===proof)&&ep.nfoPending===proof&&ep.status==='done'&&
+        !excluded(s,id,ep.epId)&&!ep.superseded&&!ep.inMerged&&!ep.replaces&&!ep.retainedFile);
+    };
     valid();
-    const {source:s,seriesId:id}=task;
-    const plan=await build(tasks,s,id,only,task._detail);
-    if(plan.files.length)await publish(s,id,plan,valid);
+    requireState(s!=='external'&&lib&&positive(lib.season)&&lib.season<=999&&typeof lib.seriesDir==='string'&&
+      seasonDir(lib)===dir&&owners.includes(task)&&!task.mergeOnly&&!task.replacement&&task.episodes.includes(ep)&&
+      !ep.provisional&&!ep.numberConflict&&positive(ep.number)&&validName(ep.file)&&numberOf(ep)===ep.number&&
+      ep.epId&&official?.id===ep.epId&&official.number===ep.number&&numberOf(official)===ep.number&&
+      !official.provisional&&!official.numberConflict&&(!lib.standardNames||ep.file===episodeFile(lib,ep.number,'',ep.file)),
+      '分集身份尚未核实');
+    for(const owner of owners){
+      if(owner.mergeOnly)continue;
+      requireState(!owner.recovered&&!owner.partialOrderHandoff&&owner.source===s&&owner.seriesId===id&&
+        owner.dir===dir&&owner.library?.season===lib.season&&owner.library?.groupId===lib.groupId);
+      for(const row of owner.archiveList?.rows||[]){
+        requireState((row.id===ep.epId)===(row.number===ep.number),'原目录与新分集不一致');
+      }
+    }
+    for(const other of downloads.shelfTasks()){
+      if(other.dir!==dir||other.mergeOnly)continue;
+      for(const e of other.episodes){
+        if(e===ep||e.status!=='done')continue;
+        requireState(e.file!==ep.file&&e.retainedFile!==ep.file&&
+          (other.source!==s||other.seriesId!==id||e.epId!==ep.epId&&e.number!==ep.number),'分集存在重名或替代版本');
+      }
+    }
+    const dirId=await directory(dataDir,dir);
+    const signature=await videoVersion(dataDir,path.join(dir,ep.file),ep);
+    const name=ep.file.replace(/[.]mp4$/i,'.nfo'),target=path.join(dir,name);
+    if(await exists(target)){
+      const st=await fs.lstat(target);
+      requireState(st.isFile()&&st.size>0,'同名文件待核实');
+      valid();return 'existing';
+    }
+    const series=displayFields({title:lib.seriesName},task.editor?.series);
+    const season=displayFields(task.libraryData||{},task.editor?.season);
+    const plot=task.editor?.season?.desc?.locked?season.desc:official.desc||official.plot||ep.desc||season.desc;
+    const content=episodeNfo({show:series.title,season:lib.season,episode:ep.number,title:ep.name,
+      plot,tags:season.tags,actors:season.actors});
+    await publish(s,id,{dir,dirId,files:[{name,file:ep.file,ep,signature,content}]},valid);
+    return 'created';
   }
-  return {action,revision,fresh};
+
+  // 调用方持有本季和媒体库锁。原始季档案与原片必须仍然一致，远端只作为缺少目录时的补充依据。
+  async function repair(owners,s,id,only,detail,valid,checked){
+    valid();
+    const verified=detail&&downloads.validateNfoDirectory(owners,detail);
+    requireState(!detail||verified?.size,'来源目录待核实');
+    const plan=await build(owners,s,id,only,detail,verified,checked);
+    valid();
+    if(plan.files.length)await publish(s,id,plan,valid);
+    return {created:plan.files.length,...plan.counts};
+  }
+
+  return {action,revision,freshOne,repair};
 }

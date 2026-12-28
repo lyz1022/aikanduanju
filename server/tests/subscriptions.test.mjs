@@ -252,9 +252,10 @@ test("空季表只在确认无季表时建立基准，上游失败后恢复不�
   data.seasons=[season(1),season(2)]; data.seasonLookupOk=true;
   await sub.check(0,hg.source,hg.id);
   assert.equal(sub.list(0).length,1);
-  data.seasons=[];
+  data.seasons=[]; data.builtin=true; data.noSeasonTable=true;
   await sub.save(0,{...hg,id:"102",autoSeasons:true,fillMissing:false});
-  data.seasons=[season(2),season(3)];
+  data.noSeasonTable=false;
+  data.seasons=[season(2),season(3)].map(s=>({...s,episodes:2}));
   await sub.check(0,hg.source,"102");
   assert.equal(sub.list(0).length,3);
 });

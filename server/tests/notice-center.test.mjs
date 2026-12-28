@@ -57,10 +57,12 @@ test('B03 来源事故和恢复从已提交事件补投，首次仅建基准，�
   center.start();
   assert.deepEqual(list(1).items,[]);
   for(let i=0;i<100;i++)fail();
+  assert.equal(list(1).items[0].level,'error');
   health.sample('hongguo','stream').success();
   await center.flush();await center.flush();
   const items=list(1).items;
   assert.deepEqual(items.map(m=>m.kind),['source','source']);assert.match(items[0].subtitle,/恢复/);
+  assert.deepEqual(items.map(m=>m.level),['info','info']);
   assert.deepEqual(list(0).items,[]);
   assert.deepEqual(list(2).items,[]);
   assert.equal(act(1,items[0].id).target.kind,'sources');

@@ -15,6 +15,27 @@
     return format(min)+(format(min)===format(max)?'':'–'+format(max))+' '+unitNames[unit];
   }
   const role={media:'媒体卷',data:'数据卷',stage:'转码暂存',recycle:'回收区'};
+  const locations={media:'短剧媒体库',data:'应用数据',stage:'转码暂存',backup:'备份目录'};
+  const labels={ok:'正常',insufficient:'空间不足',unavailable:'无法读取',disabled:'未启用'};
+  // 固定展示四个位置，不将同一卷的空间相加。所有文案来自本地，错误响应中可能含有路径。
+  function status(report){
+    if(!Array.isArray(report?.locations)||!report.locations.length)throw new Error('无法读取存储空间');
+    return Object.entries(locations).map(([key,name])=>{
+      const item=report.locations.find(v=>v?.role===key);
+      const state=Object.hasOwn(labels,item?.state)&&(item.state==='disabled'||Number.isFinite(item.freeBytes))
+        ?item.state:'unavailable';
+      const parts=[];
+      if(state==='unavailable')parts.push('请检查目录挂载和访问权限');
+      else if(state!=='disabled'){
+        parts.push('可用 '+amount(item.freeBytes),'预留 '+amount(item.reserveBytes));
+        if(item.claimedBytes>0)parts.push('已预占 '+amount(item.claimedBytes));
+        if(item.requiredBytes>0)parts.push('任务需 '+amount(item.requiredBytes)+'（含预留）');
+        const shared=Object.keys(locations).filter(k=>k!==key&&item.sharedWith?.includes(k));
+        if(shared.length)parts.push('与'+shared.map(k=>locations[k]).join('、')+'共用空间');
+      }
+      return {name,state,label:labels[state],parts};
+    });
+  }
   function text(report){
     if(!report?.volumes?.length)return unknown;
     const lines=[];
@@ -31,7 +52,8 @@
       if(v.recycleBytes)show('回收区已计入',v.recycleBytes);
       if(parts.length>1)show('预计余额',v.remaining);
       lines.push(parts.join(' · '));
-      if(v.insufficient)lines.push(v.mergePeak?.max?'空间可能不足，可推迟合并，先保留分集。':'空间可能不足，请先释放空间。');
+      if(v.insufficient)lines.push(v.mergePeak?.max?'空间可能不足，可推迟合并，先保留分集。':
+        v.roles.includes('stage')&&!v.roles.includes('media')?'转码临时空间可能不足，请检查暂存位置。':'空间可能不足，请先释放空间。');
     }
     if(report.volumes.some(v=>v.addition==null||v.queued==null))
       lines.push('同类样本不足 10 集或目标参数待核实。');
@@ -68,5 +90,5 @@
     return preview(node,post,!show?null:{source:d.source,id:String(d.id),operation:'subscription',ids,
       additional:other?null:0,quality:opts.quality,merge:opts.mergeOnFinish});
   }
-  window.StorageBudget=Object.freeze({text,preview,download,subscription});
+  window.StorageBudget=Object.freeze({text,preview,download,subscription,status});
 })();

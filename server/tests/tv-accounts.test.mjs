@@ -123,6 +123,41 @@ test('TV 按平台控制首页、搜索、详情、原画、海报和旧清单�
   assert.deepEqual((await req(a,'offline?view=shelf')).items.map(r=>r.source),['hema']);
 });
 
+test('TV 分类、榜单和推荐沿用电视会话，收起成年内容及授权变动后丢弃在途结果',async t=>{
+  const {req,owner,account,catalog}=setup(t);
+  const a=await account();
+  const grant=platforms=>req(owner,'me/tv-accounts',{action:'update',id:a.id,name:'客厅',avatar:1,adult:true,platforms});
+  const classes=[{id:'rank_hot',name:'热播榜',group:'rank'}];
+  catalog.home=async source=>({source,classes,recommendTid:'rank_hot',items:[]});
+  catalog.category=async(source,tid,page)=>({source,tid,items:[{id:'3',title:'榜单作品',rank:page+1}]});
+  catalog.recommend=async(page,source)=>({source,items:[{id:'4',title:'综合推荐'}]});
+  const chart='tv/category?tid=rank_hot&page=2&source=';
+  assert.equal((await req(a,chart+origin)).items[0].rank,3);
+  assert.equal((await req(a,'tv/recommend?source='+origin)).items[0].title,'综合推荐');
+  assert.equal((await req(a,chart+'hema')).code,403);
+  assert.equal((await req(a,'tv/recommend?source=hema')).code,403);
+  assert.equal((await req(a,'category?tid=rank_hot&source='+origin)).code,403);
+  assert.equal((await grant([origin,'huangguo'])).code,200);
+  assert.equal((await req(a,chart+'huangguo&adult=1')).code,403);
+  await req(a,'tv/me?adult=1');
+  assert.equal((await req(a,chart+'huangguo&adult=1')).code,200);
+  catalog.category=async source=>{
+    await req(a,'tv/me');
+    return {source,items:[{id:'5',title:'过期目录'}]};
+  };
+  const hidden=await req(a,chart+'huangguo&adult=1');
+  assert.equal(hidden.code,403);
+  assert.doesNotMatch(hidden.text,/过期目录/);
+  catalog.recommend=async(page,source)=>{
+    await grant(['hema']);
+    return {source,items:[{id:'6',title:'旧推荐'}]};
+  };
+  const changed=await req(a,'tv/recommend?source='+origin);
+  assert.equal(changed.code,503);
+  assert.doesNotMatch(changed.text,/旧推荐/);
+  assert.equal((await req(a,chart+origin)).code,403);
+});
+
 test('TV 默认独立、可选同步双向续播，记录受平台过滤，十秒内及迟到上报无效',async t=>{
   const {req,owner,account,users}=setup(t);
   const a=await account(),b=await account('卧室',[origin],true);

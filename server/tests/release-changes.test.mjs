@@ -131,6 +131,20 @@ test('B02.2 不能以缺少年份的跨月变化断定延期，可信补充日�
   assert.ok((await f.list()).every(row=>row.change!=='delayed'));
 });
 
+test('本地预约重复巡检和重启后保留首次改期核对时间，通知及普通列表保持原有精度',async t=>{
+  const f=fixture(t);
+  f.rows=[live(),wait(2,'预计12月27日上线')];await f.scan(0);
+  f.rows=[live(),wait(2,'预计1月2日上线')];await f.scan(24);
+  const at=f.now;
+  f.open();await f.scan(24);
+  assert.deepEqual(f.changes().map(r=>r.change),['changed']);
+  assert.equal(f.changes()[0].comparedAt,undefined);
+  assert.equal((await f.list())[0].comparedAt,undefined);
+  const result=await f.api.calendar({withTargets:true});
+  assert.equal(result.items[0].upcoming[0].comparedAt,at);
+  assert.deepEqual(f.queue,[]);
+});
+
 test('B02.3 分季反查与分集证明通过前暂存待复核，重启重试只广播一次',async t=>{
   const f=fixture(t);
   f.rows=[live(),wait(2),wait(3)];

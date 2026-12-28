@@ -45,6 +45,33 @@
   .of-grid .of-facts+*{margin-top:3px}
 }
 .of-grid .of-cover{border-radius:12px}
+.of-grid .of-pin-mark{display:inline-flex;vertical-align:middle;line-height:1;margin-inline-start:.2em;color:var(--brand);pointer-events:none}
+.of-grid .of-pin-mark svg.icon{width:.96em;height:.96em;fill:currentColor}
+.of-grid .of-badge+.of-pin-mark{margin-inline-start:.12em}
+/* 四列窄卡仍给末字、两个全角标点、异常角标和图钉留在同一行的空间。 */
+@media(max-width:379px){
+  .of-grid.compact .of-name-end:has(.of-pin-mark){letter-spacing:-.1em}
+  .of-grid.compact .of-name-end:has(.of-pin-mark) .of-badge{margin-inline-start:.1em}
+  .of-grid.compact .of-name-end:has(.of-pin-mark) svg.icon{width:.82em;height:.82em}
+}
+#offlinePage .of-play-row{display:contents}
+#offlinePage .of-pin[aria-pressed=true]{color:var(--brand);background:var(--tint)}
+#offlinePage .of-pin[aria-pressed=true] .icon{fill:currentColor}
+#offlinePage .of-pin[aria-busy=true]{cursor:progress;opacity:.65}
+@media(max-width:1119px){
+  /* 先排播放操作，收藏、订阅和置顶共用下一行。只有播放和置顶时仍在一行。 */
+  #offlinePage .of-media-extra .of-actions:has(.of-pin){gap:6px}
+  #offlinePage .of-media-extra .of-actions:has(.of-pin) .of-play-row:nth-last-child(n+3){
+    display:flex;flex:0 0 100%;gap:6px
+  }
+  #offlinePage .of-media-extra .of-actions:has(.of-pin) .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:4px;
+    flex:1 1 auto;min-width:0;padding-inline:5px;white-space:nowrap
+  }
+}
+@media(max-width:380px){
+  #offlinePage .of-media-extra .of-actions:has(.of-pin):has(.of-unlist)>.btn .icon{display:none}
+}
 .of-grid .of-cover-label{padding:10px;background:transparent}
 .of-grid .of-cover-label svg.icon{box-sizing:border-box;background:#16131070;color:white;border:1px solid #ffffff75;width:24px;height:24px;padding:5px;backdrop-filter:blur(5px)}
 .of-grid .of-play-caption,.of-grid .of-sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
@@ -54,7 +81,7 @@
 .of-grid .of-facts span+span:before{content:' · ';white-space:pre}
 .of-grid .of-flag{position:absolute;left:8px;top:8px;color:white;background:#171411c7;border:1px solid #ffffff30;border-radius:7px;font-size:12px;padding:4px 8px;backdrop-filter:blur(8px);max-width:calc(100% - 16px)}
 .of-grid .of-name{display:inline;overflow-wrap:anywhere}
-/* 新季排期在题名前，末字仍留给原有的文件异常提示。 */
+/* 新季排期在题名前，文件异常和置顶标记紧随末字。 */
 .of-grid .of-season-signal{
   display:inline-block;margin-right:.42em;padding:.11em .34em;vertical-align:.09em;
   font-size:clamp(11px,.74em,13px);line-height:1.35;font-weight:550;border-radius:4px;

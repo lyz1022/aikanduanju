@@ -140,10 +140,10 @@ window.createTVProfiles=function({$,api,postJson,viewer,adult}){
       if(!row){
         const recording=ui('div',null,'tv-recording');
         sync=check(recording,'同步观看记录',false);
-        const explanation=ui('p','默认独立记录。开启后，授权平台的进度会与当前账号双向同步。创建后不可更改。','hint');
+        const explanation=ui('p','默认独立保存观看记录。开启后，授权平台的观看进度会双向同步，电视也会显示当前账号的本地置顶。置顶只在网页管理。创建后不可更改同步方式。','hint');
         explanation.id='tvSyncHint';sync.setAttribute('aria-describedby',explanation.id);
         recording.append(explanation);form.append(recording);
-      }else form.append(ui('p',row.sync?'与当前个人账号同步观看记录':'使用独立观看记录','hint'));
+      }else form.append(ui('p',row.sync?'与当前个人账号同步观看记录，显示该账号在网页设置的本地置顶':'独立观看记录，不显示创建者的本地置顶','hint'));
     }else form.append(ui('p','保存后所有使用此账号的电视都要重新登录。','hint'));
     const save=ui('button',row?'保存':'创建电视账号','btn');
     save.type='submit';

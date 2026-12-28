@@ -7,7 +7,7 @@ import { detailFailure } from "./availability.mjs";
 import { episodeNumber } from "./episode-gaps.mjs";
 import { displayRatings } from "./display-ratings.mjs";
 import { isMature } from "./recommend-pool.mjs";
-import { reservedSeason } from "./season-calendar.mjs";
+import { isOfficialReservation, reservedSeason } from "./season-calendar.mjs";
 
 // owner=0 属于站点，个人订阅随账号删除。订阅不拥有媒体文件或下载队列。
 export const subscriptionSchema = `
@@ -129,6 +129,27 @@ export function seasonTable(detail, diagnostic) {
   if (!current && rows.length) return reject(rows.some(s => s.id === String(detail.id)) ?
     "季表把当前季标为不可播放" : "季表未列出当前剧目");
   return { playable, current, firstId: sorted[0]?.id };
+}
+
+// 明确的“暂无分季”只允许用户提前开启追季，不授权补其他季或按剧名认领续作。
+function canWaitForSeasons(d) {
+  return d.source==="hongguo" && d.builtin===true && d.seasonLookupOk===true &&
+    d.noSeasonTable===true && Array.isArray(d.seasons) && d.seasons.length===0 &&
+    d.episodes?.length>0 && !d.directoryPending && !d.provisional && !d.numberConflict && !d.countDisputed;
+}
+
+function beginSeasonWait(state,detail) {
+  if(state.seasons?.length || !canWaitForSeasons(detail))return;
+  state.seasons=[String(detail.id)];
+  state.waitingSeasonTable=true;
+  state.deferredFollow=true;
+}
+
+function verifiedRelease(d,table) {
+  return d.builtin===true && d.seasonLookupOk===true && !d.noSeasonTable &&
+    !d.directoryPending && !d.provisional && !d.numberConflict && !d.countDisputed &&
+    table?.current && table.playable.every(s=>s.playable===true && !s.status &&
+      Number.isSafeInteger(s.episodes) && s.episodes>0);
 }
 
 export function seasonMismatch(detail, table, expected, diagnostic) {
@@ -334,7 +355,9 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
         detail.numberConflict||detail.countDisputed||detail.totalEpisodes>ids.length&&!detail.gapRanges?.length))
       throw fail('BAD_INPUT','目录尚未核实，暂不能确定仅追新增的起点');
     const table=source==='hongguo'?seasonTable(detail):null;
-    if((prefs.autoSeasons||prefs.includeSeasons)&&(!table?.current||detail.directoryPending||detail.provisional||detail.numberConflict))
+    const waitingSeasonTable=prefs.autoSeasons&&!prefs.includeSeasons&&canWaitForSeasons(detail);
+    if((prefs.autoSeasons||prefs.includeSeasons)&&!waitingSeasonTable&&
+        (!table?.current||detail.directoryPending||detail.provisional||detail.numberConflict))
       throw fail('BAD_INPUT','未取得可信分季目录，请选择单季订阅');
     const include=prefs.includeSeasons&&!prefsOf(old)?.includeSeasons;
     if(include&&!confirmedRows(table,body.confirmedSeasons))throw fail('BAD_INPUT','请先确认本次需要补齐的季');
@@ -343,9 +366,9 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
     const digest=createHash('sha256').update(JSON.stringify([uid,source,id,old?.revision,prefs,p,scope,
       ids.map((id,i)=>[id,episodeNumber(detail.episodes[i])]),detail.gapRanges,detail.totalEpisodes,
       detail.gapLabel,detail.declaredEpisodes,detail.provisional,detail.countDisputed,detail.numberConflict,
-      detail.directoryPending,detail.seasonLookupOk,detail.subscriptionComplete,detail.finished,detail.seasons?.map(s=>[s.id,s.season,s.episodes,s.playable,!!s.adult,s.status]),
+      detail.directoryPending,detail.seasonLookupOk,waitingSeasonTable,detail.subscriptionComplete,detail.finished,detail.seasons?.map(s=>[s.id,s.season,s.episodes,s.playable,!!s.adult,s.status]),
       scope.map(s=>[read.get(uid,source,s.id)?.revision,seasonExcluded(uid,s.id)])])).digest('hex');
-    return {digest,policy:p,episodes:ids.length,seasons:scope.length+1,
+    return {digest,policy:p,episodes:ids.length,seasons:scope.length+1,...(waitingSeasonTable&&{waitingSeasonTable}),
       additional:scope.every(s=>s.episodes>0)?scope.reduce((n,s)=>n+s.episodes,0):null};
   }
   // 从首次请求目录到用户提交，全程观察本季和明确选中的子季，防止先添加再取消后旧确认复活。
@@ -411,6 +434,7 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
     const paused = !row.enabled;
     const checking = !paused && checks.has(revision);
     const prefs = { ...defaults, ...JSON.parse(row.options) };
+    const waitingSeasonTable = prefs.autoSeasons && s.waitingSeasonTable===true;
     const item={
       source, id, title: s.title || id, cover: s.cover || "", ...prefs, ...(s.adult && {adult:true}),
       availability: s.availability || (s.gapLabel ? "partial" : "unknown"),
@@ -419,7 +443,10 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
       effectiveIntervalHours: s.availability === "delisted" ? DELIST_HOURS : prefs.intervalHours,
       total: s.total || 0, done: s.done || 0, failed: s.failed || 0, finished: s.finished === true,
       status: paused ? "paused" : checking ? "checking" : s.status || "waiting",
-      message: paused ? "已暂停" : checking ? "正在检查" : [s.message || "等待首次检查", s.seasonNotice, s.gapLabel, s.autoOrderAudit?.failed ? "自动校正曾停止，需人工确认" : ""].filter(Boolean).join(" · "),
+      ...(waitingSeasonTable && {waitingSeasonTable}),
+      message: paused ? "已暂停" : checking ? "正在检查" : [s.message || "等待首次检查",
+        s.seasonNotice || (waitingSeasonTable && "等待红果官方关联分季"), s.gapLabel,
+        s.autoOrderAudit?.failed ? "自动校正曾停止，需人工确认" : ""].filter(Boolean).join(" · "),
       ...(s.autoOrderAudit ? {autoOrderResult:s.autoOrderAudit.result,autoOrderAt:s.autoOrderAudit.at,autoOrderChanged:s.autoOrderAudit.changed||0} : {}),
       lastSuccessAt: s.observation?.checkedAt||0,
       ...(s.retryMode&&{retryMode:s.retryMode}),
@@ -505,7 +532,24 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
         throw fail("BAD_INPUT","季表或可见范围已变化，请重新核对其他季");
       confirmed=body.confirmedSeasons.map(({id,season,episodes,adult})=>({id,season,episodes,...(adult===true&&{adult:true})}));
     }
-    function applyBaseline(state){
+    const enabling=prefs.autoSeasons&&!oldPrefs?.autoSeasons;
+    if(enabling && previous && !initial){
+      initial=await previewDetail(source,id,prefs);
+      currentSave();requireNoMigration(source,id);
+      currentEpisodes(initial,source,id);
+    }
+    function applyBaseline(state,detail){
+      // 将明确空表和开关同一次写入。正式季表首次出现时，只有当前剧号属于已见基准。
+      if(!prefs.autoSeasons||enabling){
+        delete state.waitingSeasonTable;
+        delete state.deferredFollow;
+        if(enabling){
+          delete state.seasons;
+          const table=seasonTable(detail);
+          if(table?.current)state.seasons=table.playable.map(s=>s.id);
+          else if(!prefs.includeSeasons)beginSeasonWait(state,detail);
+        }
+      }
       if(body.template==='new'&&!prefs.fillMissing){
         // 只把确认之后且实际获准派发的分集纳入重试，保留此前见过又暂时消失的身份。
         state.known=[...new Set([...(state.known||[]),...currentEpisodes(initial,source,id)])];
@@ -517,7 +561,7 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
     }
     if (previous) {
       cache.delete(previous.revision);
-      const state = applyBaseline(JSON.parse(previous.state));
+      const state = applyBaseline(JSON.parse(previous.state),initial);
       if(state.grants){
         if(!prefs.autoSeasons)delete state.grants.auto;
         if(!prefs.includeSeasons)delete state.grants.include;
@@ -528,8 +572,6 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
         delete state.confirmedSeasons;
       }
       if(confirmed)state.confirmedSeasons=confirmed;
-      // 关闭期间上线的旧季只由“补其他季”纳入，开启追季时从当前官方季表起算。
-      if (!oldPrefs.autoSeasons && prefs.autoSeasons) delete state.seasons;
       currentSave();
       // 单独编辑过的新季改按本季规则，不再享有首次自动补整季的隐含授权。
       if(state.newSeason||state.grant){
@@ -541,7 +583,7 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
     } else {
       // 只从服务端详情建立初始快照，不允许客户端注入剧名、视频地址、进度等。
       let d;
-      try { d = initial || await catalog.detail(source, id, { subscriptionMerge: prefs.mergeOnFinish }); }
+      try { d = initial || await catalog.detail(source, id, { subscriptionMerge: prefs.mergeOnFinish, ...(enabling&&{freshSeason:true}) }); }
       catch (error) {
         const signal = detailFailure(error);
         if (signal === "conflict") throw fail("EPISODE_CONFLICT", "分集编号冲突，暂时无法确认可下载的分集");
@@ -553,7 +595,7 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
       authorize(uid);
       currentSave();
       if (has(uid, source, id)) throw fail("BUSY", "该剧已订阅，请刷新列表");
-      add(uid, source, id, prefs, applyBaseline({ title: d.title, cover: d.cover, ...(isMature(d)&&{adult:true}), ...(confirmed&&{confirmedSeasons:confirmed}) }));
+      add(uid, source, id, prefs, applyBaseline({ title: d.title, cover: d.cover, ...(isMature(d)&&{adult:true}), ...(confirmed&&{confirmedSeasons:confirmed}) },d));
       return check(uid, source, id, d);
     }
     return check(uid, source, id,initial);
@@ -575,8 +617,18 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
     if(!mayQueue(uid,row.source)||!allowsDelivery(prefs))return;
     const release = seriesIntent?.release;
     const include = !release && prefs.includeSeasons && !state.included;
-    if (!table) {
+    // 初查未成功时保持无基准，直到取得明确空表或真实季表。已有基准不能被空响应清空。
+    if(prefs.autoSeasons && !prefs.includeSeasons && !release)beginSeasonWait(state,detail);
+    if (!table?.current) {
       if (include) state.seasonNotice = "暂未核实季表，下次检查再补其他季";
+      else if (state.deferredFollow) {
+        if (canWaitForSeasons(detail)) delete state.seasonNotice;
+        else state.seasonNotice="官方分季关系暂未核实，下次检查时重试";
+      }
+      return;
+    }
+    if (state.deferredFollow && !verifiedRelease(detail,table)) {
+      state.seasonNotice="分季或上线信息待核实，暂缓追季";
       return;
     }
     if (!release) delete state.seasonNotice;
@@ -615,6 +667,12 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
       known.add(s.id);
     }
     const changes = { seasons: [...known] };
+    if (state.deferredFollow) {
+      changes.waitingSeasonTable=undefined;
+      const upcoming=detail.seasons.filter(s=>isOfficialReservation(s) && !known.has(s.id) &&
+        !handled.has(s.id) && !has(uid,"hongguo",s.id) && !seasonExcluded(uid,s.id)).sort((a,b)=>a.season-b.season)[0];
+      changes.seasonNotice=upcoming?"第 "+upcoming.season+" 季"+upcoming.status+"，上线后自动追季":undefined;
+    }
     if (include) {
       changes.included = true;
       if(scoped)changes.confirmedSeasons=undefined;
@@ -636,6 +694,7 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
         // 由发起订阅的季持续发现新季。子季继承本季下载规则，不再逐级建立其他订阅。
         const inserted=add(uid, "hongguo", s.id, { ...prefs, includeSeasons: false, autoSeasons: false }, {
           title: s.title || detail.title, cover: s.cover, newSeason: true,
+          ...(state.deferredFollow && {verifyRelease:true}),
           grant,grantKey,...((release||late.has(s.id))&&{fromCalendar:true}),...(selected&&{confirmedCount:s.episodes||0}),message: "等待核实分季信息",
           ...(isMature(s)&&{adult:true}),
           expectedSeason: { parentId: id, parentSeason: current.season, firstId, season: s.season },
@@ -789,20 +848,21 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
       let d;
       try {
         const fresh=!!(state.newSeason&&state.expectedSeason&&source==='hongguo');
-        if(fresh&&state.fromCalendar){
+        if(fresh&&(state.fromCalendar||state.verifyRelease)){
           // 建立子订阅并非下载凭据，派发前直接核对最新的父表和子表。
           const expected=state.expectedSeason;
           const parent=await catalog.detail(source,expected.parentId,{metadataOnly:true,freshSeason:true});
           const table=seasonTable(parent);
           if(!shouldRun())return;
           if(!parentAllows()||table?.current?.season!==expected.parentSeason||table.firstId!==expected.firstId||
+              (state.verifyRelease && (String(parent.id)!==expected.parentId || parent.source!==source || !verifiedRelease(parent,table)))||
               !table.playable.some(s=>s.id===id&&s.season===expected.season&&s.playable===true&&!s.status&&s.episodes>0)||
               parent.directoryPending||parent.provisional||parent.numberConflict||parent.countDisputed){
             revoke();record("waiting","最新父季表未确认上线，暂缓下载");return;
           }
         }
         d = initial || (!fresh&&warm && warm.until > now() ? warm.detail : await catalog.detail(source, id, {
-          subscriptionMerge:prefs.mergeOnFinish,metadataOnly:automatic||!!seriesIntent,...(fresh&&{freshSeason:true})
+          subscriptionMerge:prefs.mergeOnFinish,metadataOnly:automatic||!!seriesIntent,...((fresh||state.deferredFollow)&&{freshSeason:true})
         }));
       } catch (error) {
         if (error?.code === "BUSY") throw error;
@@ -827,6 +887,8 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
           const table = seasonTable(d, diagnostic);
           const expected = state.expectedSeason;
           let mismatch = expected && seasonMismatch(d, table, expected, diagnostic);
+          if(!mismatch && state.newSeason && state.verifyRelease && !verifiedRelease(d,table))
+            mismatch="新季的分集或上线信息待核实";
           // 旧候选没有父季号。不能用子表自己的说法给自己作证，首次核对时重新查询原父表。
           if (expected && !mismatch && expected.parentSeason == null) {
             let rows;
@@ -1045,7 +1107,7 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
       if (files.paused) {
         state.pauseReason=files.pauseReason==='space'?'space':'manual';
         record("downloadPaused",files.pauseReason==="space" ?
-          "可用空间不足，下载已暂停。释放空间后请到下载任务继续。" : "下载已暂停，请到下载任务继续或取消。");
+          "空间不足，下载已暂停。空间充足后自动继续。" : "下载已暂停，请到下载任务继续或取消。");
         return;
       }
       const authorized=()=>allowed()&&!migrationBlocked(source,id)&&!downloads.hasPendingOrder?.(source,id);

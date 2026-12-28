@@ -1288,6 +1288,19 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       const data=await offline.list(uid,{view:'shelf',compact:true,anchors:body?.anchors,adult:body?.adult===true},ratings().has);
       return sendLibraryJson(ctx,family?family.readOnly(uid,data):data);
     }],
+    ["POST", /^\/api\/offline\/pin$/, async ctx=>{
+      if(!offline)throw fail('NOT_FOUND','离线媒体库未启用');
+      const {id:uid}=requireUser(ctx);
+      const body=parseJsonBody(await readBody(ctx.req,8192));
+      const permit=(source,seriesId)=>{
+        ctx.req.checkCurrent?.();
+        if(requireUser(ctx).id!==uid)return false;
+        if(!family)return true;
+        if(family.limited(uid))return family.allowed(uid,{source,seriesId});
+        return family.localScope(uid)(source,seriesId)&&family.platform(uid,source);
+      };
+      return ctx.json(200,await offline.pin(uid,body,ratings().has,permit));
+    }],
     ["GET", /^\/api\/offline\/calendar$/, async ctx => {
       if (!offline) throw fail("NOT_FOUND", "离线媒体库未启用");
       const uid=ctx.req.headers["x-auth-token"]?requireUser(ctx).id:0;
@@ -1320,7 +1333,7 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
         rateLimit(ctx.req);
       const guard=user&&playSessions?write=>playSessions.local(user,body,write):null;
       return ctx.json(200, await offline.action(user?.id||0,ctx.params[0],body,
-        ctx.params[0]==="audit"?ratings().has:k=>recommend?.hasMatureKey?.(k),guard,fileAuthority(ctx,user)));
+        ['audit','episodenforetry'].includes(ctx.params[0])?ratings().has:k=>recommend?.hasMatureKey?.(k),guard,fileAuthority(ctx,user)));
     }],
     ["GET", /^\/api\/offline\/external\/([a-f0-9]{32})\/preview\.jpg$/, async ctx => {
       if (!offline || !token) throw fail("PROTECTED", "需要站点口令");
@@ -1466,6 +1479,13 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       return json(200, { ok: true, count: saved.length });
     }],
     // 保存目录设置必须排在 /:id 之前，否则 "settings" 会被当成任务 id。
+    ["GET", /^\/api\/downloads\/storage-status$/, async ctx=>{
+      if(!access?.primary(requireUser(ctx).id))throw fail("PROTECTED","仅主管理员可查看存储空间");
+      if(!downloads?.storageStatus)throw fail("NOT_FOUND","未启用存储空间检查");
+      const report=await downloads.storageStatus();
+      if(!access.primary(requireUser(ctx).id))throw fail("PROTECTED","请重新登录");
+      return ctx.json(200,report);
+    }],
     ["GET", /^\/api\/downloads\/settings$/, async ({ json }) => {
       if (!downloads) throw fail("NOT_FOUND", "下载功能未启用");
       return json(200, downloads.getSettings());
@@ -1517,8 +1537,15 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       if (!downloads) throw fail("NOT_FOUND", "下载功能未启用");
       return downloads.serveFile(req, res, params[0], "merged");
     }],
-    ["GET", /^\/api\/downloads\/([A-Za-z0-9_-]{4,40})$/, async ({ json, params }) => {
+    ["GET", /^\/api\/downloads\/([A-Za-z0-9_-]{4,40})$/, async ctx => {
+      const {req,q,json,params}=ctx;
       if (!downloads) throw fail("NOT_FOUND", "下载功能未启用");
+      if(q.get('view')==='episodenfo'){
+        if(!offline?.episodeNfoStatus)throw fail('NOT_FOUND','离线媒体库未启用');
+        const user=req.headers['x-auth-token']?requireUser(ctx):null;
+        const scope={...downloadScope(q,req),known:ratings().has};
+        return sendLibraryJson(ctx,await offline.episodeNfoStatus(params[0],scope,fileAuthority(ctx,user)));
+      }
       return json(200, await (downloads.verifiedTasks ? downloads.verifiedTasks(params[0]) : downloads.get(params[0])));
     }],
     ["POST", /^\/api\/downloads\/([A-Za-z0-9_-]{4,40})\/move$/, async ({ req, json, params }) => {

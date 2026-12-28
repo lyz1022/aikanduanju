@@ -460,7 +460,8 @@ async function test(width) {
   }
   await back();
   await page.evaluate(()=>controller.open({source:'hongguo',seriesId:'1'}));
-  assert.deepEqual(await page.evaluate(()=>records.covers.at(-1).slice(4)),[['古装','悬疑'],'https://example.org/1.png']);
+  // 详情图不复用列表元素，最后一个可选参数 previous 应为空。
+  assert.deepEqual(await page.evaluate(()=>records.covers.at(-1).slice(4)),[['古装','悬疑'],'https://example.org/1.png',undefined]);
   await button('文件管理').click();
   assert.match(await detail.innerText(),/网络异常/);
   assert.doesNotMatch(await detail.innerText(),/来源已下架/);

@@ -21,16 +21,22 @@ try{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
   browser=await engine.launch(engine===chromium?{channel:'chrome'}:{});
+  const warnings=new Map([[360,['disk',/备份盘可用空间不足/]],[390,['limit',/超过备份容量上限/]],[768,['quota',/配额已用尽/]]]);
   for(const [width,height] of [[360,800],[390,844],[768,1024],[1024,768],[1440,900]]){
     const page=await browser.newPage({viewport:{width,height},serviceWorkers:'block',hasTouch:width<1000,colorScheme:width===390?'dark':'light'});
     page.setDefaultTimeout(9000);
     page.on('pageerror',e=>errors.push(e.message));
-    await page.route('**/*',route=>{
+    await page.route('**/*',async route=>{
       const req=route.request(),{origin,pathname}=new URL(req.url());
       if(origin!==base){errors.push('unexpected-host');return route.abort();}
       if(pathname.startsWith('/api/backups')){
         if(req.headers()['x-owner-token']!=='synthetic-owner')errors.push('missing-owner-auth');
-        calls.push(pathname);return route.continue();
+        calls.push(pathname);
+        if(pathname==='/api/backups'&&warnings.has(width)){
+          const response=await route.fetch();
+          return route.fulfill({response,json:{...await response.json(),alert:true,spaceCause:warnings.get(width)[0]}});
+        }
+        return route.continue();
       }
       if(req.headers()['x-owner-token'])errors.push('leaked-owner-auth');
       if(pathname.startsWith('/api/'))return route.fulfill({json:{
@@ -46,6 +52,7 @@ try{
     await page.fill('#backupProof','synthetic-owner');
     await page.keyboard.press('Enter');
     await page.locator('#backupList li').first().waitFor();
+    if(warnings.has(width))assert.match(await page.locator('#backupStatus').innerText(),warnings.get(width)[1]);
     const before=calls.length;
     await page.locator('#backupGuide summary').click();
     const guide=await page.locator('#backupGuide').innerText();

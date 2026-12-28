@@ -47,16 +47,35 @@ export async function syncDir(dir){
   const handle=await fs.open(dir,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
   try{await handle.sync();}finally{await handle.close();}
 }
-export async function entries(root,dir,optional=false){
+export async function entries(root,dir,optional=false,source){
   if(optional&&!(await at(dir))){
     // 缺少目录可忽略。父级存在符号链接时禁止当作缺少资料。
     if(path.dirname(dir)!==root)await directory(root,path.dirname(dir));
     return [];
   }
   const identity=await directory(root,dir);
-  const result=await fs.readdir(dir);
-  unchanged(identity===await directory(root,dir));
-  return result.sort();
+  // 读取源清单期间持有目录句柄。即便新旧路径列出的文件同名，也不能拼接两次快照。
+  const handle=source&&await fs.open(dir,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+  try{
+    const opened=handle&&idOf(await handle.stat({bigint:true}));
+    const result=await fs.readdir(dir);
+    const after=await directory(root,dir);
+    if(!handle)unchanged(identity===after);
+    else{
+      const held=idOf(await handle.stat({bigint:true}));
+      const ids=[identity,opened,after,held];
+      if(ids.some(id=>id!==identity)){
+        const fields=['dev','ino'].filter((_,i)=>new Set(ids.map(id=>id.split(':')[i])).size>1);
+        // 仅当路径重新指向仍打开的目录时，允许调用方丢弃快照后另起一次。
+        // 真实替换会使原句柄与当前路径分离，不允许用文件名相同代替身份核验。
+        const stable=opened===held&&held===await directory(root,dir)&&held===await directory(root,dir);
+        throw Object.assign(fail('PROTECTED','备份源目录身份发生变化'),{
+          backupConflict:true,sourceChange:{...source,fields},stable
+        });
+      }
+    }
+    return result.sort();
+  }finally{await handle?.close();}
 }
 export async function read(root,file,options={}){
   return readVersion(root,file,options);
@@ -196,15 +215,17 @@ export function locations(root,tasks){
 
 export async function inventory(root,data){
   const names=new Set();
+  let ordinal=0;
   for(const rel of controlFiles)if(rel!=='hongguo.db'&&await at(absolute(root,rel)))names.add(rel);
   for(const d of ['downloads','downloads/archive-migrations','downloads/archive-v2','downloads/restore-receipts','sources','builtin-source-updates','linked-media']){
     if(d.startsWith('downloads/')&&!await at(path.join(root,'downloads')))continue;
-    for(const name of await entries(root,path.join(root,d),true)){
+    for(const name of await entries(root,path.join(root,d),true,{area:'control',ordinal:++ordinal})){
       const rel=d+'/'+name;
       if(control(rel))names.add(rel);
     }
   }
   const {dirs,expected,sidecars}=locations(root,data.tasks);
+  ordinal=0;
   for(const dir of dirs){
     const rel=relative(root,dir);
     let parent=root;
@@ -215,7 +236,7 @@ export async function inventory(root,data){
       need(st.isDirectory());
     }
     if(!await at(dir))continue;
-    for(const name of await entries(root,dir)){
+    for(const name of await entries(root,dir,false,{area:'media',ordinal:++ordinal})){
       const key=path.join(rel,name);
       if(media(name)){names.add(key);continue;}
       const side=sidecars.get(key);
@@ -274,7 +295,7 @@ export async function pendingFiles(root,files){
   }
   return false;
 }
-export async function capture({dataDir:root,target,snapshot=fn=>fn(),isPending=()=>false,now=Date.now,limit=Infinity,phase=()=>{}}){
+export async function capture({dataDir:root,target,snapshot=fn=>fn(),isPending=()=>false,now=Date.now,limit=Infinity,phase=()=>{},checkSource}){
   let required=0;
   const budget=bytes=>{
     required+=Number(bytes);
@@ -294,6 +315,7 @@ export async function capture({dataDir:root,target,snapshot=fn=>fn(),isPending=(
       const initial=await at(index),raw=initial?(await read(root,index)).bytes:null;
       const data=taskRows(raw);
       need(raw||!await at(path.join(root,'downloads','.tasks-initialized')),'任务索引缺失');
+      checkSource?.({database:idOf(before),index:initial&&stamp(initial),digest:raw&&sha(raw)});
       phase('source-list');
       const {names,missing}=await inventory(root,data);
       const files=[],deferred=[],pins=[],parents=new Map();

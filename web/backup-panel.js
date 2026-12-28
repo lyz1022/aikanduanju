@@ -223,8 +223,12 @@
       $('backupAt').value=p.at;
       $('backupLimit').value=p.limitMiB;
       $('backupKeep').value=p.keep;
+      const failure=data.alert&&(
+        data.spaceCause==='disk'?'上次日备时备份盘可用空间不足，请检查备份目录所在磁盘。':
+        data.spaceCause==='limit'?'上次日备超过备份容量上限，请检查下方的容量设置。':
+        data.spaceCause==='quota'?'上次日备时备份目录的存储配额已用尽，请检查系统配额。':'');
       status.textContent=data.error?'无法核实备份目录或恢复点，请检查挂载并保留原文件。':
-        data.busy?'正在生成并验证恢复点…':data.overdue&&!data.points.length?'暂无通过核验的恢复点。':
+        data.busy?'正在生成并验证恢复点…':failure?failure:data.overdue&&!data.points.length?'暂无通过核验的恢复点。':
         data.overdue?'最近 24 小时没有可用恢复点，请核实目录、容量和任务。':
         data.alert?'日备未通过核验，请检查容量和文件状态。':'近 24 小时已有可用恢复点。';
       list.replaceChildren();

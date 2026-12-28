@@ -71,6 +71,14 @@ html[data-management]{overflow:hidden}
 .am-page #dlList .dl-more-panel h3{color:var(--text-strong);margin:0;font-size:19px}
 .am-page #dlList .dl-subject{margin:12px 0;font-weight:600;font-size:15px}
 .am-page #dlList .dl-format,.am-page #dlList .dl-help{color:var(--muted);margin:8px 0;font-size:13px}
+.am-page #dlList .dl-nfo{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin:12px 0;font-size:13px;min-height:44px;font-variant-numeric:tabular-nums}
+.am-page #dlList .dl-nfo strong{display:flex;flex-wrap:wrap;gap:2px 8px;font-weight:570}
+.am-page #dlList .dl-nfo strong span{white-space:nowrap}
+.am-page #dlList .dl-nfo strong span:empty{display:none}
+.am-page #dlList .dl-nfo div>span:not(:empty){display:block;margin-top:3px;color:var(--muted)}
+.am-page #dlList .dl-nfo[data-state=review] span:last-child{color:var(--warn-text)}
+.am-page #dlList .dl-nfo .btn{flex:none;min-height:44px;padding-inline:10px;font-size:13px}
 .am-page #dlList .dl-position{margin:16px 0 12px}
 .am-page #dlList .dl-position select{font-size:16px;color:var(--text);background:var(--bg);
   border-radius:8px;padding:8px;border:1px solid var(--line);min-width:45%;height:40px}

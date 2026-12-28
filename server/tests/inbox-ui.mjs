@@ -12,9 +12,12 @@ const kinds=['reservation','date','released','download','filled','attention','so
 const prefs={muted:[],quiet:{enabled:false,start:'22:00',end:'08:00'}};
 const time=value=>new Date('2026-12-'+value+':00+08:00');
 const items=kinds.map((kind,i)=>({
+  ...(kind==='storage'&&{category:'转码空间',level:'error'}),
+  ...(kind==='attention'&&{category:'下载失败',level:'warning'}),
+  ...(kind==='files'&&{category:'改名确认',level:'warning'}),
   kind,id:i+1,title:['山色入梦','山色入梦','千里风','归来见春光','月下长安','一梦千秋','线路恢复','空间不足','文件待核对'][i],
   season:i<6?2:undefined,subtitle:['预约第 2 季','改至 1 月 12 日','已有可用分集','1000 集全部可播','第 5、56 集已补回',
-    '资料待核实','已恢复正常','可用空间不足','确认目录顺序后再操作'][i],at:i===8?Date.parse('2025-12-26T06:22:00+08:00'):+time('26T06:30')-i*60000,read:i===8
+    '第 2 季 · 分集下载未完成 · 仍会按订阅间隔复查','已恢复正常','转码临时空间不足，请检查存储配额和磁盘余量','确认目录顺序后再操作'][i],at:i===8?Date.parse('2025-12-26T06:22:00+08:00'):+time('26T06:30')-i*60000,read:i===8
 }));
 const secret={kind:'download',id:10,title:'仅限分级剧',subtitle:'限制级说明',at:+time('26T07:00'),read:false};
 const errors=[],external=[],writes=[];
@@ -97,8 +100,23 @@ async function isolated(){
   const count=()=>page.locator('#inboxList li').count();
   const dot='#btnMobileMenu .dot';
   assert.equal(await count(),9);
+  assert.equal(await page.locator(row(8)+' .inbox-kind').innerText(),'转码空间');
   assert.doesNotMatch(await page.locator('#inboxDialog').textContent(),/仅限分级剧|限制级说明/);
   assert.match(await page.locator('#inboxUnread').innerText(),/8/);
+  assert.equal(await page.innerText('#inboxImportant'),'重要 2');
+  await page.click('#inboxImportant');
+  assert.deepEqual(await page.locator('#inboxList li').evaluateAll(rows=>rows.map(m=>m.dataset.id)),['8','6','9']);
+  await hidden(page,'#inboxReadAll');
+  assert.deepEqual(await page.evaluate(()=>posts),[],'切到重要不改变已读状态');
+  await page.selectOption('#inboxKind','download');
+  assert.equal(await count(),0);
+  await page.click('#inboxClear');
+  assert.equal(await count(),3);
+  await page.fill('#inboxQuery','一梦');
+  assert.equal(await count(),1);
+  assert.equal(await page.innerText('#inboxImportant'),'重要 1');
+  await page.click('#inboxClear');
+  await page.click('#inboxAll');
   await page.selectOption('#inboxKind','filled');
   assert.equal(await count(),1);
   await page.click(row(5)+' .inbox-open');
@@ -243,6 +261,48 @@ async function isolated(){
   console.log('PASS 免打扰静默入箱、跨午夜摘要每段一次、撤权后清空');
 }
 
+async function priority(){
+  const page=await setup({width:360,height:780},true);
+  await page.evaluate(async ({prefs,items})=>{
+    window.result={scope:'u1',items,prefs};
+    window.inbox=createInbox({viewer:()=>'u1',adult:()=>false,closeMenus(){},icon:()=>document.createElement('i'),
+      getJson:async()=>structuredClone(result),
+      postJson:async(_,body)=>{
+        if(body.action==='read')result.items.find(m=>m.id===body.id).read=true;
+        return {ok:true};
+      }
+    });
+    await inbox.start();await inbox.open();
+  },{prefs,items});
+  const dot='#btnMobileMenu .dot';
+  const check=async level=>{
+    await page.waitForFunction(([selector,level])=>document.querySelector(selector).dataset.level===level,[dot,level]);
+    return page.locator(dot).evaluate(el=>getComputedStyle(el).backgroundColor);
+  };
+  const error=await check('error');
+  await page.click('#inboxImportant');
+  await page.click(row(8)+' [data-action=read]');
+  const warn=await check('warning');
+  assert.equal(await page.innerText('#inboxImportant'),'重要 1');
+  assert.equal(await page.locator('#inboxList li').count(),3,'读完仍能回看未解除的故障');
+  assert.equal(await page.locator('#inboxList li').first().getAttribute('data-id'),'6');
+  await page.evaluate(()=>{result.prefs.muted=['attention'];return inbox.refresh();});
+  const normal=await check('info');
+  assert.equal(new Set([error,warn,normal]).size,3,'头像提示不能被旧样式统一染红');
+  assert.equal(await page.innerText('#inboxImportant'),'重要 1','静音消息仍保留在列表');
+  await page.evaluate(()=>{
+    result.items=result.items.filter(m=>m.id!==6).map(m=>({...m,level:'info'}));
+    return inbox.refresh();
+  });
+  await page.getByText('暂无重要消息',{exact:true}).waitFor();
+  assert.equal(await page.locator('#inboxImportant').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#inboxList li').count(),0);
+  await page.click('#inboxAll');
+  assert.equal(await page.locator('#inboxList li').count(),8);
+  await page.close();
+  console.log('PASS 重要未读、系统故障优先、静音、已处理和旧响应兼容');
+}
+
 async function layout(width,height){
   const page=await setup({width,height});
   const mobile=width<=680;
@@ -285,6 +345,9 @@ async function layout(width,height){
     }));
     assert.equal(positions.length,9);
     assert.deepEqual(positions,positions.map(()=>positions[0]),'九类消息的日期、标题和操作对齐');
+    assert.ok(positions[0][1]<5,'窄屏时间跟随类型标签，不单独换行');
+    assert.equal(await dialog.locator('.inbox-actions button:visible').evaluateAll(buttons=>
+      new Set(buttons.map(b=>b.getBoundingClientRect().top)).size),1,'所有常用筛选和已读操作同排');
     const current=page.locator(row(1)+' time'),older=page.locator(row(9)+' time');
     assert.equal(await current.innerText(),'12月26日 06:30');
     assert.equal(await older.innerText(),'2025年12月26日');
@@ -292,6 +355,10 @@ async function layout(width,height){
     assert.equal(await older.getAttribute('aria-label'),'2025年12月26日 06:22');
   }
   await fits();await screenshot('list');
+  await page.click('#inboxImportant');
+  assert.equal(await page.locator('#inboxList li').count(),3);
+  await fits();await screenshot('important');
+  await page.click('#inboxAll');
   await page.fill('#inboxQuery','山色');
   assert.equal(await page.locator('#inboxList li').count(),2);
   await page.selectOption('#inboxKind','date');
@@ -331,7 +398,8 @@ async function layout(width,height){
 }
 try{
   await isolated();
-  for(const size of [[360,800],[390,844],[768,1024],[1024,768],[1440,900]])await layout(...size);
+  await priority();
+  for(const size of [[320,568],[360,800],[390,844],[768,1024],[1024,768],[1440,900]])await layout(...size);
   assert.deepEqual(external,[],'站外请求');
   assert.deepEqual(writes,[],'访客标记不得写入服务端');
   assert.deepEqual(errors,[]);

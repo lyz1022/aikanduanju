@@ -1816,6 +1816,44 @@
       $(tab.getAttribute('aria-controls')).classList.toggle('hidden', !on);
     });
     $('libOptions').scrollTop = 0;
+    if (key === 'storage') refreshStorageStatus();
+  }
+
+  async function refreshStorageStatus() {
+    const session=librarySession;
+    if(!session||session.readingSpace||globalThis.aikanFamily?.can('admin')===false)return;
+    const list=$('libSpaceList'),msg=$('libSpaceMsg'),button=$('libSpaceRefresh');
+    session.readingSpace=button.disabled=true;
+    msg.textContent='正在核对可用空间…';
+    try {
+      const report=await api('/api/downloads/storage-status',null,{timeoutMs:6000});
+      if(session!==librarySession)return;
+      const rows=window.StorageBudget.status(report);
+      function node(tag,text){
+        const el=document.createElement(tag);
+        el.textContent=text;
+        return el;
+      }
+      list.replaceChildren(...rows.map(row=>{
+        const li=document.createElement('li'),head=document.createElement('header');
+        li.dataset.state=row.state;
+        head.append(node('strong',row.name),node('span',row.label));
+        li.append(head);
+        if(row.parts.length){
+          const info=document.createElement('p');
+          info.append(...row.parts.map(text=>node('span',text)));
+          li.append(info);
+        }
+        return li;
+      }));
+      msg.textContent='上次检查 '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+    } catch {
+      if(session!==librarySession)return;
+      list.replaceChildren();
+      msg.textContent='暂时无法读取空间，请刷新重试。';
+    } finally {
+      if(session===librarySession)session.readingSpace=button.disabled=false;
+    }
   }
 
   function syncLibraryOptions() {
@@ -1837,7 +1875,7 @@
     }
   }
 
-  function openLibrary(fromTasks) {
+  function openLibrary(fromTasks, page) {
     if(globalThis.aikanFamily?.can('admin')===false)return;
     offlinePage?.resetReveal();
     closeMenus(); closeMobileMenu();
@@ -1848,9 +1886,9 @@
     $('dlDirResolved').textContent = '';
     $('libScope').textContent = '全站共用。修改设置不会移动已有文件。';
     $('libMsg').textContent = '正在读取设置…';
-    libraryPage('files');
+    libraryPage(page==='storage'?'storage':'files');
     $('libraryModal').classList.remove('hidden');
-    $('libForm').querySelector('[data-page="files"]').focus();
+    $('libForm').querySelector('[data-page][aria-pressed="true"]').focus();
     loadDlSettings().then(function (st) {
       if (librarySession !== session) return;
       if (!st || !st.library) { $('libMsg').textContent = '无法读取媒体库设置，请关闭后重试。'; return; }
@@ -1874,6 +1912,8 @@
     var session = librarySession;
     if (!session || session.saving) return;
     librarySession = null;
+    $('libSpaceList').replaceChildren();
+    $('libSpaceMsg').textContent='';
     if ($('libAutoOrderToken')) $('libAutoOrderToken').value='';
     $('libraryModal').classList.add('hidden');
     if (session.fromTasks) openDownloads();
@@ -2573,9 +2613,18 @@
     if (!body.mergeOnFinish) body.keepEpisodes = true;
     return body;
   }
+  var waitingSeasonHint = '红果暂未提供分季信息。开启后会定期检查，首次关联时已上线的新季也会在核实后自动下载。';
   // 已有订阅（包括暂停的季）不参与本次新增量估算，最后由服务端再核对季表。
   function otherSeasonSummary(d, items) {
     if (!d || d.seasonLookupOk === false || !Array.isArray(d.seasons)) return null;
+    // 只有红果明确答复尚无季表，才允许先追新季。查询失败或过滤后的空列表不作此判断。
+    if (!d.seasons.length) {
+      if (d.source !== 'hongguo' || d.builtin !== true || d.noSeasonTable !== true || d.seasonLookupOk !== true ||
+          !Array.isArray(d.episodes) || !d.episodes.length ||
+          d.numberConflict || d.directoryPending || d.provisional || d.countDisputed) return null;
+      return {more:false,available:false,canFollow:true,waitingSeasonTable:true,text:'暂无可补齐的其他季'};
+    }
+    if (d.noSeasonTable === true || d.seasons.some(s=>!s)) return null;
     var rows = d.seasons.filter(function (s) { return s.playable !== false; });
     if (rows.length && !rows.some(function (s) { return String(s.id) === String(d.id); })) return null;
     var others = rows.filter(function (s) { return String(s.id) !== String(d.id); });
@@ -2596,28 +2645,41 @@
         : others.length ? '其他已上线的季均已订阅' : '暂无其他已上线的季'
     };
   }
-  function setupOtherSeasons(editor, supported) {
-    var d = editor.d, input = $('sub-includeSeasons'), row = $('subOtherSeasons');
-    input.disabled = true;
-    row.classList.toggle('hidden', !supported);
-    if (!supported) return;
+  function syncSeasonOptions(editor) {
+    const el=$('subForm').elements,summary=editor.seasonSummary;
+    const allowed=editor.supportsSeason&&editor.data.writable&&globalThis.aikanFamily?.can('download')!==false;
+    const active=allowed&&el.delivery.value==='auto';
+    el.template.querySelector('[value=seasons]').disabled=!allowed||!summary?.canFollow;
+    el.includeSeasons.disabled=!active||!editor.canInclude;
+    // 暂时无法核对时仍可保留或手动关闭原有追季设置。
+    el.autoSeasons.disabled=!active||!(editor.item?.autoSeasons||summary?.canFollow);
+    const waiting=summary?.waitingSeasonTable,hint=$('subSeasons');
+    const text=!editor.supportsSeason?'仅红果':active&&waiting?waitingSeasonHint:'';
+    if (hint.textContent!==text) hint.textContent=text;
+    el.autoSeasons.previousElementSibling.querySelector('.option-help').dataset.help=!editor.supportsSeason
+      ? '本来源没有可核对的官方季表，暂不支持自动下载新季。仍可逐季订阅。'
+      : waiting ? '只跟踪红果官方确认的后续季，不会按相似剧名匹配，也不会补齐往季。'
+      : '本季负责跟踪红果官方季表，今后新上线的季会自动订阅并下载。已上线的季需另选补齐。';
+  }
+  function setupOtherSeasons(editor) {
+    var d = editor.d, row = $('subOtherSeasons');
+    row.classList.toggle('hidden', !editor.supportsSeason);
+    if (!editor.supportsSeason) return;
     var enabledBefore = !!(editor.item && editor.item.includeSeasons);
     function display(summary) {
       if (editor !== subEditor) return;
       editor.seasonSummary = summary;
       editor.canInclude=!!(enabledBefore || summary && summary.available);
-      input.disabled = !editor.data.writable || !editor.canInclude || $('sub-delivery').value!=='auto';
-      $('sub-template').querySelector('[value=seasons]').disabled=globalThis.aikanFamily?.can('download')===false||!summary?.canFollow;
-      if(!editor.item?.autoSeasons)$('sub-autoSeasons').disabled=!editor.data.writable||!summary?.canFollow||$('sub-delivery').value!=='auto';
       row.classList.toggle('hidden', !!(summary && !summary.more && !enabledBefore));
       $('subSeasonCount').textContent = summary ? summary.text : '暂时无法核对季表，请稍后再试';
+      syncSeasonOptions(editor);
     }
     if (Array.isArray(d.seasons)) {
       display(otherSeasonSummary(d,editor.data.items));
     } else {
       $('subSeasonCount').textContent = '正在核对已上线的季…';
       api('/api/detail',{source:d.source,id:d.id},{timeoutMs:30000}).then(function (detail) {
-        display(subMatch(detail,d) ? otherSeasonSummary(detail,editor.data.items) : null);
+        display(detail.source===d.source && detail.id===d.id ? otherSeasonSummary(detail,editor.data.items) : null);
       }).catch(function () { display(null); });
     }
   }
@@ -2651,7 +2713,8 @@
       const extra=plan.seasons>1?' · 其他 '+(plan.seasons-1)+' 季'+(plan.additional!=null?'共 '+plan.additional+' 集':''):'';
       const budget=globalThis.StorageBudget?.text(plan.budget)||'空间未知，运行前仍会复核。';
       const impact=plan.policy?.excluded&&plan.policy.actions?.fillMissing?'自动补集将跳过已排除的 '+plan.policy.excluded+' 集。':'';
-      target.textContent=['目录范围　本季 '+plan.episodes+' 集'+extra+'。',impact,subscriptionNotice(plan.policy),budget].filter(Boolean).join('　');
+      const waiting=body.enabled&&body.delivery==='auto'&&body.autoSeasons&&plan.waitingSeasonTable===true;
+      target.textContent=['目录范围　本季 '+plan.episodes+' 集'+extra+'。',waiting&&waitingSeasonHint,impact,subscriptionNotice(plan.policy),budget].filter(Boolean).join('　');
       target.classList.remove('hidden');subNotice('subMsg','');
       $('subSave').textContent='确认应用';
       $('subScroll').scrollTop=0;
@@ -2664,8 +2727,7 @@
     const readOnly=!subEditor.data.writable;
     const silent=el.delivery?.value!=='auto'&&!!el.delivery;
     for(const key of ['autoUpdate','fillMissing','retryFailed','mergeOnFinish','keepEpisodes'])el[key].disabled=readOnly||silent;
-    el.includeSeasons.disabled=readOnly||silent||!subEditor.canInclude;
-    el.autoSeasons.disabled=readOnly||silent||!subEditor.supportsSeason||!(subEditor.item?.autoSeasons||subEditor.seasonSummary?.canFollow);
+    syncSeasonOptions(subEditor);
     $('subKeepRow').classList.toggle('hidden', !el.mergeOnFinish.checked || silent);
     var note = !el.enabled.checked ? '暂停期间不会自动检查或创建下载。'
       : el.includeSeasons.checked && !el.autoSeasons.disabled && !(subEditor.item && subEditor.item.includeSeasons)
@@ -2702,11 +2764,7 @@
     el.quality.disabled = d.source !== 'hongguo';
     el.quality.querySelector('[value=auto]').textContent = el.quality.disabled ? '按来源画质' : '自动';
     el.quality.value = el.quality.disabled ? 'auto' : item ? item.quality : 'best';
-    el.autoSeasons.disabled = item ? !item.seasonSupported : d.source !== 'hongguo';
-    $('subSeasons').classList.toggle('hidden', !el.autoSeasons.disabled);
-    $('sub-autoSeasons').previousElementSibling.querySelector('.option-help').dataset.help = el.autoSeasons.disabled
-      ? '本来源没有可核对的官方季表，暂不支持自动下载新季。仍可逐季订阅。'
-      : '本季负责跟踪红果官方季表，今后新上线的季会自动订阅并下载。已上线的季需另选补齐。';
+    subEditor.supportsSeason=d.source==='hongguo'&&(!item||item.seasonSupported);
     $('subEditTitle').textContent = item ? '编辑订阅' : '订阅短剧';
     $('subTitle').textContent = d.title || d.id;
     $('subSource').textContent = sourceLabel(d.source) + ' · ' + subScope(data);
@@ -2715,12 +2773,10 @@
     $('subManage').disabled = $('subCancel').disabled = false;
     $('subManage').classList.toggle('hidden',!!panel || !!local);
     $('subOptions').querySelectorAll('input,select').forEach(function (input) {
-      if (input !== el.autoSeasons && input !== el.quality) input.disabled = !data.writable;
+      if (input !== el.quality) input.disabled = !data.writable;
       else if (!data.writable) input.disabled = true;
     });
-    subEditor.supportsSeason=!el.autoSeasons.disabled;
-    el.template.querySelector('[value=seasons]').disabled=true;
-    setupOtherSeasons(subEditor,subEditor.supportsSeason);
+    setupOtherSeasons(subEditor);
     syncSubOptions(); subNotice('subMsg','');
     $('subscribeModal').classList.remove('hidden');
     $('subScroll').scrollTop = 0;
@@ -2789,7 +2845,7 @@
     if (include || future) {
       var notice = include ? editor.seasonSummary.text + '。仅订阅并下载本次确认的其他季，已订阅的季保持原设置。' : '';
       if (include) body.confirmedSeasons=editor.seasonSummary.confirmedSeasons;
-      if (future) notice += '今后上线的新季将自动订阅并下载。';
+      if (future) notice += editor.seasonSummary?.waitingSeasonTable ? waitingSeasonHint : '今后上线的新季将自动订阅并下载。';
       if (!body.previewId && !window.confirm(notice + '请确认 NAS 空间充足，继续吗？')) return;
     }
     if (!subSessionValid(editor.data,'subMsg')) return;
@@ -2901,7 +2957,9 @@
       });
     }
     if (!dlPoll) dlPoll = setInterval(function () {
-      if (!downloadRequest && !document.hidden) refreshDownloads(true);
+      if (document.hidden) return;
+      if (!downloadRequest) refreshDownloads(true);
+      taskDialogRow?.view.refreshNfo?.();
     }, 2000);
   }
 
@@ -3210,10 +3268,89 @@
     else if (section.list.firstChild) section.list.replaceChildren();
   }
   var taskDialogRow = null, visibleQueue = [];
+  // 仅核对当前打开的一季。列表轮询和调序不读取分集资料，关闭后停止跟踪后台作业。
+  const nfoSubmitting = new Set();
+  function openTaskNfo(row) {
+    const v=row.view,task=v.task;
+    if(!task.library||!task.seriesId||!task.source||task.replacement||task.mergeOnly)return;
+    const adult=confirmedAdultDisplay(),viewer=tasteOwner(),key=downloadSeriesKey(task);
+    const box=document.createElement('div');
+    box.className='dl-nfo';box.hidden=true;
+    const info=subText(box,'div','','');
+    info.setAttribute('role','status');
+    const line=subText(info,'strong','','');
+    subText(line,'span','','分集 NFO').title='按本季已下载的独立视频统计，补集与重复任务不重复计数。';
+    const count=subText(line,'span','',''),gap=subText(line,'span','',''),note=subText(info,'span','','');
+    const action=dlAction('重试 NFO','ghost',()=>check(unavailable?'read':'retry'));
+    action.hidden=true;box.append(action);v.mediaNote.after(box);
+    let busy=false,unavailable=false,jobId='',last='',nextRead=0,status;
+    const current=()=>taskDialogRow===row&&box.isConnected&&v.details.open&&v.order.hidden&&
+      tasteOwner()===viewer&&confirmedAdultDisplay()===adult&&downloadSeriesKey(v.task)===key&&
+      (adult||!isAdult(v.task))&&globalThis.aikanFamily?.can('taskView')!==false;
+    const writable=()=>!v.task.sharedReadOnly&&globalThis.aikanFamily?.can('files')!==false&&
+      status?.canRetry===true&&['pending','review'].includes(status.state);
+    function paint(data,message) {
+      status=data;unavailable=false;
+      if(!data||!data.total){box.hidden=true;return;}
+      box.hidden=false;
+      updateText(count,data.ready+'/'+data.total+' 份');
+      updateText(gap,data.pending>0?(data.state==='review'?'待核 ':'待补 ')+data.pending+' 份':'');
+      updateText(note,message||data.message||({processing:'正在核对分集资料…',off:'自动生成已关闭'})[data.state]||'');
+      box.dataset.state=data.state;
+      action.hidden=!writable();updateText(action,'重试 NFO');
+      action.title='仅补本季核实缺失的分集 NFO，不覆盖原文件，不重新下载视频。';
+    }
+    async function check(mode) {
+      if(!current()||busy||nfoSubmitting.has(key))return;
+      const t=v.task,signature=[t.progress?.done,t.progress?.recovered,t.status,t.mediaStatus?.state,t.sharedReadOnly].join();
+      if(!unavailable&&!writable())action.hidden=true;
+      if(mode==='poll'&&!jobId&&(unavailable||!v.hasFiles||Date.now()<nextRead||
+        last===signature&&status?.state!=='processing'&&status?.state!=='pending'))return;
+      const retry=mode==='retry';
+      if(retry&&(jobId||!writable()))return;
+      busy=true;action.disabled=true;
+      if(box.hidden){box.hidden=false;updateText(note,'正在核对…');}
+      try {
+        let notice='';
+        if(retry){
+          nfoSubmitting.add(key);
+          updateText(action,'补齐中…');
+          const result=await postJson('/api/offline/episodenforetry',
+            {source:t.source,seriesId:t.seriesId,adult},{timeoutMs:30000});
+          if(!current())return;
+          jobId=result.jobId;
+          if(jobId){updateText(note,result.message||'正在核对本季分集 NFO…');return;}
+          notice=result.message;
+        }else if(jobId){
+          const job=await api('/api/offline/job',{id:jobId},{timeoutMs:15000});
+          if(!current())return;
+          if(job.status==='running'){updateText(note,job.message||'正在补齐…');return;}
+          jobId='';notice=job.message;
+        }
+        const result=await api('/api/downloads/'+encodeURIComponent(t.id),
+          {view:'episodenfo',adult:adult?'1':'0'},{timeoutMs:30000});
+        if(!current())return;
+        paint(result.episodeNfo,notice);
+        last=signature;nextRead=Date.now()+(status?.state==='processing'?3500:8000);
+      }catch{
+        if(!current())return;
+        unavailable=true;jobId='';status=null;
+        updateText(note,retry?'未能确认提交结果，请重新读取。':'暂时无法核对分集资料。');
+        updateText(action,'重新读取');action.title='重新读取本季分集 NFO 状态';action.hidden=false;
+      }finally{
+        if(retry)nfoSubmitting.delete(key);
+        busy=false;action.disabled=!!jobId;
+      }
+    }
+    v.refreshNfo=()=>check('poll');
+    v.refreshNfo();
+  }
   function closeTaskDialog() {
     if (!taskDialogRow) return;
     var v = taskDialogRow.view;
     taskDialogRow = null;
+    v.refreshNfo=null;
+    v.options.querySelector('.dl-nfo')?.remove();
     if (v.details.open) v.details.close();
     backNav.schedule();
   }
@@ -3231,6 +3368,7 @@
     if (!taskDialogRow) return;
     v.details.showModal();
     v.details.scrollTop = 0;
+    if(!order)openTaskNfo(row);
     backNav.schedule();
   }
   function updateTaskDialog(row) {
@@ -5668,6 +5806,8 @@
     $('dEpCount').textContent = '0';
     return api('/api/detail', { source: state.viewSource, id: id }).then(function (d) {
       if (!isCurrent(seq)) return;
+      // 只允许本次请求的剧目使用“官方暂未提供分季”的证据。
+      if (d.noSeasonTable === true && (d.source !== state.viewSource || d.id !== String(id))) delete d.noSeasonTable;
       state.detail = d; state.line = 0;
       if (d.source) state.viewSource = d.source;
       state.localFiles = { detail:d, items:new Map(), at:0 };
@@ -10206,6 +10346,7 @@
   $('btnLibrary').addEventListener('click', function () { openLibrary(false); });
   $('btnDlLibrary').addEventListener('click', function () { openLibrary(true); });
   $('btnLibCancel').addEventListener('click', closeLibrary);
+  $('libSpaceRefresh').addEventListener('click', refreshStorageStatus);
   $('libForm').addEventListener('submit', function (e) { e.preventDefault(); saveDlSettings(); });
   $('libForm').querySelectorAll('[data-page]').forEach(function (tab) {
     tab.addEventListener('click', function () { libraryPage(tab.dataset.page); });
@@ -10230,6 +10371,7 @@
         else if(modal === $('followModal'))closeFollows();
         else if (modal === $('libraryModal')) closeLibrary();
         else if (modal === $('subscriptionsModal')) closeSubscriptions();
+        else if (modal === $('downloadsModal') && taskDialogRow) closeTaskDialog();
         else if (modal === $('downloadsModal')) closeDownloads();
         else if (modal === $('subscribeModal')) closeSubEditor();
         else if (modal === $('subRemovalModal')) closeRemovalOffer();
@@ -10587,7 +10729,7 @@
           if(target.kind==='tasks'&&globalThis.aikanFamily?.can('taskView')!==false)return openDownloads(target.taskId);
           if(target.kind==='subscriptions'&&globalThis.aikanFamily?.can('subscribe')!==false)return openSubscriptions();
           if(target.kind==='sources')return openManage();
-          if(target.kind==='storage')return openLibrary(false);
+          if(target.kind==='storage')return openLibrary(false,'storage');
           if(target.kind==='accountRequests'&&globalThis.aikanFamily?.can('admin')){
             openSettings();
             if($('familyToggle').getAttribute('aria-expanded')!=='true')$('familyToggle').click();

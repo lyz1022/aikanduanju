@@ -74,3 +74,18 @@ test('过滤掉空页后仍可按明确页数继续；组合词补查翻页继�
   assert.equal(last.items[0].id,'row3');
   assert.equal(last.hasMore,false);
 });
+
+test('不将红果 App 的变长分页扩大到缺少标志的结果或其他平台',async()=>{
+  const {catalog,provider,sources}=fixture(),q='山海回翻';
+  const rows=page=>Array.from({length:page},(_,i)=>({id:page+'-'+i,title:q+i}));
+  provider.search=async(_,page)=>({items:rows(page),channel:'app'});
+  sources.runtime=()=>({call:async(_,[,,page])=>({list:rows(page),hasMore:true})});
+  for(const source of ['hongguo','hema']){
+    assert.ok((await catalog.searchTitles(source,q,1)).hasMore);
+    assert.ok((await catalog.searchTitles(source,q,2)).hasMore);
+    assert.equal((await catalog.searchTitles(source,q,1)).hasMore,false);
+  }
+  provider.search=async(_,page)=>({items:rows(page),channel:'web',pageCount:2});
+  assert.ok((await catalog.searchTitles('hongguo',q,1)).hasMore);
+  assert.equal((await catalog.searchTitles('hongguo',q,2)).hasMore,false);
+});
