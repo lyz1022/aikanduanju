@@ -1,0 +1,18 @@
+爱看短剧 Android TV 客户端
+
+项目依据 GNU General Public License version 3 only 提供。完整源码与构建说明位于项目的 tv-android 目录。
+
+第三方运行组件
+AndroidX Media3 ExoPlayer、Extractor、HLS 与相关模块，AndroidX Annotation、Concurrent Futures、ExifInterface
+Copyright The Android Open Source Project. https://github.com/androidx/media
+
+OkHttp 与 Okio
+Copyright Square, Inc. https://github.com/square/okhttp  https://github.com/square/okio
+
+Guava 与 failureaccess
+Copyright Google LLC. https://github.com/google/guava
+
+Kotlin 标准库与 JetBrains Java Annotations
+Copyright JetBrains s.r.o. and contributors. https://github.com/JetBrains/kotlin
+
+以上运行组件保留 Apache License 2.0 许可和原作者权利。许可文本见 APK 内的 META-INF/androidx/annotation/annotation/LICENSE.txt。

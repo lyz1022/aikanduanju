@@ -36,7 +36,7 @@ function preferences(input) {
   return {liked,disliked,feedback,resetAt:Number(input?.resetAt)||0};
 }
 
-export function createTaste({db,users,downloads,sources,pool,allowed:canRead,localScope,now=Date.now}) {
+export function createTaste({db,users,downloads,sources,pool,allowed:canRead,localScope,subscriptionUid,now=Date.now}) {
   db?.exec(`CREATE TABLE IF NOT EXISTS taste_events (
     uid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     k TEXT NOT NULL, stamp INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(uid,k));
@@ -170,7 +170,9 @@ export function createTaste({db,users,downloads,sources,pool,allowed:canRead,loc
       }
     }
     // 共享订阅无法证明某一浏览器主动订阅，仅在访客本机确有该剧行为时关联。
-    const subscriptions=(subs?.all(uid||0)||[]).filter(permit);
+    // 账号制这里沿用订阅模块的归属映射，只有主管理员使用原站点的 owner=0。
+    const owner=subscriptionUid?(uid?subscriptionUid(uid):null):uid||0;
+    const subscriptions=owner==null?[]:(subs?.all(owner)||[]).filter(permit);
     const known=new Set([...signals,...events.filter(e=>e&&e.kind!=="seen")].map(key));
     const subscribed=new Set(subscriptions.map(key));
     for (const e of subscriptions) {

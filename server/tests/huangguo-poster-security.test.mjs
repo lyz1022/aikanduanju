@@ -57,3 +57,18 @@ test("动态响应仅接受图片或受限原始八位流，派生 WebP 还需 M
   for(const body of ["  <html>error",'{"error":1}',"[1]",""]) assert.equal(validDynamicPosterResponse(file("binary/octet-stream",body),false),false);
   assert.equal(validDynamicPosterResponse({contentType:"application/octet-stream",body:Buffer.alloc(3*1024*1024+1)},false),false);
 });
+
+test("官方压缩地址按实际栅格图片类型校验，只有核实原图允许 8 MiB",()=>{
+  const body=Buffer.from([0x89,0x50,0x4e,0x47]);
+  for (const contentType of ["image/png","image/jpeg","image/jpg","image/avif","IMAGE/WEBP; charset=binary"]) {
+    assert.equal(validDynamicPosterResponse({body,contentType},true),true,contentType);
+    for (const invalid of ["<html>fallback</html>", "<svg xmlns='http://www.w3.org/2000/svg'></svg>"]) {
+      assert.equal(validDynamicPosterResponse({body:Buffer.from(invalid),contentType},true),false);
+    }
+  }
+  const large={body:Buffer.alloc(8*1024*1024),contentType:"binary/octet-stream"};
+  assert.equal(validDynamicPosterResponse(large,false,true),true);
+  assert.equal(validDynamicPosterResponse({...large,contentType:"image/webp"},true,true),false);
+  assert.equal(validDynamicPosterResponse(large,false),false);
+  assert.equal(validDynamicPosterResponse({...large,body:Buffer.alloc(8*1024*1024+1)},false,true),false);
+});

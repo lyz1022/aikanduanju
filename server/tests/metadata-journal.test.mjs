@@ -243,3 +243,44 @@ for(const scenario of ['lag','stale','alien'])test('受管 JSON 硬链接发布�
     assert.deepEqual(await fs.readFile(file),original);
   }
 });
+
+for(const committed of [false,true])test('专用海报首建中断按本季索引核实 '+(committed?'已提交':'未提交'),async t=>{
+  const {root,index}=await seed(t,false),{tasks}=JSON.parse(await fs.readFile(index));
+  const owner=tasks[0],file=path.join(owner.dir,'poster.jpg');
+  const {publishMetadata}=await import('../metadata-journal.mjs');
+  await recoverMetadataJournal(root,tasks);
+  const data=Buffer.from([255,216,255,217]);
+  const st=await fs.stat(owner.dir,{bigint:true});
+  const {record}=await publishMetadata(root,file,data,0o644,null,null,{posterOwner:owner,parent:st.dev+':'+st.ino});
+  if(committed)owner.metadata=[{...record,origin:'source'}];
+  const wrong=structuredClone(tasks);wrong[0].seriesId='2';
+  await assert.rejects(recoverMetadataJournal(root,wrong),{code:'PROTECTED'});
+  assert.equal(await hasMetadataJournal(root),true);
+  await recoverMetadataJournal(root,tasks);
+  if(committed)assert.deepEqual(await fs.readFile(file),data);
+  else await assert.rejects(fs.stat(file),{code:'ENOENT'});
+  assert.equal(await hasMetadataJournal(root),false);
+});
+
+test('未标明专用海报首建身份的凭据仍需停下核实',async t=>{
+  const {root,index}=await seed(t,false),{tasks}=JSON.parse(await fs.readFile(index));
+  const file=path.join(tasks[0].dir,'poster.jpg');
+  const {publishMetadata}=await import('../metadata-journal.mjs');
+  await recoverMetadataJournal(root,tasks);
+  await publishMetadata(root,file,Buffer.from('未登记'),0o644);
+  await assert.rejects(recoverMetadataJournal(root,tasks),{code:'PROTECTED'});
+  assert.equal(await hasMetadataJournal(root),true);
+});
+
+test('海报首建父目录身份变化时不向同名新目录写入，即使文件名原先空缺',async t=>{
+  const {root,index}=await seed(t,false),{tasks}=JSON.parse(await fs.readFile(index));
+  const owner=tasks[0],file=path.join(owner.dir,'poster.jpg'),st=await fs.stat(owner.dir,{bigint:true});
+  const {publishMetadata}=await import('../metadata-journal.mjs');
+  await recoverMetadataJournal(root,tasks);
+  await fs.rename(owner.dir,owner.dir+'.held');
+  await fs.mkdir(owner.dir);
+  await assert.rejects(publishMetadata(root,file,Buffer.from('image'),0o644,null,null,
+    {posterOwner:owner,parent:st.dev+':'+st.ino}),{code:'PROTECTED'});
+  assert.deepEqual(await fs.readdir(owner.dir),[]);
+  assert.equal(await hasMetadataJournal(root),false);
+});

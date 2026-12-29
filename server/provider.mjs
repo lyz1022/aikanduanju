@@ -639,8 +639,21 @@ async function appSeriesDirectory(rawId, fresh = false) {
 }
 
 const SITE = "https://hongguoduanju.com";
+// 只用同一条片单内的官方字段，不能用上传时间、更新时间或本机首次看到的时间代替。
+function listingCard(raw) {
+  const row=api.itemToCard(raw),series=raw?.video_data??raw;
+  if(row.url&&String(series?.series_id)===row.url){
+    const seconds=String(series.first_visible_time??"");
+    if(/^[1-9]\d{9}$/.test(seconds)&&Number(seconds)*1000<=Date.now())row.publishedAt=Number(seconds)*1000;
+    const total=Number(series.episode_cnt??series.series_episode_info?.episode_cnt);
+    if(Number.isSafeInteger(total)&&total>0)row.totalEpisodes=total;
+  }
+  return row;
+}
 const card = (row) => ({
   ...(isMature(row) && {adult:true}),
+  ...(row.publishedAt&&{publishedAt:row.publishedAt}),
+  ...(row.totalEpisodes&&{totalEpisodes:row.totalEpisodes}),
   id: String(row.url),
   title: String(row.title || "").trim(),
   cover: normalizeCoverUrl(row.img || ""),
@@ -764,7 +777,7 @@ export const provider = {
     if (!Array.isArray(pageData?.recommendList))
       throw new Error("首页数据结构已变化");
     return {
-      items: cards(pageData.recommendList.map(api.itemToCard)),
+      items: cards(pageData.recommendList.map(listingCard)),
       page,
       // 官网 loaderData 自带真实分页（实测 page=5 时 totalPages=34），交给 catalog 判定 hasMore
       pageCount: Number(pageData?.pagination?.totalPages) || 0,
@@ -803,7 +816,7 @@ export const provider = {
       const pagination = pageData?.pagination || {};
       const totalPages = Number(pagination.totalPages) || 0;
       return {
-        items: cards(rows.map(api.itemToCard)),
+        items: cards(rows.map(listingCard)),
         page,
         pageCount: totalPages,
         hasMore: totalPages ? page < totalPages : false,

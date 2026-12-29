@@ -7,6 +7,11 @@ const positive=n=>Number.isSafeInteger(n)&&n>0;
 
 // 同步账号还须持有账号层的最新播放权。电视专用凭据不写入个人登录表。
 export function tvProgress({db,users,playSessions,now=Date.now}){
+  db.exec(`CREATE TABLE IF NOT EXISTS tv_completed(
+    account INTEGER NOT NULL REFERENCES tv_accounts(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,series TEXT NOT NULL,episode TEXT NOT NULL,local INTEGER NOT NULL,
+    PRIMARY KEY(account,source,series,episode,local)) WITHOUT ROWID`);
+  const complete=db.prepare('INSERT OR IGNORE INTO tv_completed VALUES(?,?,?,?,?)');
   const heads=db.prepare('SELECT * FROM tv_sessions WHERE version=? AND account=? AND login=?');
   const prior=db.prepare('SELECT * FROM tv_history WHERE account=? ORDER BY stamp DESC LIMIT 200');
   const put=db.prepare('INSERT OR REPLACE INTO tv_history VALUES(?,?,?,?,?)');
@@ -53,6 +58,8 @@ export function tvProgress({db,users,playSessions,now=Date.now}){
           adult:entry.adult,pos:Math.min(item.pos,item.dur),dur:item.dur,watchedMs:item.watchedMs,at};
         if(actor.sync)return users.putHistory(actor.owner,data);
         put.run(actor.account,source,id,JSON.stringify(data),stamp);
+        if(!entry.adult&&item.pos>=item.dur*.95&&item.pos<=item.dur)
+          complete.run(actor.account,source,id,episodeId,Number(!!entry.local));
         return {ok:true};
       };
       if(!actor.sync)return commit(stamp);

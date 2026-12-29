@@ -44,8 +44,12 @@ test("火龙只持久化通过的整剧，换集、失效、过期不再显示�
   const {open,r,change,expire}=await fixture(t,async()=>({playlist:"#EXTM3U\nhttps://v.gtimg.com/1.ts\n#EXT-X-ENDLIST\n",codec:"hevc"}));
   await r.call("home");
   await until(()=>r.status().count===1);
+  assert.equal(r.isVerified(item.id),true);
+  assert.equal(r.featuredRanks().new.get(item.id),1);
+  assert.equal(r.featuredRanks().hot.size,0);
   const copy=open();
   assert.equal(copy.status().count,1);
+  assert.equal(copy.featuredRanks().new.size,0);
   const key=item.id+":"+item.vids[0];
   const {url}=await r.call("play",["",key]);
   const sid=url.split("/")[3];
@@ -55,8 +59,11 @@ test("火龙只持久化通过的整剧，换集、失效、过期不再显示�
   change({...item,vids:[...item.vids].reverse()});
   await assert.rejects(r.call("detail",[item.id]));
   assert.equal(r.status().count,0);
+  assert.equal(r.isVerified(item.id),false);
+  assert.equal(r.featuredRanks().new.size,0);
   assert.throws(()=>r.playlist(sid,""));
-  expire(); assert.equal(copy.status().count,0);copy.dispose();
+  expire(); assert.equal(copy.status().count,0);
+  assert.equal(copy.isVerified(item.id),false);copy.dispose();
 });
 test("火龙混合 HEVC 和 AVC 只转临时副本，保留原片且输出可解码",{
   skip:spawnSync("ffmpeg",["-version"]).status!==0,timeout:30000
@@ -82,6 +89,7 @@ test("火龙混合 HEVC 和 AVC 只转临时副本，保留原片且输出可解
   await m.ready;
   const {id}=await m.create({source:"huolong",id:item.id,mode:"all",merge:true,keepEpisodes:true});
   await until(()=>!["queued","running","merging"].includes(m.get(id).status));
+  await until(()=>m.idleForMaintenance()); // 任务完成后还会保存索引，等落盘再清理临时目录。
   const job=m.get(id);
   assert.equal(job.merged.status,"done",job.merged.error);
   assert.ok(Math.abs(job.merged.duration-4)<0.2);

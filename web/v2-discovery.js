@@ -237,18 +237,73 @@ window.createDiscovery = function (app) {
   document.addEventListener('pointerdown',e=>{if(!box.contains(e.target))dismiss();});
   window.addEventListener('storage',e=>{if(!popup.hidden && (!e.key||e.key===scope()?.key))suggest();});
   const main = $('homeHero');
+  const refresh=$('hhRefresh');
   // 仅切换已过滤的当前片单。每次恢复可见或手动操作后都重新留出一整段阅读时间。
   const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
   const interval=8000;
-  let timer,hovered=false,pressing=false,inView=!window.IntersectionObserver;
-  function canRotate(){
-    return !reduceMotion.matches&&!hovered&&!pressing&&inView&&!document.hidden&&state.mode==='home'&&
-      state.heroPool?.length>1&&!main.classList.contains('hidden')&&
+  let timer,daily,dayTimer,hovered=false,pressing=false,inView=!window.IntersectionObserver;
+  function canAdvance(){
+    return !hovered&&!pressing&&!document.hidden&&state.mode==='home'&&!daily?.busy&&
       !main.querySelector(':focus-visible')&&$('hhMore').getAttribute('aria-expanded')!=='true'&&
       !document.querySelector('html[data-tv-layout],html[data-management],#player:not(.hidden),.modal:not(.hidden),dialog[open],.tbmenu.open,.topbar.menu-open,.search-editing,#searchSuggestions:not([hidden])');
   }
+  function canRotate(){
+    return !reduceMotion.matches&&inView&&state.heroPool?.length>1&&!main.classList.contains('hidden')&&canAdvance();
+  }
+  function currentDaily(batch){
+    return batch && daily===batch && batch.source===cur() && batch.owner===app.searchOwner() &&
+      batch.adult===app.searchAdult() && !window.aikanFamily?.limited() && state.mode==='home';
+  }
+  function dailyVisible(){
+    return currentDaily(daily) && (inView||!state.heroPool?.length) && canAdvance();
+  }
+  function setDaily(meta){
+    // 以服务器距离下一次 04:00 的时长为准，设备时区或时钟偏差不影响换日。
+    const remaining=meta?.nextAt-meta?.serverTime;
+    const owner=app.searchOwner?.();
+    daily=owner && typeof meta?.batch==='string' && meta.batch && !window.aikanFamily?.limited()
+      ? {owner,source:cur(),adult:app.searchAdult(),batch:meta.batch,canShuffle:meta.canShuffle===true,
+        due:Number.isFinite(remaining)&&remaining>0?Date.now()+remaining:0} : null;
+    refresh?.classList.toggle('hidden',!daily?.canShuffle);
+    refresh?.removeAttribute('aria-busy');
+    schedule();
+  }
+  async function refreshDaily(manual){
+    const prev=daily;
+    if(!currentDaily(prev)||prev.busy||(manual?!prev.canShuffle:!dailyVisible()))return;
+    const view=app.viewToken(),hero=state.heroItem;
+    const current=()=>currentDaily(prev)&&view===app.viewToken()&&hero===state.heroItem;
+    prev.busy=true;
+    refresh?.setAttribute('aria-busy','true');
+    schedule();
+    try{
+      const result=manual
+        ? await app.tasteRequest('/api/for-you',{mode:'featured',source:prev.source,batch:prev.batch})
+        : await app.firstHome();
+      if(!current())return;
+      const cards=manual?result?.items:result?.featured;
+      if(!Array.isArray(cards)||!result.daily?.batch)throw new Error('未取得精选');
+      if(result.daily.batch===prev.batch && app.sameFeatured(cards)){
+        setDaily(result.daily);
+        if(manual)app.toast('暂时没有更多精选');
+      }else app.renderHeroPool(cards,result.daily,true);
+    }catch{
+      if(!current())return;
+      if(manual)app.toast('精选更新失败，请稍后重试');
+      if(prev.due<=Date.now())prev.due=Date.now()+5*60*1000;
+    }finally{
+      if(daily===prev){
+        prev.busy=false;
+        refresh?.removeAttribute('aria-busy');
+        schedule();
+      }
+    }
+  }
+  refresh?.addEventListener('click',()=>refreshDaily(true));
   function schedule(){
     clearTimeout(timer);
+    clearTimeout(dayTimer);
+    if(daily?.due&&dailyVisible())dayTimer=setTimeout(()=>refreshDaily(false),Math.max(0,daily.due-Date.now()));
     if(canRotate())timer=setTimeout(()=>{if(canRotate())app.stepHero(1,true);},interval);
   }
   // 只让上一张海报翻出，避免翻动按钮和页码。保留已有图片节点，不重复请求旧封面。
@@ -310,7 +365,7 @@ window.createDiscovery = function (app) {
   main.addEventListener('focusin',schedule);
   main.addEventListener('focusout',()=>queueMicrotask(schedule));
   const layers=new MutationObserver(schedule);
-  for(const el of document.querySelectorAll('.modal,.tbmenu,.topbar,.tb-main,#player,#homeHero'))
+  for(const el of document.querySelectorAll('.modal,.tbmenu,.topbar,.tb-main,#player,#homeHero,#main,#content'))
     layers.observe(el,{attributeFilter:['class']});
   for(const el of document.querySelectorAll('dialog'))layers.observe(el,{attributeFilter:['open']});
   layers.observe(document.documentElement,{attributeFilter:['data-tv-layout','data-management']});
@@ -429,5 +484,5 @@ window.createDiscovery = function (app) {
     const step=Math.min(Math.max(1,Math.floor(n/2)),getComputedStyle(grid).gridTemplateColumns.split(' ').length);
     for(let k=0;k<step;k++)grid.append(cards[k]);
   };
-  return {clear,choices,turn,stopTurn,featured,shelves,commitSearch,dismissSearch,activity};
+  return {clear,choices,turn,stopTurn,featured,setDaily,dailyState:()=>daily,shelves,commitSearch,dismissSearch,activity};
 };

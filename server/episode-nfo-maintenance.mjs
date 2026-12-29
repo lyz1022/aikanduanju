@@ -7,6 +7,15 @@ import {isArchivedSource} from './source-archive.mjs';
 import {isMature} from './recommend-pool.mjs';
 import {clearPendingNfo,publicationIdentity,videoVersion} from './video-link.mjs';
 
+const nfoStages=new Set(['directory','prepare','create','empty','write','sync','verify','prelink','link','linked',
+  'release','released','directory-sync']);
+const nfoCode=value=>['EACCES','EPERM','ENOSPC','EDQUOT','EIO','ENOENT','EEXIST','EROFS','EXDEV',
+  'PROTECTED','NOT_FOUND','BUSY','BAD_INPUT','EPISODE_CONFLICT','TIMEOUT','CATALOG_UNAVAILABLE'].includes(value)?value:'UNKNOWN';
+export function nfoFailure(error){
+  return {code:nfoCode(error?.code),...(nfoStages.has(error?.nfoStage)&&
+    {nfoStage:error.nfoStage,nfoCause:nfoCode(error.nfoCause)})};
+}
+
 const key=(s,id)=>JSON.stringify([s,id]);
 const interval=6*3600000,retryInterval=5*60000;
 const eligible=t=>t.library&&!t.mergeOnly&&!t.recovered&&!t.replacement&&
@@ -201,7 +210,7 @@ export function createNfoMaintenance({dataDir,downloads,episodeNfo,excluded,prot
           result.checked++;result.created+=r.created;result.pending+=r.pending;
         }catch(e){
           result.failed++;
-          log(JSON.stringify({event:'episode_nfo_retry_deferred',code:e.code||'unavailable'}));
+          log(JSON.stringify({event:'episode_nfo_retry_deferred',...nfoFailure(e)}));
         }
       }
       if(!pendingOnly||result.checked||result.failed)log(JSON.stringify({event:'episode_nfo_checked',...result}));

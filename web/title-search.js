@@ -192,5 +192,24 @@
     node.append(text.slice(end));
     return node;
   }
-  return {compile,match,normalize,compare,highlight};
+  // 仅对当前账号可选的系列排序。忽略季号，不参与订阅、换源、归属和自动选择。
+  function organizeGroups(groups,title,season) {
+    const name=text=>compile(text).key.replace(/(?<![零一二三四五六七八九十百千万\d])([一二三四五六七八九])(?=个)/g,
+      n=>String(digit.indexOf(n)));
+    const key=name(title);
+    if(!key)return groups;
+    const query=compile(key);
+    function score(candidate) {
+      if(!candidate)return 0;
+      if(candidate===key)return 1000;
+      if(Math.min(candidate.length,key.length)<4)return 0;
+      const hit=match(query,{title:candidate})||match(compile(candidate),{title:key});
+      return hit?.score||0;
+    }
+    return groups.map(group=>{
+      const rank=score(name(group.name));
+      return {group,rank,occupied:rank&&group.seasons.has(season)?1:0};
+    }).sort((a,b)=>b.rank-a.rank||a.occupied-b.occupied).map(item=>item.group);
+  }
+  return {compile,match,normalize,compare,highlight,organizeGroups};
 });

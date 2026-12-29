@@ -161,3 +161,20 @@ test('R07 账号制跨用户隐私、平台撤权、存量订阅、主管理员�
   assert.equal((await req(admin,'offline/fieldeditor',{...key,mode:'read',scope:'season'})).data.fields.title.value,markers[0]);
   console.log('R07 主管理员沿用 owner=0，账号与平台撤权不删记录，撤权前管理预览不可复用');
 });
+
+test('已授权共享季可读取海报核验，不能越权写入，读取不挤占管理审计', {timeout:60000},async t=>{
+  const a=await fresh(t),{actors:{admin,member,trusted},req}=a;
+  const status=who=>req(who,'offline/postercheck',key);
+  assert.equal((await status(null)).status,401);
+  assert.equal((await status(member)).status,403);
+  assert.equal((await req(trusted,'offline/postercheck',{...key,seriesId:'1000000102'})).status,403);
+  assert.equal((await req(admin,'offline/postercheck',{...key,seriesId:'1000000102'})).status,200);
+  for(const actor of [admin,trusted]){
+    const check=await status(actor);
+    assert.equal(check.status,200);
+    assert.equal(check.data.state,'ok');
+    assert(!check.text.includes(a.root));
+    assert.equal((await req(actor,'offline/posterfill',{...key,proof:check.data.proof})).status,403);
+  }
+  assert.equal(a.db.prepare("SELECT count(*) n FROM family_audit WHERE op='offline/postercheck'").get().n,0);
+});

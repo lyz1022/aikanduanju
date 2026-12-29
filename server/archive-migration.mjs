@@ -10,6 +10,8 @@ import { checkPath, matchesFile } from "./library.mjs";
 import { openRegular } from "./offline-inspect.mjs";
 import { legacyTaskFingerprint } from "./season-archive.mjs";
 import { fail } from "./errors.mjs";
+import { statIdentityRepresentation } from "./stat-identity.mjs";
+export { statIdentityRepresentation };
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 const keyOf = (s,id) => hash(JSON.stringify([s,id]));
@@ -23,16 +25,6 @@ const same = (a,b) => a&&b&&a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mti
 const dirIdentity = s=>({dev:s.dev,ino:s.ino});
 const sameDir = (s,r)=>s?.isDirectory()&&r&&s.dev===r.dev&&s.ino===r.ino;
 const recordMatches = (s,r) => s&&r&&s.isFile()&&s.dev===r.dev&&s.ino===r.ino&&s.size===r.bytes&&s.mtimeMs===r.modified;
-// libuv的dev/ino为uint64；Node的普通Stats和BigIntStats分别经过Float64Array和BigInt64Array。
-// 仅说明两个表示在同一stat对象上相容，绝不是两个文件inode相等的判据。
-// 任何真实跨对象归属仍必须独立比较精确BigInt以及安全路径/fd。
-const minInt64=-(1n<<63n),maxInt64=(1n<<63n)-1n;
-export function statIdentityRepresentation(num,big){
-  if(!Number.isFinite(num)||!Number.isInteger(num)||num<0||typeof big!=="bigint"||big<minInt64||big>maxInt64)return "mismatch";
-  if(big>=0n&&Number(big)===num)return "direct";
-  if(big<0n&&Number(BigInt.asUintN(64,big))===num)return "unsigned64";
-  return "mismatch";
-}
 function identityRepresentation(n,b){
   const deviceRepresentation=statIdentityRepresentation(n.dev,b.dev),
     inodeRepresentation=statIdentityRepresentation(n.ino,b.ino);

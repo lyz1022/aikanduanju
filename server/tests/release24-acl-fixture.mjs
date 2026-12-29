@@ -32,8 +32,9 @@ export async function setup({enable=true,accounts=false}={}){
   const dataDir=path.join(root,'data'),backupDir=path.join(root,'backups');
   await fs.mkdir(dataDir);await fs.mkdir(backupDir);
   const db=openDb(dataDir),posterCache=createPosterCache({dir:path.join(dataDir,'online-posters')});
-  let server,backups,offline,playMetrics,inbox,subscriptions;
+  let server,backups,offline,playMetrics,inbox,subscriptions,recommend;
   async function close(){
+    recommend?.stop();
     server?.closeAllConnections();if(server?.listening)await new Promise(r=>server.close(r));
     await posterCache.close();await backups?.stop();offline?.stop();playMetrics?.stop();inbox?.stop();subscriptions?.stop?.();db.close();
     await fs.rm(root,{recursive:true,force:true,maxRetries:4});
@@ -56,7 +57,7 @@ export async function setup({enable=true,accounts=false}={}){
       lines:[{flag:'default',name:'线路',episodes:onlineEpisodes}]};
     const list=()=>({items:structuredClone([...details,sample]),classes:[],featured:[],hasMore:false});
     const catalog={
-      home:s=>s===source?list():{...list(),items:[]},category:list,recommend:list,searchTitles:(s,q,page,flags)=>{
+      home:s=>s===source?{...list(),source}:{...list(),source:s,items:[]},category:list,recommend:list,searchTitles:(s,q,page,flags)=>{
         const data=list();
         if(flags)for(const item of data.items)Object.assign(item,flags(item.source,item.id));
         return data;
@@ -112,7 +113,7 @@ export async function setup({enable=true,accounts=false}={}){
     const playSessions=createPlaySessions(db);
     const television=createTelevision({...deps,family,playSessions,offline});
     const options={...deps,localScope:accounts?family.localScope:undefined,allowed:family.allowed,can:family.can,familyEnabled:family.enabled};
-    const recommend=createRecommend(options);
+    recommend=createRecommend(options);
     const playlists=createPlaylists({...options,localEnabled:()=>true});
     inbox=createNoticeCenter({...options,subscriptions});
     playMetrics=createPlayMetrics({db,sources});

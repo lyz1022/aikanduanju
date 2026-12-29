@@ -54,6 +54,20 @@ export function createTVAccounts({db,users,sources,family,now=Date.now}){
   const loginInfo=db.prepare('SELECT t.* FROM tv_accounts t JOIN tv_logins l ON l.account=t.id WHERE l.digest=? AND l.expires>? AND t.enabled=1');
   const canOwn=uid=>!!uid&&(!family?.enabled()||family.can(uid,'personal'));
   const delegated=(owner,source)=>!family?.platform||family.platform(owner,source);
+  // 已有订阅或分季检查提交目录时，只为当时和提交时均获准的电视成员建立可比证据。
+  const active=db.prepare('SELECT id,owner,grants,sync,revision FROM tv_accounts WHERE enabled=1');
+  const authorization=db.prepare('SELECT id,owner,grants,sync,revision FROM tv_accounts WHERE id=? AND enabled=1');
+  function observers(source){
+    return active.all().filter(r=>canOwn(r.owner)&&delegated(r.owner,source)&&JSON.parse(r.grants).includes(source))
+      .map(r=>({owner:r.owner,account:r.id,revision:r.revision,sync:!!r.sync,
+        platforms:JSON.parse(r.grants).filter(s=>delegated(r.owner,s))}));
+  }
+  function stillAuthorized(a,source){
+    const r=authorization.get(a.account);
+    return !!r&&r.revision===a.revision&&r.owner===a.owner&&a.sync===!!r.sync&&
+      canOwn(r.owner)&&delegated(r.owner,source)&&JSON.parse(r.grants).includes(source)&&
+      (!a.token||loginInfo.get(fingerprint(a.token),now())?.id===r.id);
+  }
   const manageable=user=>{
     if(!user||users.auth(user.token)?.id!==user.id||!canOwn(user.id))deny();
   };
@@ -158,5 +172,5 @@ export function createTVAccounts({db,users,sources,family,now=Date.now}){
     family?.audit(user.id,'tv-'+b.action);
     return owner(user,adult);
   }
-  return {choices,login,logout,owner,change,authenticate,platformList};
+  return {choices,login,logout,owner,change,authenticate,platformList,observers,stillAuthorized};
 }

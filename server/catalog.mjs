@@ -98,8 +98,16 @@ function normVod(vod) {
   const id = String(pick(vod.vod_id, vod.id, vod.vid));
   if (!id) return null; // 没有 id 的条目点进去必然 400，直接丢弃
   const score = Number(pick(vod.score, 0)) || 0;
+  const season=Number(vod.vod_season??vod.season);
+  const collection=String(pick(vod.vod_collection_id,vod.collectionId));
+  const total=Number(vod.vod_total??vod.totalEpisodes);
   return {
     id,
+    ...(Number.isSafeInteger(season)&&season>0&&season<1000&&/^[\w.-]{1,100}$/.test(collection)&&{
+      season,collectionId:collection}),
+    ...(Number.isSafeInteger(total)&&total>0&&{totalEpisodes:total}),
+    ...(typeof vod.playable==='boolean'&&{playable:vod.playable}),
+    ...(Number.isSafeInteger(vod.publishedAt)&&vod.publishedAt>0&&{publishedAt:vod.publishedAt}),
     ...(isMature(vod) && {adult:true}),
     title: String(pick(vod.vod_name, vod.title, vod.name)),
     cover: String(pick(vod.vod_pic, vod.cover, vod.img, vod.pic)),
@@ -345,7 +353,7 @@ function createBuiltinSearch(provider) {
   return builtinSearch;
 }
 
-export function createCatalog({ provider, sources }) {
+export function createCatalog({ provider, sources, observeDirectory }) {
   const covers = createCovers(sources);
   // 七猫的已审核脚本只在片单中转出官方完结标志，详情中只有总数。
   // 仅在同一作品 ID、总数一致时采用片单证据，绝不用相似的剧名推断。
@@ -882,13 +890,19 @@ export function createCatalog({ provider, sources }) {
 
   async function detail(sourceId, id, options) {
     const entry = entryOf(sourceId);
-    const read = ()=>readDetail(entry, id, options);
-    const item = entry.id === "huolong" && entry.type === "native" ? await read() : await observeCatalog(entry,read);
-    item.library = suggestSeries(item);
-    return item;
+    // 只接收现有背景检查明确核实来源身份的结果。不因查询电视更新而重新访问来源。
+    const commit=options?.metadataOnly&&(options.freshSeason||Object.hasOwn(options,'subscriptionMerge'))
+      ?observeDirectory?.(entry.id,String(id)):null;
+    let item,confirmed=false;
+    const read=()=>readDetail(entry,id,options,()=>{confirmed=true;});
+    try{
+      item = entry.id === "huolong" && entry.type === "native" ? await read() : await observeCatalog(entry,read);
+      item.library = suggestSeries(item);
+      return item;
+    }finally{commit?.(confirmed?item:null);}
   }
 
-  async function readDetail(entry, id, { subscriptionMerge = false, metadataOnly = false, verifyIdentity = false, freshSeason = false } = {}) {
+  async function readDetail(entry, id, { subscriptionMerge = false, metadataOnly = false, verifyIdentity = false, freshSeason = false } = {},confirm) {
     if (freshSeason && (entry.id !== "hongguo" || entry.type !== "builtin" || !entry.builtin))
       throw fail("NOT_FOUND", "红果分季来源不可用");
     if (entry.type === "builtin") {
@@ -914,6 +928,7 @@ export function createCatalog({ provider, sources }) {
         throw error;
       }
       if ((freshSeason || verifyIdentity) && String(data.id) !== String(id)) throw fail("BAD_INPUT", "来源返回的剧号不匹配");
+      if(String(data.id)===String(id))confirm?.();
       const episodes = (data.episodes || []).map((ep, index) => ({
         id: String(ep.id),
         name: ep.title || "第 " + (index + 1) + " 集",
@@ -1006,6 +1021,7 @@ export function createCatalog({ provider, sources }) {
     if (!norm) throw fail("EMPTY", "详情为空");
     if (verifyIdentity && String(pick(vod.vod_id,vod.id,vod.vid)) !== String(id))
       throw fail("BAD_INPUT","来源返回的剧号不匹配");
+    if(String(pick(vod.vod_id,vod.id,vod.vid))===String(id))confirm?.();
     covers.attach(entry, norm, vod);
     let lines = splitPlayUrl(vod.vod_play_url, vod.vod_play_from);
     const checked = checkNumberedLine(entry, String(id), vod, lines);

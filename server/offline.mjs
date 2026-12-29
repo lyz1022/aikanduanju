@@ -1,13 +1,15 @@
 import {createMediaVersions,offerTier} from './media-versions.mjs';
 import {createEpisodeNfo} from './episode-nfo.mjs';
 import {createNfoMaintenance} from './episode-nfo-maintenance.mjs';
+import {inspectSeasonFiles} from './season-files.mjs';
+import {finishSeasonRemoval} from './season-remove.mjs';
 import {createRecycle} from './recycle.mjs';
 import {subscriptionActiveSQL} from './season-policy.mjs';
 import { seasonStatus } from './season-status.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { checkPath, matchesFile, episodeNumbers } from './library.mjs';
+import { checkPath, matchesFile, episodeNumbers, detachedGroup, seasonDir } from './library.mjs';
 import { findLocalPoster } from "./local-poster.mjs";
 import { contributesMetadata } from './season-archive.mjs';
 import { createOfflineSeasons } from "./offline-seasons.mjs";
@@ -123,6 +125,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
   const nfoMaintenance=createNfoMaintenance({dataDir,downloads,episodeNfo,excluded,protectedSeason,
     checking:(s,id)=>checking.has(ownerKey(s,id))});
   downloads.setOfflinePolicy({episodeNfo,allowVersion:mediaVersions.allowed,recycle:recycle.blocked,excluded,cleanStamp,protected:protectedSeason,minFreeGB:(s,id)=>settings(s,id).minFreeGB,
+    hasRecycleEntries:recycle.hasEntries,recycleUnresolved:recycle.unresolved,
     hasHistory:()=>!!db.prepare("SELECT 1 FROM subscriptions WHERE json_valid(state) AND json_extract(state,'$.done')>0 LIMIT 1").get(),
     checking:(s,id)=>checking.has(ownerKey(s,id)),
     // 请求中的读取由下载器锁保护；最近15分钟的跨账号进度也保守视为可能正在播放。
@@ -385,7 +388,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     return {source,seriesId,groupId,seriesName,title,tags,bytes,keep,season,active,external,
       ...(item.addedAt&&{addedAt:item.addedAt,contentUpdatedAt:item.contentUpdatedAt}),
       ...(item.downloadedAt&&{downloadedAt:item.downloadedAt}),
-      ...(item.seasonRelative&&{seasonRelative:true}),
+      ...(item.seasonRelative&&{seasonRelative:true}),...(item.seasonFilesRemoved&&{seasonFilesRemoved:true}),
       ...(anchors&&{compact:true,...(anchor&&{anchor})}),
       ...(item.adult&&{adult:true}),...(item.downloadPaused&&{downloadPaused:true,pauseReason:item.pauseReason}),
       ...(item.orderChanged&&{orderChanged:true}),...(item.orderWatch&&{orderWatch:true}),
@@ -453,6 +456,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       }
       const busy=['queued','running','merging','paused'].includes(t.status);
       item.active ||= busy;
+      if(t.seasonFilesRemoved)item.seasonFilesRemoved=true;
       if(t.posterVersion)item.posterVersion=Math.max(item.posterVersion||0,t.posterVersion);
       item.updatedAt=Math.max(item.updatedAt,t.updatedAt||t.createdAt);
       if(listing&&downloads.contentTimes){
@@ -560,6 +564,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     }
     for(const item of map.values()){
       const {source:s,seriesId:id}=item;
+      if(item.bytes||item.merged)delete item.seasonFilesRemoved;
       const {ids:mergedIds,numbers:mergedNumbers}=merged.get(ownerKey(s,id))||{};
       for(const ep of item.episodes.values()){
         if(ep.status==='missing'&&mergedIds?.has(ep.id))ep.status='merged';
@@ -1003,25 +1008,38 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     if(valid?.localExclusive&&groups.some(g=>!valid.localExclusive(g.source,g.seriesId)))
       throw fail('PROTECTED','片单归属已变化或视频已共用，请重新核对');
   }
-  function validSelection(g,watchedOnly,batch){
+  function validSelection(g,watchedOnly,batch,removeFiles){
     if(!g||typeof g.source!=='string'||typeof g.seriesId!=='string')return false;
     // 仅明确选择整季的请求可由服务端生成分集清单。普通请求缺少 ids 时不能默认全选。
     if(batch)return !!g.source&&!!g.seriesId&&g.includeMerged===true&&!watchedOnly&&
       !('ids' in g)&&!('mergedOriginals' in g)&&typeof g.groupId==='string'&&!!g.groupId&&
       Number.isSafeInteger(g.season)&&Number.isFinite(g.updatedAt)&&Number.isSafeInteger(g.ready)&&
-      g.ready>=0&&typeof g.merged==='boolean'&&(g.ready>0||g.merged);
+      g.ready>=0&&typeof g.merged==='boolean'&&(g.ready>0||g.merged||removeFiles);
     return Array.isArray(g.ids)&&(!('mergedOriginals' in g)||typeof g.mergedOriginals==='boolean')&&
       (!('includeMerged' in g)||typeof g.includeMerged==='boolean')&&
       !(g.mergedOriginals&&(g.includeMerged||watchedOnly))&&!(g.includeMerged&&watchedOnly);
   }
-  async function plan(uid,groups,watchedOnly,valid,batch){
+  async function seasonAssets(tasks){
+    if(!tasks.length||tasks.some(t=>t.recovered||t.mergeOnly&&t.merged?.status!=='done'||
+       t.partialOrderHandoff||recycle.unresolved(t)))bad('本季仍有待核或回收中的内容');
+    const primary=tasks.find(t=>!t.mergeOnly);
+    if(!primary)bad('无法确认本季归属');
+    const {source,seriesId}=primary;
+    if(recycle.hasEntries(source,seriesId))bad('本季仍有回收记录，请先恢复或清空对应记录');
+    if(downloads.archiveProtection?.(source,seriesId)||downloads.hasPendingOrder?.(source,seriesId)||
+       tasks.some(t=>t.episodes.some(e=>e.provisional&&e.status==='done'&&!e.superseded&&e.file)))
+      bad('本季档案或分集顺序待确认，未清理任何文件');
+    const assets=await inspectSeasonFiles({root:dataDir,tasks,allTasks:downloads.shelfTasks()});
+    return {...assets,task:primary.id,groupId:primary.library.groupId,season:primary.library.season};
+  }
+  async function plan(uid,groups,watchedOnly,valid,batch,removeFiles=false){
     if(!Array.isArray(groups)||!groups.length)bad('请先选择要清理的分集');
-    if(!groups.every(g=>validSelection(g,watchedOnly,batch)))bad('清理范围无效');
+    if(!groups.every(g=>validSelection(g,watchedOnly,batch,removeFiles)&&(!removeFiles||g.includeMerged===true&&!watchedOnly)))bad('清理范围无效');
     requireFiles(valid,groups);
     const wanted=new Set(groups.map(g=>ownerKey(g.source,g.seriesId)));
     if(wanted.size!==groups.length)bad('同一季不可重复提交');
     const {items,records,tasks,proofs}=await index(uid,wanted,{checkRating:!!batch,known:batch?.known});
-    const removals=[],verified=[];
+    const removals=[],verified=[],assets=[],extra=[];
     for(const group of groups){
       const {source:s,seriesId:id,includeMerged,mergedOriginals}=group;
       const item=items.find(v=>v.source===s&&v.seriesId===id);
@@ -1039,7 +1057,8 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       if(includeMerged){
         if(item.episodes.some(e=>e.status==='damaged')||item.episodes.filter(e=>e.status==='ready').length!==ids.length)
           bad('请核对本季分集完整性后重新预览');
-        if(!ids.length&&!item.merged)bad('本季已没有可删除的视频');
+        if(!ids.length&&!item.merged&&(!removeFiles||!item.episodes.some(e=>e.status==='cleaned')))
+          bad('本季已没有可删除的视频');
       }
       if(mergedOriginals&&(!item.originalsVerified||ids.length!==item.episodes.length||
         ids.some((ep,n)=>ep!==item.episodes[n].id)))bad('无法确认合并视频与原片一一对应，停止清理');
@@ -1054,6 +1073,13 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       }
       if(!includeMerged)continue;
       const seasonTasks=tasks.filter(t=>t.source===s&&t.seriesId===id);
+      if(removeFiles){
+        const result=await seasonAssets(seasonTasks);
+        if(!ids.length&&!item.merged&&!result.files.length&&!result.folders.length)
+          bad(result.preserved?'仅有未认领或受保护的资料，已保留':'本季没有可删除的资料');
+        assets.push(result);
+        for(const row of result.files)extra.push({task:result.task,file:row.file,bytes:row.bytes});
+      }
       // 合并任务的临时分集信息不会持久保留，必须另有原始分集记录供清理后查看、恢复。
       const known=new Set(seasonTasks.filter(t=>!t.mergeOnly&&!t.recovered)
         .flatMap(t=>t.episodes.filter(e=>!e.superseded).map(e=>e.epId)));
@@ -1071,19 +1097,21 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     requireUniqueFiles(removals);
     const token=randomUUID();
     while(plans.size>30)plans.delete(plans.keys().next().value);
-    const bin=await recycle.previewMove(removals);
+    const bin=await recycle.previewMove(removals,extra);
+    const seasonFiles=removeFiles?{count:extra.length,bytes:sum(extra),preserved:assets.reduce((n,a)=>n+a.preserved,0),
+      folders:assets.reduce((n,a)=>n+a.folders.length,0)}:null;
     requireFiles(valid,groups);
-    plans.set(token,{uid,groups,watchedOnly,removals,bin,batch,verified,expires:Date.now()+120000});
-    return {ok:true,token,bytes:sum(removals),...(bin&&{recycle:bin}),...(batch&&{seasons:verified}),
+    plans.set(token,{uid,groups,watchedOnly,removals,bin,batch,verified,assets,removeFiles,expires:Date.now()+120000});
+    return {ok:true,token,bytes:sum(removals),...(seasonFiles&&{seasonFiles}),...(bin&&{recycle:bin}),...(batch&&{seasons:verified}),
       count:removals.length,mergedCount:removals.filter(r=>r.covered).length};
   }
   async function confirm(uid,token,automatic=false,valid){
     const p=plans.get(token);
     if(!p||p.uid!==uid||p.expires<Date.now())bad('清理预览已过期，请重新确认');
     plans.delete(token);
-    const fresh=await plan(uid,p.groups,p.watchedOnly,valid,p.batch);
+    const fresh=await plan(uid,p.groups,p.watchedOnly,valid,p.batch,p.removeFiles);
     const current=plans.get(fresh.token);plans.delete(fresh.token);
-    if(key(p.removals)!==key(current.removals)||key(p.bin)!==key(current.bin)||
+    if(key(p.assets)!==key(current.assets)||key(p.removals)!==key(current.removals)||key(p.bin)!==key(current.bin)||
       p.batch&&key(p.verified)!==key(current.verified))bad('预览后文件已变化，未执行清理');
     if(p.bin){
       // 回收前的检查点、逐文件校验均可异步耗时，移动前重新核实独占权。
@@ -1092,12 +1120,24 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     }
     return commit();
     async function commit(move){
-    let removed=0;
+    let removed=0,folders=0;
     try{
-    for(const {source:s,seriesId:id} of p.groups){
+    for(const [pos,{source:s,seriesId:id}] of p.groups.entries()){
       await downloads.withOfflineLock(s,id,async lock=>{
         const {tasks,save,clearMerged}=lock,batch=[];
-        for(const row of p.removals.filter(v=>v.s===s&&v.id===id)){
+        const assets=p.assets[pos];
+        const rows=p.removals.filter(v=>v.s===s&&v.id===id);
+        const emptyDirOnly=assets&&!assets.files.length&&!rows.length;
+        function guard(){
+          requireFiles(valid,[{source:s,seriesId:id}]);
+          if(protectedSeason(s,id)||checking.size||downloads.hasPendingOrder?.(s,id)||
+              assets&&(recycle.hasEntries(s,id)||!move&&!emptyDirOnly&&tasks.some(t=>recycle.blocked(t))))bad('本季状态或回收策略已变化，请重新核对');
+        }
+        if(assets){
+          guard();
+          if(key(await seasonAssets(tasks))!==key(assets))bad('本季资料已变动，请重新预览');
+        }
+        for(const row of rows){
           const owner=tasks.find(t=>t.id===row.task);
           const ep=row.covered?owner?.merged:owner?.episodes.find(e=>e.epId===row.ep&&!e.superseded);
           if(ep?.status!=='done'||!validName(ep.file)||path.join(owner.dir,ep.file)!==row.file||protectedSeason(s,id)||checking.size)bad('文件已变动，停止清理');
@@ -1147,14 +1187,29 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
           removed++;
           if(row.covered)clearMerged(owner);
         }
-        if(move){removed+=await move(batch,lock);return;}
+        if(move&&!emptyDirOnly){removed+=await move(batch,lock,assets);return;}
+        if(assets){
+          // 仅在完整季的所有视频均按清单清理后移除资料。保留稳定 ID、禁补标记和历史。
+          for(const t of tasks)for(const ep of t.episodes){
+            if(ep.status==='done'&&ep.file&&!ep.superseded&&!ep.inMerged&&excluded(s,id,ep.epId)&&
+                rows.some(row=>row.task===t.id&&row.ep===ep.epId))ep.file='';
+          }
+          folders+=await finishSeasonRemoval(dataDir,assets,lock,guard);
+          return;
+        }
         if(tasks[0]&&downloads.syncArchive)await downloads.syncArchive(tasks[0]);
         await save();
-      });
+      },p.removeFiles?{editScope:'season'}:undefined);
     }
     }catch(e){
       if(removed)bad('已清理 '+removed+' 个视频，其余未处理，请刷新后重新核对');
       throw e;
+    }
+    if(p.removeFiles){
+      const info={...fresh.seasonFiles,folders:move?0:folders};
+      return {ok:true,count:removed,mergedCount:fresh.mergedCount,seasonFiles:info,...(move&&{released:0}),
+        message:(move?'已移入同卷回收区':'已清理')+' '+removed+' 个视频、'+info.count+' 份本季资料'+
+          (info.preserved?'，另保留 '+info.preserved+' 项受保护内容':'')+'。已删除的分集不会自动补回'};
     }
     if(move)return {ok:true,count:removed,mergedCount:fresh.mergedCount,released:0,message:'已移入同卷回收区，未释放磁盘空间。自动补集会跳过这些分集'};
     return {ok:true,count:removed,mergedCount:fresh.mergedCount,message:'已清理 '+removed+' 个视频，自动补集将跳过这些分集'};
@@ -1222,11 +1277,22 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     if(op==='scan')return schedule(uid,'scan',j=>scan(j,fileGuard));
     if(op==='preview'){
       if(b.wholeSeasons===true&&(b.watchedOnly!==false||typeof b.adult!=='boolean'))bad('清理范围无效');
-      return plan(uid,b.groups,b.watchedOnly===true,fileGuard,b.wholeSeasons===true&&{adult:b.adult,known:knownMature});
+      if(('removeSeasonFiles' in b&&typeof b.removeSeasonFiles!=='boolean')||
+         (b.removeSeasonFiles&&b.watchedOnly!==false))bad('整季资料清理范围无效');
+      return plan(uid,b.groups,b.watchedOnly===true,fileGuard,b.wholeSeasons===true&&{adult:b.adult,known:knownMature},b.removeSeasonFiles===true);
     }
     if(op==='confirm')return confirm(uid,b.token,false,fileGuard);
     if(typeof s!=='string'||!s||typeof id!=='string'||!id)bad('请指定来源和剧目');
     if(op==='cleartrial')return clearTrial(uid,b);
+    if(op==='postercheck'){
+      // 单季只读核验不需要枚举整季的每一个分集文件，也不启动补档。
+      const check=()=>{
+        if(fileGuard&&(!fileGuard(false)||fileGuard.permit&&!fileGuard.permit(s)||fileGuard.localPermit&&!fileGuard.localPermit(s,id)))
+          throw fail('PROTECTED','当前账号无法核对本季海报');
+      };
+      check();
+      return downloads.checkPoster(s,id,check);
+    }
     if(op==='progress'){
       if(typeof b.id!=='string'||!b.id||b.id.length>2048||!Number.isFinite(b.pos)||!Number.isFinite(b.dur)||b.dur<=0||b.pos<0)bad('观看位置无效');
       const elapsed=b.watchedMs??b.pos*1000;
@@ -1253,9 +1319,10 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     if(item.external||item.recovered&&op!=='merge')bad('恢复的视频仅供本地播放和合并');
     if(op==='archive')return schedule(uid,k,j=>backfill(j,item,b.archiveOnly===true,fileGuard));
     if(op==='posterpreview')return downloads.buildArchive(s,id,{uid,posterOnly:true});
-    if(['fieldeditor','posterapply','fieldsapply'].includes(op)){
+    if(['fieldeditor','posterapply','fieldsapply','posterfill'].includes(op)){
       function authority(){
         if(fileGuard&&!fileGuard(false))throw fail('PROTECTED','文件管理权限已变化，请重新登录');
+        if(op==='posterfill')requireFiles(fileGuard,[item]);
       }
       async function preflight(){
         authority();
@@ -1265,6 +1332,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       }
       authority();
       if(op==='fieldeditor')return downloads.editFields(uid,s,id,b,preflight,authority);
+      if(op==='posterfill')return downloads.fillPoster(s,id,b.proof,preflight,authority);
       if(op==='posterapply')return downloads.applyPoster(uid,s,id,b.token,preflight,authority);
       return downloads.applyFields(uid,s,id,b.token,b.selected,preflight,authority);
     }
@@ -1304,6 +1372,40 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
         (r.pendingFields?'，另有 '+r.pendingFields+' 项已有资料需在「补齐本季档案」中确认':''));
     }
     if(item.active||checking.has(k))bad('本季任务仍在运行');
+    if(op==='detach'){
+      // 清理视频并不删除历史或该季档案。只更新该季的归属，绝不调用移动/删除文件的整理流程。
+      if(!fileGuard?.(true))throw fail('PROTECTED','仅主管理员可取消本季关联');
+      requireFiles(fileGuard,[item]);
+      if(!b.groupId||b.groupId!==item.groupId||b.season!==item.season||b.taskId!==item.taskId)
+        bad('本季归属已变化，请重新核对');
+      if(item.merged||item.bytes||!item.episodes.some(ep=>ep.status==='cleaned'))
+        bad('仅支持取消已明确清理全部视频的分季关联');
+      return downloads.withOfflineLock(s,id,async ({tasks,save})=>{
+        const current=tasks.find(t=>t.id===b.taskId);
+        const next=detachedGroup(s,id,b.groupId);
+        const all=downloads.shelfTasks();
+        if(!current||recycle.hasEntries(s,id)||tasks.some(t=>!t.library||t.library.detachedFrom||t.library.groupId!==b.groupId||
+          t.library.season!==b.season||t.dir!==current.dir||t.dir!==seasonDir(t.library)||t.recovered||
+          t.partialOrderHandoff||t.mergeOnly||t.merged?.file||recycle.unresolved(t)||t.merged?.status==='done'||
+          t.episodes.some(ep=>ep.file||ep.inMerged||ep.status==='done'&&!excluded(s,id,ep.epId)))||
+          !tasks.some(t=>t.episodes.some(ep=>ep.status==='done'&&excluded(s,id,ep.epId)))||
+          !all.some(t=>t.library?.groupId===b.groupId&&t.library.season!==b.season&&!t.recovered&&
+            (!fileGuard.localPermit||fileGuard.localPermit(t.source,t.seriesId)))||
+          all.some(t=>t.library?.groupId===next))
+          bad('本季归属已变化或仍有文件，未取消关联');
+        if(protectedSeason(s,id)||checking.size||downloads.hasPendingOrder?.(s,id))
+          bad('本季受保护或正在核对，请稍后重试');
+        if(db.prepare('SELECT 1 FROM subscriptions WHERE source=? AND vod_id=? LIMIT 1').get(s,id))
+          bad('请先取消本季订阅');
+        if(!fileGuard(true))throw fail('PROTECTED','管理员权限已变化');
+        requireFiles(fileGuard,[item]);
+        const previous=tasks.map(t=>t.library);
+        const rollback=()=>tasks.forEach((t,i)=>{t.library=previous[i];});
+        for(const t of tasks)t.library={...t.library,groupId:next,detachedFrom:b.groupId};
+        try{await save(rollback);}catch(error){if(!error.indexUncertain)rollback();throw error;}
+        return ok('已取消本季关联，保留原资料和清理记录');
+      },{skipClean:true});
+    }
     if(op==='merge'){
       const local=await downloads.localMerge(s,id);
       if(item.recovered&&!local)bad('无法确认本季完整性，已保留分集');
@@ -1319,6 +1421,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       return ok('已完成合并，保留原分集');
     }
     if(op==='redownload'||op==='restore'){
+      if(b.groupId!==undefined&&item.groupId!==b.groupId)bad('分季归属已变化，请重新选择');
       const eps=selection(item,b.ids);
       const eligible=op==='restore'?['cleaned']:['cleaned','missing','damaged','canceled'];
       if(!eps.every(e=>eligible.includes(e.status)))bad('请选择已清理、缺失、损坏或已取消的分集');
@@ -1327,7 +1430,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       const expected=new Map(eps.map(e=>[e.id,e.status]));
       await downloads.replaceEpisodes({source:s,id,episodeIds:b.ids,mode:'repair',async review(){
         const fresh=(await index(uid,new Set([k]))).items[0];
-        if(!fresh||fresh.active||fresh.recovered||checking.has(k)||
+        if(!fresh||fresh.active||fresh.recovered||checking.has(k)||fresh.groupId!==item.groupId||
           selection(fresh,b.ids).some(e=>e.status!==expected.get(e.id)||cleanStamp(s,id,e.id)!==restore.get(e.id)))
           bad('待下载的分集已变化，请刷新后重新选择');
         return restore;

@@ -3,7 +3,7 @@
 name: aikanduanju
 services:
   aikanduanju:
-    image: aikanduanju:2.5.0-local
+    image: aikanduanju:2.5.2-local
     build: .
     container_name: aikanduanju
     # 推荐从 2 核起步。在 .env 中可按需调整 CPU 时间配额，0 表示不额外限制。

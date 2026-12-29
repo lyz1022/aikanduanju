@@ -155,13 +155,29 @@ export function createHuolongRuntime(dataDir,{catalog=createHuolongCatalog(),med
     const key=tid+"-"+pg;
     const cached=views.get(key);
     if(cached && now()-cached.at<15*60000) return cached.promise;
+    const view={at:now()};
     const promise=readCatalog(()=>catalog.list(tid,pg)).then(result=>{
+      if(pg===1&&(tid==="new"||tid==="hot"))view.ids=result.items.map(item=>item.id);
       // 较短的剧先检查，同集数沿用平台排序。展示仍按原始页面顺序。
       for (const item of [...result.items].sort((a,b)=>a.vids.length-b.vids.length)) observe(item);
       return result;
     }).catch(err=>{views.delete(key);throw err;});
-    views.set(key,{at:now(),promise});
+    view.promise=promise;
+    views.set(key,view);
     return promise;
+  }
+  // 只读取已取得的官方榜位。分类页末尾补入的可播放剧目不能当作上榜。
+  const isVerified=id=>!closed&&!!current(String(id));
+  function featuredRanks(){
+    const ranks={hot:new Map(),new:new Map()};
+    for(const tid of ["hot","new"]){
+      const view=views.get(tid+"-1");
+      if(!view?.ids||view.at>now()||now()-view.at>=15*60000)continue;
+      view.ids.forEach((id,i)=>{
+        if(isVerified(id)&&!ranks[tid].has(id))ranks[tid].set(id,i+1);
+      });
+    }
+    return ranks;
   }
   async function refresh() {
     if (closed || refreshing) return;
@@ -300,7 +316,7 @@ export function createHuolongRuntime(dataDir,{catalog=createHuolongCatalog(),med
     if(method==="play") return play(second,third===true);
     throw fail("BAD_INPUT","不支持此操作");
   }
-  return {call,startChecks,logs,status,playlist,segment,dispose(){
+  return {call,startChecks,logs,status,isVerified,featuredRanks,playlist,segment,dispose(){
     sourceHealth?.scheduled("huolong",null);
     closed=true; stopping.abort(); clearTimeout(timer);clearTimeout(refreshJob);clearInterval(refreshTimer);
     queue.clear();sessions.clear();return media.close();

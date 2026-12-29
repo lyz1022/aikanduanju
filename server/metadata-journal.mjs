@@ -54,7 +54,7 @@ function ticket(root,body,proof){
   requireMatch(body.version===1&&uuid.test(id)&&typeof file==='string'&&path.resolve(file)===file&&
     validName.test(path.basename(file))&&typeof parent==='string'&&next?.hash&&next.stamp);
   const dir=path.dirname(file),stem=path.join(dir,'.aikan-art-'+id);
-  return {root,file,dir,parent,previous,next,missingRecord,proof,old:stem+'.old',tmp:stem+'.new',marker:path.join(base(root),prefix+id+'.json')};
+  return {root,file,dir,parent,previous,next,missingRecord,posterOwner:body.posterOwner,proof,old:stem+'.old',tmp:stem+'.new',marker:path.join(base(root),prefix+id+'.json')};
 }
 async function entries(root){
   await directory(root,base(root));
@@ -62,9 +62,20 @@ async function entries(root){
 }
 export async function hasMetadataJournal(root){return (await entries(root)).length>0;}
 const recordHash=r=>sha(JSON.stringify([r.path,r.bytes,r.modified,r.dev,r.ino,r.digest]));
+// 只有本季专用补图入口可登记无前任海报。路径、季号、平台和归属任务须全部吻合。
+function posterIdentity(t,file){
+  const {season,seriesDir}=t?.library||{};
+  if(!t?.id||!t.source||!t.seriesId||t.mergeOnly||t.recovered||!Number.isInteger(season)||season<1||season>999)return;
+  const dir=path.dirname(file),name=path.basename(file);
+  if(dir!==t.dir&&dir!==seriesDir)return;
+  if(name==='poster.jpg'?dir===seriesDir&&season!==1:name!=='season'+String(season).padStart(2,'0')+'-poster.jpg')return;
+  return sha(JSON.stringify([t.id,t.source,t.seriesId,season,seriesDir,t.dir,file]));
+}
 function decision(tx,tasks){
   const {file,dir,previous,next}=tx,name=path.basename(file);
-  if(name.endsWith('.jpg'))requireMatch(previous);
+  const newPoster=name.endsWith('.jpg')&&!previous;
+  if(newPoster)requireMatch(typeof tx.posterOwner==='string'&&tx.posterOwner.length===64);
+  else requireMatch(tx.posterOwner===undefined);
   const related=tasks.filter(t=>{
     if(!t.library||t.recovered||t.mergeOnly)return false;
     if(name==='tvshow.nfo')return t.library.seriesDir===dir;
@@ -75,10 +86,18 @@ function decision(tx,tasks){
     return name.startsWith('aikanduanju-season-'+String(t.library.season).padStart(2,'0')+'.');
   });
   requireMatch(related.length);
+  if(newPoster){
+    const owned=related.filter(t=>posterIdentity(t,file)===tx.posterOwner);
+    requireMatch(owned.length===1&&related.every(t=>t.source===owned[0].source&&t.seriesId===owned[0].seriesId));
+  }
   const matches=tasks.flatMap(t=>(name.endsWith('.json')?[t.archiveRecord]:t.metadata||[])
     .filter(r=>r?.path===file).map(r=>({t,r})));
-  if(!matches.length&&!previous)return false;
+  if(!matches.length&&!previous){
+    if(newPoster)requireMatch(!tx.missingRecord);
+    return false;
+  }
   requireMatch(matches.length===1&&related.includes(matches[0].t));
+  if(newPoster)requireMatch(posterIdentity(matches[0].t,file)===tx.posterOwner);
   const {r}=matches[0];
   const agrees=v=>v&&v.bytes===r.bytes&&v.modified===r.modified&&
     (r.ino==null||(v.ino===r.ino&&v.dev===r.dev))&&(!r.digest||v.hash===r.digest);
@@ -203,7 +222,7 @@ export async function recoverMetadataJournal(root,tasks){
   }catch{throw uncertain();}
 }
 // 由调用方在 .new 已写入、同步并校验后调用。先持久化凭据，再留存旧硬链接。
-export async function beginMetadata(root,file,tmp,prior,expected,missing){
+export async function beginMetadata(root,file,tmp,prior,expected,missing,poster){
   if(!metadataEnabled(root)||!validName.test(path.basename(file)))return;
   const pending=state.get(root);
   if(pending.has(file)){
@@ -217,6 +236,10 @@ export async function beginMetadata(root,file,tmp,prior,expected,missing){
   requireMatch(next?.links===1&&same(next,expected));
   const id=path.basename(tmp).slice('.aikan-art-'.length,-4);
   const body={version:1,id,file,parent,previous,next,...(missing&&{missingRecord:recordHash(missing)})};
+  if(poster){
+    body.posterOwner=posterIdentity(poster.owner,file);
+    requireMatch(!previous&&body.posterOwner&&parent===poster.parent);
+  }
   const tx=ticket(root,body);
   requireMatch(tmp===tx.tmp);
   const bytes=Buffer.from(JSON.stringify({body,checksum:sha(JSON.stringify(body))}));
@@ -235,16 +258,20 @@ export async function beginMetadata(root,file,tmp,prior,expected,missing){
   return tx;
 }
 // 新建采用排他硬链接。追加 NFO 的旧字节在调用方已按登记和打开句柄核验。
-export async function publishMetadata(root,file,data,mode,prior,missing){
-  await directory(root,path.dirname(file));
+export async function publishMetadata(root,file,data,mode,prior,missing,{posterOwner,authority,parent}={}){
+  const actual=await directory(root,path.dirname(file));
+  if(posterOwner&&(!posterIdentity(posterOwner,file)||parent!==actual))
+    throw fail("PROTECTED","补图目录或登记已变化，请重新核实");
   const tmp=path.join(path.dirname(file),'.aikan-art-'+randomUUID()+'.new');
   const h=await fs.open(tmp,'wx',mode);
   let tx;
   try{
     await h.writeFile(data);await h.sync();
     const expected={stamp:stamp(await h.stat({bigint:true})),hash:sha(data)};
-    tx=await beginMetadata(root,file,tmp,prior,expected,missing);
+    tx=await beginMetadata(root,file,tmp,prior,expected,missing,posterOwner&&{owner:posterOwner,parent});
     requireMatch(tx&&same(await read(root,tmp),expected));
+    if(posterOwner)requireMatch(await directory(root,tx.dir)===parent);
+    authority?.();
     if(prior){
       requireMatch(same(await read(root,file),prior));
       await fs.rename(tmp,file);

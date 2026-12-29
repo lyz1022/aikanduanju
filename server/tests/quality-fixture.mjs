@@ -13,7 +13,7 @@ import {createPlayMetrics} from '../play-metrics.mjs';
 import {createDownloads} from '../downloads.mjs';
 import {createOffline} from '../offline.mjs';
 
-export async function localQualityFixture({metrics=false,accounts=false,consecutive=false,household=false,tv=false,accounts24=false}={}) {
+export async function localQualityFixture({metrics=false,accounts=false,consecutive=false,household=false,tv=false,accounts24=false,seasonLayout=false}={}) {
   const dataDir=await fs.mkdtemp(path.join(tmpdir(),'aikan-quality-'));
   const db=openDb(dataDir);
   let offline,server,playMetrics;
@@ -43,7 +43,8 @@ export async function localQualityFixture({metrics=false,accounts=false,consecut
         status:'done',codec:'h264',quality:'1080p',meta:{width:1080,height:1920}};
     };
     const task={id:'dl-abc-123456',source:'hongguo',seriesId:'quality',title:'演练',dir,createdAt:1,status:'done',
-      library:{...(household&&{groupId:'family-title'}),root,season:1,seriesDir,seriesName:'演练'},episodes:[await make('S01E01.mp4',3),await make('S01E02.mp4',7)],
+      library:{...(household&&{groupId:'family-title'}),...(seasonLayout&&{groupId:'quality',seasonFolders:true}),
+        root,season:1,seriesDir,seriesName:'演练'},episodes:[await make('S01E01.mp4',3),await make('S01E02.mp4',7)],
       merged:await make('full.mp4',9)};
     await fs.writeFile(path.join(state,'tasks.json'),JSON.stringify({version:1,tasks:[task]}));
     await fs.writeFile(path.join(state,'settings.json'),JSON.stringify({subdir:'shorts'}));

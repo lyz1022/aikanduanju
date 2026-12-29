@@ -1,0 +1,19 @@
+<resources>
+    <string name="tv_timer_summary">"%1$s   ›"</string>
+    <item type="id" name="tv_remote_keys"/>
+    <string name="tv_search_loading_page">正在加载第 %1$d 页…</string>
+    <string name="tv_admission_count">首次入库 %1$d 项</string>
+    <string name="tv_existing_episodes">现有 %1$d 集</string>
+    <string name="tv_counter">%1$d / %2$d</string>
+    <string name="tv_player_current">"%1$s %2$s"</string>
+    <string name="tv_media_info">"%1$s    %2$s    %3$s"</string>
+    <string name="tv_summary_keys">"%1$s确定或返回关闭"</string>
+    <string name="tv_season_keys">"确定查看分集   ·   返回取消%1$s"</string>
+    <string name="tv_range_label">"第 %1$d 页   ·   %2$s   ·   %3$d 项"</string>
+    <string name="tv_range_keys">"共 %1$d 页   ·   数字或方向键选择   ·   确定跳转%2$s"</string>
+    <string name="tv_range_invalid">"输入 %1$s   ·   请输入 1 至 %2$d，按返回逐位删除"</string>
+    <string name="tv_range_number">"输入第 %1$s / %2$d 页   ·   确定跳转，返回逐位删除"</string>
+    <string name="tv_local_tags">"%1$s%2$s%3$s"</string>
+    <string name="tv_local_order">"%1$s    ·    %2$s"</string>
+    <string name="tv_local_filter_hint">"%1$s    ·    %2$s    ·    按下浏览剧目"</string>
+</resources>

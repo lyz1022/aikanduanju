@@ -95,6 +95,10 @@ export function televisionRoutes({tv,users,offline,viewing,read,rate,library,rou
       return send(accounts.logout(token));
     }
     if(a.account&&q.get('adult')==='1'&&!a.adult)deny();
+    if(p==='/api/tv/updates'){
+      if(!a.account||!get||!tv.updates)deny();
+      return send(tv.updates(current(),q));
+    }
     if(p==='/api/tv/favorites'){
       if(!a.account||q.size&&!(q.size===1&&q.get('adult')==='0'))deny();
       if(get)return send(tv.favorites(a));

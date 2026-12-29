@@ -442,7 +442,10 @@ SOFTWARE.
       <div id="hhBg" class="hh-bg" aria-hidden="true"></div>
       <div class="hh-poster" aria-hidden="true"><img id="hhImg" alt="" referrerpolicy="no-referrer" /></div>
       <div class="hh-copy">
-        <div class="hh-kicker" id="hhKicker">今日精选</div>
+        <div class="hh-kicker">
+          <span id="hhKicker">今日精选</span>
+          <button id="hhRefresh" class="hidden" type="button" title="精选换一批" aria-label="精选换一批" aria-controls="hhTitle hhStrip"><svg class="icon" aria-hidden="true"><use href="#ak-i-refresh-cw"></use></svg></button>
+        </div>
         <h2 id="hhTitle" class="hh-title" aria-live="polite"></h2>
         <div class="hh-data"><div id="hhMeta" class="hh-meta"></div><div id="hhTags" class="hh-tags"></div></div>
         <div class="hh-synopsis">
@@ -1263,8 +1266,8 @@ SOFTWARE.
     <h3 id="subRemovalTitle">订阅已取消</h3>
     <p class="hint" id="subRemovalText"></p>
     <div class="modal-actions">
-      <button id="subKeepFiles" class="btn" type="button">保留视频</button>
-      <button id="subDeleteFiles" class="btn ghost danger hidden" type="button">删除本季视频</button>
+      <button id="subKeepFiles" class="btn" type="button">保留文件</button>
+      <button id="subDeleteFiles" class="btn ghost danger hidden" type="button">删除本季文件</button>
     </div>
   </div>
 </div>

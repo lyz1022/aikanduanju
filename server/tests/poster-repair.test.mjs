@@ -34,7 +34,7 @@ test('核对封面只取本次同一来源、同一剧号的图片，不借用�
   await assert.rejects(covers.get('huangguo',id,fresh),{code:'NOT_FOUND'});
 });
 
-async function setup(t) {
+async function setup(t,checkpoint) {
   const root=await fs.mkdtemp(path.join(tmpdir(),'poster-repair-'));
   const db=openDb(root),sample=path.join(root,'video.mp4');
   execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s=160x240:d=2','-c:v','libx264','-movflags','+faststart',sample]);
@@ -48,7 +48,7 @@ async function setup(t) {
   const downloads=createDownloads({dataDir:root,provider,catalog,log(){}});
   await downloads.ready;
   await downloads.setSettings({subdir:'shorts'});
-  const offline=createOffline({db,dataDir:root,catalog,downloads,canManage:true});
+  const offline=createOffline({db,dataDir:root,catalog,downloads,canManage:true,checkpoint});
   t.after(async()=>{offline.stop();db.close();await fs.rm(root,{recursive:true,force:true,maxRetries:3});});
   await downloads.create({source,id,mode:'selection',episodeIds:['e'],merge:false});
   while(downloads.list().tasks.some(x=>x.status==='queued'||x.status==='running'))await wait(20);
@@ -204,4 +204,145 @@ test('保留季号不符的 NFO，补档报告明确列出待处理项',media,as
   assert.match(report.problems[0].reason,/分季 NFO/);
   assert.equal(downloads.offlineTasks()[0].mediaStatus.state,'pending');
   assert.equal(await fs.readFile(file,'utf8'),xml);
+});
+
+test('逐季核实只读，截图仅换对应受管副本，海报变更不得同步 NFO、档案或重下视频',media,async t=>{
+  let checkpoints=0;
+  const {o,state,dir,files,invoke}=await setup(t,async()=>{checkpoints++;return {pending:false};});
+  const check=()=>invoke('postercheck'),fill=proof=>invoke('posterfill',{proof});
+  const names=[...o.metadata.filter(m=>m.path.endsWith('.nfo')).map(m=>m.path),o.archiveRecord.path,path.join(dir,o.episodes[0].file)];
+  const readAll=()=>Promise.all(names.map(async p=>digest(await fs.readFile(p))));
+  const original=await readAll(),before=await check();
+  assert.equal(before.state,'frame');
+  assert.equal(before.decoded,true);
+  assert.equal(before.origin,'frame');
+  assert.equal(before.copies,4);
+  assert.equal(before.missing,0);
+  assert.equal(before.originalDigest,files[0].digest);
+  assert.match(before.proof,/^[0-9a-f]{64}$/);
+  assert.equal((await fill(before.proof)).state,'unavailable');
+  state.jpeg=image('green');
+  state.detail.year='2026';
+  state.detail.title='另一剧';
+  assert.equal((await fill(before.proof)).state,'unavailable');
+  state.detail.title='测试样本';
+  assert.equal(checkpoints,0);
+  await assert.rejects(fill(''),{code:'BAD_INPUT'});
+  const published=await fill(before.proof);
+  assert.equal(published.state,'updated');
+  assert.equal(published.updated,4);
+  assert.equal(published.added,0);
+  assert.equal(checkpoints,1);
+  const after=await check();
+  assert.equal(after.state,'ok');
+  assert.equal(after.origin,'source');
+  assert.equal(after.copies,4);
+  assert.equal(after.decoded,true);
+  assert.notEqual(after.originalDigest,before.originalDigest);
+  state.jpeg=image('red');
+  await assert.rejects(fill(before.proof),{code:'BAD_INPUT'});
+  assert.equal((await check()).originalDigest,after.originalDigest);
+  assert.equal(checkpoints,1);
+  assert.deepEqual(await readAll(),original);
+  assert.equal(state.downloads,1);
+});
+
+test('图组部分或全部缺失只补海报，不借用别剧图，保留手工和待核文件',media,async t=>{
+  const {o,state,dir,files,invoke}=await setup(t);
+  const check=()=>invoke('postercheck'),fill=proof=>invoke('posterfill',{proof});
+  const nfo=path.join(dir,'season.nfo'),manifest=await fs.readFile(o.archiveRecord.path);
+  await fs.unlink(nfo);
+  for(const r of files)await fs.unlink(r.path);
+  const missing=await check();
+  assert.equal(missing.state,'missing');
+  assert.equal(missing.decoded,false);
+  assert.equal(missing.missing,4);
+  state.jpeg=image('yellow');
+  assert.equal((await fill(missing.proof)).added,4);
+  const published=await check();
+  assert.equal(published.state,'ok');
+  const primary=path.join(dir,'poster.jpg');
+  await fs.unlink(primary);
+  const partial=await check();
+  assert.equal(partial.state,'missing');
+  assert.equal(partial.missing,1);
+  assert.equal(partial.decoded,true);
+  state.jpeg=null;
+  assert.equal((await fill(partial.proof)).added,1);
+  assert.equal(digest(await fs.readFile(primary)),published.originalDigest);
+  assert.deepEqual(await fs.readFile(o.archiveRecord.path),manifest);
+  await assert.rejects(fs.stat(nfo),{code:'ENOENT'});
+  await fs.unlink(primary);
+  const old=await check();
+  const hand=image('red');
+  await fs.writeFile(primary,hand);
+  assert.equal((await check()).state,'protected');
+  await assert.rejects(fill(old.proof),{code:'BAD_INPUT'});
+  assert.deepEqual(await fs.readFile(primary),hand);
+  await fs.writeFile(primary,Buffer.alloc(0));
+  assert.equal((await check()).state,'protected');
+  assert.equal((await fs.stat(primary)).size,0);
+});
+
+test('只补历史海报逐项核实权限、检查点及落盘前文件身份',media,async t=>{
+  let pending=true,allowed=true;
+  const {offline,files,state,invoke}=await setup(t,async()=>{if(!pending)allowed=false;return {pending};});
+  const guard=Object.assign(()=>allowed,{permit:()=>true,localPermit:()=>true,localExclusive:()=>false});
+  const {proof}=await invoke('postercheck');
+  state.jpeg=image('blue');
+  const run=()=>offline.action(0,'posterfill',{...key,proof},null,null,guard);
+  await assert.rejects(run(),{code:'PROTECTED'});
+  guard.localExclusive=()=>true;
+  await assert.rejects(run(),{code:'PROTECTED'});
+  pending=false;
+  await assert.rejects(run(),{code:'PROTECTED'});
+  for(const r of files)assert.equal(digest(await fs.readFile(r.path)),r.digest);
+});
+
+test('历史核验不复活已清空的季，也不得创建或覆盖存在手工替代名的海报',media,async t=>{
+  const {o,dir,files,invoke}=await setup(t);
+  for(const r of files)await fs.unlink(r.path);
+  await fs.writeFile(path.join(dir,'poster.png'),Buffer.alloc(0));
+  assert.equal((await invoke('postercheck')).state,'protected');
+  await fs.unlink(path.join(dir,'poster.png'));
+  await fs.unlink(path.join(dir,o.episodes[0].file));
+  await assert.rejects(invoke('postercheck'),{code:'BAD_INPUT'});
+});
+
+test('补图建立检查点后若其他操作写入同名文件，原件及索引保留，不能部分提交',media,async t=>{
+  let moved;
+  const {downloads,files,dir,state,invoke}=await setup(t,async()=>moved());
+  const original=files[0].digest,hand=image('red'),primary=path.join(dir,'poster.jpg');
+  state.jpeg=image('teal');
+  await fs.unlink(primary);
+  const check=await invoke('postercheck');
+  assert.equal(check.state,'frame');
+  assert.equal(check.missing,1);
+  moved=async()=>{await fs.writeFile(primary,hand);};
+  await assert.rejects(invoke('posterfill',{proof:check.proof}),{code:'BAD_INPUT'});
+  assert.deepEqual(await fs.readFile(primary),hand);
+  for(const r of downloads.offlineTasks()[0].metadata.filter(r=>r.path.endsWith('.jpg')))assert.equal(r.digest,original);
+  moved=async()=>{};
+  await fs.unlink(primary);
+  const result=await invoke('posterfill',{proof:check.proof});
+  assert.equal(result.added,1);
+  assert.equal(result.updated,3);
+  const after=await invoke('postercheck');
+  assert.equal(after.copies,4);
+  assert.equal(after.origin,'source');
+});
+
+test('旧图判断按受管字节及本地重新抽帧，不以尺寸或失效录像推断',media,async t=>{
+  const {downloads,invoke,dir,o,video}=await setup(t);
+  await downloads.withOfflineLock(source,id,({tasks})=>{
+    for(const m of tasks[0].metadata.filter(r=>r.path.endsWith('.jpg'))){delete m.origin;delete m.digest;}
+  });
+  const checked=await invoke('postercheck');
+  assert.equal(checked.origin,'legacy');
+  assert.equal(checked.state,'frame');
+  const file=path.join(dir,o.episodes[0].file);
+  await fs.writeFile(file,Buffer.alloc(video.length));
+  const st=await fs.stat(file);
+  await downloads.withOfflineLock(source,id,({tasks})=>{tasks[0].episodes[0].modified=st.mtimeMs;});
+  assert.equal((await invoke('postercheck')).state,'protected');
 });

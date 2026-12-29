@@ -1,9 +1,17 @@
 import { fail } from "./errors.mjs";
-import { pageUrl, readPosters } from "./poster-browser.mjs";
+import { pageUrl, posterError, readPosters } from "./poster-browser.mjs";
 
 const supported = new Set(["huangguo", "huangtao"]);
 const validId = id => /^[1-9]\d{0,19}$/.test(id);
 const MAX_BYTES = 32 * 1024 * 1024;
+const channel = (source,path) => source === "huangguo" && /^\/ai-(?:duanju|manju)\/(?:\d+\/)?$/.test(path);
+
+function searchPath(title) {
+  if (typeof title !== "string" || !title.trim() || title.length > 256 || !title.isWellFormed() ||
+      /^[.]{1,2}$/.test(title) || /[\\/\x00-\x1f\x7f]/.test(title)) return "";
+  return "/search/video/" + encodeURIComponent(title)
+    .replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16)) + "/";
+}
 
 function limiter(max, backlog) {
   const waiting = [];
@@ -20,6 +28,7 @@ function limiter(max, backlog) {
 // 每个目录实例单独索引。页面路径只由内置源上报，客户端只能提交来源及剧号。
 export function createCovers(sources, render = readPosters) {
   const index = new Map(), cache = new Map(), pages = new Map(), loading = new Map();
+  const channelPages = new Map();
   const schedulePage = limiter(2, 6), scheduleLookup = limiter(2, 16);
   let bytes = 0;
 
@@ -30,7 +39,9 @@ export function createCovers(sources, render = readPosters) {
     const path = raw?.vod_cover_page;
     const page = pageUrl(entry.id, path) ? path : previous?.page || "";
     index.delete(key);
-    index.set(key, { page, title: item.title || previous?.title });
+    const title = item.title || previous?.title;
+    const verified = String(raw?.vod_id) === item.id && raw?.vod_name === title;
+    index.set(key, { page, title, lookup: channel(entry.id,page) && verified });
     if (index.size > 4096) index.delete(index.keys().next().value);
     if (!item.cover) item.cover = "/api/cover?source=" + entry.id + "&id=" + item.id;
     return item;
@@ -50,25 +61,52 @@ export function createCovers(sources, render = readPosters) {
     loading.get(key)?.resolve(jpeg);
   }
 
-  function fromPage(source, path, id) {
+  function fromPage(source, path, id, lookup=false, expectedTitle) {
     const site = sources.runtime?.(source)?.site;
-    const pageKey = (site || source) + ":" + path;
+    const target = expectedTitle ? id : undefined;
+    const pageKey = source + ":" + (site || "") + ":" + path + (target || "");
     const key = source + ":" + id;
     if (loading.has(key)) return loading.get(key).promise;
+    const recent = channelPages.get(pageKey);
+    if (lookup && recent?.until > Date.now() && !recent.ids.has(id)) return;
     if (loading.size >= 128) throw fail("BUSY", "封面请求过多");
-    let resolve;
-    const promise = new Promise(done => { resolve = done; });
-    loading.set(key, { promise, resolve });
+    const {promise,resolve,reject} = Promise.withResolvers();
+    const done = promise.finally(() => loading.delete(key));
+    loading.set(key, { promise:done, resolve, reject, pageKey });
     if (!pages.has(pageKey)) {
-      const job = schedulePage(() => render(source, path, (id, jpeg) => save(source + ":" + id, jpeg), site))
+      // 同页共享浏览器，但失败只通知本页中同剧号的等待者，页面结束后不缓存失败。
+      const failures = new Map(), ids = new Set();
+      const receive = (found,jpeg) => {
+        if (target && target !== found) return;
+        ids.add(found);
+        save(source + ":" + found,jpeg);
+      };
+      const problem = (id,code) => {
+        ids.add(id);
+        const error = posterError(code);
+        failures.set(id,error);
+        const pending = loading.get(source + ":" + id);
+        if (pending?.pageKey === pageKey) pending.reject(error);
+      };
+      const job = schedulePage(() => render(source,path,receive,site,problem,target,expectedTitle))
+        .then(() => {
+          // 最新与热门共用目录。短期只记本次实际出现的剧号，避免每个隐藏项重复抓整页。
+          if (channel(source,path) && ids.size) {
+            channelPages.set(pageKey,{ids,until:Date.now()+60000});
+            if (channelPages.size > 32) channelPages.delete(channelPages.keys().next().value);
+          }
+        })
         .catch(error => {
-          // 不记录可能带有剧名、临时图片地址或查询参数的报错原文。
-          console.warn(JSON.stringify({ event: "cover_render_failed", source, type: error?.name || "Error" }));
+          const safe = posterError(error);
+          console.warn(JSON.stringify({ event: "cover_render_failed", source, code: safe.code }));
+          return safe;
         }).finally(() => pages.delete(pageKey));
-      pages.set(pageKey, job);
+      pages.set(pageKey, {job,failures});
     }
-    pages.get(pageKey).then(() => resolve(cache.get(key)?.jpeg));
-    return promise.finally(() => loading.delete(key));
+    const {job,failures} = pages.get(pageKey);
+    if (failures.has(id)) reject(failures.get(id));
+    else job.then(error => error ? reject(error) : resolve(cache.get(key)?.jpeg));
+    return done;
   }
 
   async function get(source, id, options={}) {
@@ -91,14 +129,15 @@ export function createCovers(sources, render = readPosters) {
   async function read(source, id, key, {fresh=false, title:verifiedTitle}) {
     // 手动核对只接受本次官方页面中同一剧号的图片。即使 render 失败也不回读旧页缓存。
     if (fresh) {
-      const path = verifiedTitle && "/search/video/" + encodeURIComponent(verifiedTitle)
-        .replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16)) + "/";
+      const path = searchPath(verifiedTitle);
       if (!pageUrl(source,path)) throw fail("NOT_FOUND","无法核对剧名");
-      let jpeg;
+      let jpeg, failure;
       await schedulePage(() => render(source,path,(found,data) => {
         if (found===id && Buffer.isBuffer(data) && data.length && data.length<=800000) jpeg=data;
-      }, sources.runtime?.(source)?.site));
-      if (!jpeg) throw fail("NOT_FOUND","官网暂未展示该剧封面");
+      }, sources.runtime?.(source)?.site, (found,code) => {
+        if (found===id) failure=posterError(code);
+      },id)).catch(error=>{ throw posterError(error); });
+      if (!jpeg) throw failure || posterError("NOT_FOUND");
       return {jpeg};
     }
     discard(key);
@@ -113,13 +152,17 @@ export function createCovers(sources, render = readPosters) {
     const metadata = index.get(key);
     const title = metadata?.title;
     // 直接进入详情时没有列表上下文，使用同站公开搜索页，仍严格按剧号匹配。
-    const path = metadata?.page || (title && "/search/video/" + encodeURIComponent(title)
-      .replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16)) + "/");
+    const path = metadata?.page || searchPath(title);
     if (!pageUrl(source, path)) throw fail("NOT_FOUND", "尚未取得剧目信息");
-    const jpeg = await fromPage(source, path, id);
-    if (!jpeg) throw fail("NOT_FOUND", "官网暂未展示该剧封面");
+    let jpeg = await fromPage(source,path,id,metadata?.lookup);
+    // 只有内置分类中的同名同 ID 在实际展示区缺席时才查一次。明确失败由上一步抛出。
+    if (!jpeg && metadata?.lookup) {
+      const search = searchPath(title);
+      if (pageUrl(source,search)) jpeg = await fromPage(source,search,id,false,title);
+    }
+    if (!jpeg) throw posterError("NOT_FOUND");
     return { jpeg };
   }
-  function clear() { cache.clear(); bytes = 0; }
+  function clear() { cache.clear(); channelPages.clear(); bytes = 0; }
   return { attach, get, clear };
 }

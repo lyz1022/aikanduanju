@@ -2,7 +2,7 @@
 
 爱看短剧 Docker 版在 [kid941005/hongguo-web v0.19.2](https://github.com/kid941005/hongguo-web/tree/76b8ad490e10f403fb8ab2ec6fa9d97508bfa2e2) 基础上开发，沿用 [GPL-3.0-only](LICENSE)。感谢原作者和各组件贡献者。各第三方组件保留各自的许可和署名。
 
-2026 年 12 月 20 日至 27 日的主要改动涉及网页与播放器、来源适配、分季档案、下载和订阅、家庭账号与权限、站内消息、备份恢复和 Docker 部署。详见 [2.4.0 版本记录](CHANGELOG.md)。
+2026 年 12 月 20 日至 29 日的主要改动涉及网页与播放器、来源适配、分季档案、下载和订阅、家庭账号与权限、站内消息、备份恢复和 Docker 部署。详见 [版本记录](CHANGELOG.md)。
 
 ## 服务端
 
@@ -19,3 +19,7 @@
 - [Lucide](https://lucide.dev/) 图标的署名及许可见 [LUCIDE-LICENSE.txt](web/icons/LUCIDE-LICENSE.txt)，包括所沿用的 Feather 图标声明。
 
 上述许可适用于相应的软件和组件。使用外部内容时请另行确认授权范围。
+
+## Android TV 客户端
+
+爱看短剧电视端采用 GPL-3.0-only。客户端源码与构建说明见 [tv-android](tv-android/README.md)。安装包内附 GPL 正文与第三方声明。AndroidX Media3、OkHttp、Okio 等组件的声明见[客户端组件声明](tv-android/src/main/assets/NOTICE.txt)。拼音首字母数据的生成方式和来源见[数据文件开头](tv-android/src/main/assets/pinyin-initials.txt)。

@@ -86,3 +86,22 @@ test("开启自动校正明确要求管理口令，取消不提交，口令仅�
   assert(!JSON.stringify(c.posts[0].body).includes("synthetic-one-time"));
   assert.equal(c.nodes.libAutoOrderToken.value,"");
 });
+
+test('已取消归属的空季不占用分组，在线重下仅向恢复接口提交确认过的已清理分集',async()=>{
+  const c=ui();
+  const task={source:'huangtao',seriesId:'30',library:{seriesName:'山海',season:3,groupId:'own',detached:true}};
+  assert.equal(c.libraryGroups([task]).length,0);
+  const plan={task};
+  const body={source:task.source,id:'30',mode:'selection',episodeIds:['A','B']},posts=[];
+  c.api=async()=>({items:[{source:body.source,seriesId:body.id,groupId:'own',episodes:[
+    {id:'A',status:'cleaned'},{id:'B',status:'ready'},{id:'C',status:'cleaned'}]}]});
+  c.postJson=async(url,payload)=>{posts.push([url,JSON.parse(JSON.stringify(payload))]);return {ok:true};};
+  await assert.rejects(c.submitLibraryDownload(plan,body,()=>true),/取消/);
+  c.window.confirm=()=>true;
+  await assert.rejects(c.submitLibraryDownload(plan,body,()=>false),/变化/);
+  assert.equal(posts.length,0);
+  await c.submitLibraryDownload(plan,body,()=>true);
+  assert.deepEqual(posts,[['/api/offline/restore',{source:'huangtao',seriesId:'30',groupId:'own',ids:['A']}]]);
+  await c.submitLibraryDownload(plan,{...body,mode:'missing'},()=>true);
+  assert.equal(posts[1][0],'/api/downloads');
+});

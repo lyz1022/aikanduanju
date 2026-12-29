@@ -4,6 +4,9 @@ import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {checkPath} from './library.mjs';
+import {verifySeasonFile} from './season-files.mjs';
+import {seasonFileName,collectSeasonFiles,checkSeasonOwners,checkRegistration,
+  attachSeasonFiles,detachSeasonFiles} from './recycle-season-files.mjs';
 import {displayRatings} from './display-ratings.mjs';
 import {fail} from './errors.mjs';
 
@@ -70,7 +73,7 @@ const key=(s,id,ep)=>JSON.stringify(['clean',s,id,ep]);
 function decode(row){
   if(!row||!idPattern.test(row.id)||row.digest!==checksum(immutable(row)))changed();
   const data=JSON.parse(row.payload);
-  if(!Array.isArray(data.files)||!data.files.length||!data.files.every(f=>pickFile(f.name)&&idPattern.test(f.object)&&f.proof?.hash?.length===64))changed();
+  if(!Array.isArray(data.files)||!data.files.length||!data.files.every(f=>(f.asset?seasonFileName(f,data):pickFile(f.name))&&idPattern.test(f.object)&&f.proof?.hash?.length===64))changed();
   return {...row,...data};
 }
 const rootOf=(task,downloads)=>task.library?.root||downloads.rootDir;
@@ -96,6 +99,27 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
   const volumes=db.prepare('SELECT * FROM offline_recycle_volumes');
   const get=db.prepare('SELECT * FROM offline_recycle_records WHERE id=?');
   const active=db.prepare("SELECT * FROM offline_recycle_records WHERE state NOT IN ('restored','purged') ORDER BY created DESC,rowid DESC");
+  const retained=db.prepare("SELECT 1 FROM offline_recycle_records WHERE source=? AND seriesId=? AND state NOT IN ('restored','purged') LIMIT 1");
+  const hasEntries=(source,id)=>!!retained.get(source,id);
+  // 旧版永久清空后任务仍可能带原回收号。只有账本、任务和对象均匹配时才视为已结清。
+  function unresolved(task){
+    const verified=new Map();
+    function purged(id,ep){
+      if(typeof id!=='string'||!idPattern.test(id))return false;
+      if(!verified.has(id)){
+        const row=get.get(id);
+        if(!row||row.state!=='purged'||row.source!==task.source||row.seriesId!==task.seriesId)return false;
+        let record;
+        try{record=decode(row);}catch{return false;}
+        const owned=record.files.filter(f=>!f.asset&&f.task===task.id);
+        verified.set(id,new Set(owned.map(f=>f.movie?null:f.ep)));
+      }
+      return verified.get(id).has(ep);
+    }
+    if(task.recycledMovie&&!purged(task.recycledMovie,null))return true;
+    if(task.merged?.recycled&&!purged(task.merged.recycled,null))return true;
+    return task.episodes.some(e=>e.recycled&&(!e.epId||!purged(e.recycled,e.epId)));
+  }
   const unfinished=db.prepare("SELECT 1 FROM offline_recycle_records WHERE volume=? AND state IN ('moving','restoring','purging','held')");
   const insert=db.prepare('INSERT INTO offline_recycle_records VALUES(?,?,?,?,?,?,?,?,?,?)');
   const update=db.prepare('UPDATE offline_recycle_records SET state=?,payload=?,digest=? WHERE id=? AND digest=?');
@@ -139,7 +163,7 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
   }
   function save(record,state,{first=false,remove=[]}={}){
     const {id,volume,created,expires,uid,source,seriesId}=record;
-    const payload=JSON.stringify({files:record.files,area:record.area,exclusions:record.exclusions,title:record.title,season:record.season,
+    const payload=JSON.stringify({files:record.files,seasonFiles:record.seasonFiles,area:record.area,exclusions:record.exclusions,title:record.title,season:record.season,
       adult:record.adult,phase:record.phase,groupId:record.groupId,receipt:record.receipt,settled:record.settled,reason:record.reason});
     const digest=checksum(immutable({...record,state,payload}));
     const keys=[];
@@ -234,7 +258,8 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
     const free=await fs.statfs(v.root);
     if(free.bavail*free.bsize<1024*1024)bad('同卷可用空间不足，已停止接收');
   }
-  async function previewMove(rows){
+  async function previewMove(videos,extra=[]){
+    const rows=[...videos,...extra.map(r=>({...r}))];
     if(!rows.length)return;
     const byTask=new Map((downloads.shelfTasks?.()||[]).map(t=>[t.id,t]));
     const targets=new Set(rows.map(r=>rootOf(byTask.get(r.task)||{},downloads)));
@@ -258,6 +283,9 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
     }
     return {volume:v.id,revision:v.revision,days:v.days,released:0};
   }
+  function requireCheckpoint(result){
+    if(result?.pending)throw fail('PROTECTED','备份检查点尚未通过核验，已保留本季文件');
+  }
   function guard(record){
     if(stopped||downloads.hasPendingOrder?.(record.source,record.seriesId)||downloads.migrationBlocked?.(record.source,record.seriesId)||
       downloads.migrationStatus?.().frozen||checking(record.source,record.seriesId)||protectedSeason(record.source,record.seriesId))
@@ -267,6 +295,11 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
   function candidate(owner,f){return f.movie?owner?.merged:owner?.episodes.find(e=>e.epId===f.ep&&!e.superseded);}
   function requireOwner(v,r,tasks,f,original=false){
     const owner=taskOwner(tasks,f);
+    if(f.asset){
+      if(!owner||!seasonFileName(f,r)||rootOf(owner,downloads)!==v.root)changed();
+      checkRegistration(f,tasks,r.state==='stored');
+      return;
+    }
     if(!owner&&f.independent&&!original){
       if(!tasks.some(t=>!t.mergeOnly&&t.dir===f.dir&&t.source===r.source&&t.seriesId===r.seriesId))changed();
       return;
@@ -286,7 +319,9 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
     return {src:path.join(f.dir,f.name),dst:file+(f.staged?'.hold':'.asset'),retired:file+(f.staged?'.asset':'.hold'),area};
   }
   function detach(r,files,lock){
+    detachSeasonFiles(r,files,lock.tasks);
     for(const f of files){
+      if(f.asset)continue;
       const owner=taskOwner(lock.tasks,f);
       if(f.movie){
         if(owner&&owner.merged?.status==='done'){
@@ -298,8 +333,10 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
       }
     }
   }
-  function attach(r,files,lock){
+  function attach(r,files,lock,complete=true){
+    attachSeasonFiles(r,files,lock.tasks,complete);
     for(const f of files){
+      if(f.asset)continue;
       const owner=taskOwner(lock.tasks,f);
       if(f.movie){
         if(f.independent&&!owner)lock.restoreMerged(f.independent);
@@ -317,18 +354,20 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
       }
     }
   }
-  async function index(lock){
+  async function index(lock,record){
     await lock.save();
+    if(record.seasonFiles)return;
     const primary=lock.tasks.find(t=>!t.mergeOnly);
     if(primary&&downloads.syncArchive)await downloads.syncArchive(primary);
   }
-  async function move(v,rows,lock,uid,user){
-    const owner=rows[0].owner,created=now();
+  async function move(v,rows,lock,uid,user,assets){
+    const owner=rows[0]?.owner||lock.tasks.find(t=>!t.mergeOnly),created=now();
+    if(!owner||!rows.length&&!assets?.files?.length)changed();
     const record={id:randomUUID(),volume:v.id,created,expires:created+v.days*day,uid,source:owner.source,seriesId:owner.seriesId,
       groupId:owner.library?.groupId||'',title:owner.title,season:owner.library?.season||1,adult:marked().has(owner.source+'|'+owner.seriesId),
       phase:'moving',files:[],exclusions:[]};
     guard(record);
-    await capacity(v,total(rows.map(ref=>ref.row)));
+    await capacity(v,total(rows.map(ref=>ref.row))+total(assets?.files||[]));
     const provisional=new Set();
     for(const {row,owner:t,ep} of rows){
       const f={task:t.id,name:ep.file,dir:t.dir,dirIdentity:row.recycleDir,ep:row.ep,number:ep.number,index:ep.index,
@@ -342,6 +381,22 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
       requireOwner(v,record,lock.tasks,f,true);
       for(const id of row.covered||[row.ep])if(!oldFlag.get(key(record.source,record.seriesId,id)))provisional.add(id);
       record.files.push(f);
+    }
+    if(assets){
+      collectSeasonFiles(record,lock.tasks,assets);
+      checkSeasonOwners(record,lock.tasks,downloads.shelfTasks());
+      // 先对全部资料进行核验。预览后有任一替换或链接变化时，不移动首个视频。
+      const attachments=record.files.slice(rows.length);
+      for(const [i,f] of attachments.entries()){
+        const row=assets.files[i];
+        if(f.dir===v.root||f.dir.startsWith(path.join(v.root,folder)+path.sep))changed();
+        await safeDir(v.root,f.dir,f.dirIdentity);
+        await verifySeasonFile(dataDir,row);
+        f.proof=await proof(row.file);
+        if(f.proof.hash!==row.digest||f.proof.version.split(':')[0]!==v.identity.split(':')[0])changed();
+        f.object=randomUUID();
+        requireOwner(v,record,lock.tasks,f,true);
+      }
     }
     record.exclusions=[...provisional];
     const bin=await directory(v);
@@ -363,7 +418,7 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
     }
     requireFlags(record);
     detach(record,record.files,lock);
-    await index(lock);
+    await index(lock,record);
     record.receipt=now();
     save(record,'stored');
     return rows.length;
@@ -375,14 +430,17 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
     }
     if(record.state!=='stored'||unfinished.get(v.id))bad('回收记录待核对，已保留文件');
     guard(record);
-    if(kind==='restore')requireFlags(record);
+    if(kind==='restore'){
+      requireFlags(record);
+      if(record.seasonFiles)checkSeasonOwners(record,lock.tasks,downloads.shelfTasks());
+    }
     for(const f of record.files){
       const {src,dst}=await locations(v,record,f);
       if(kind==='restore'){
         requireOwner(v,record,lock.tasks,f);
         if(await stat(src))bad('原位置已有同名文件，未覆盖');
         if(f.movie&&lock.tasks.some(t=>t.merged?.status==='done')||
-          !f.movie&&lock.tasks.some(t=>!t.mergeOnly&&t.episodes.some(e=>e.epId===f.ep&&e.file&&!e.superseded&&e.status==='done')))
+          !f.movie&&!f.asset&&lock.tasks.some(t=>!t.mergeOnly&&t.episodes.some(e=>e.epId===f.ep&&e.file&&!e.superseded&&e.status==='done')))
           bad('已有其他版本，未覆盖');
       }
       if(hash)await proof(dst,f.proof);else await version(dst,f.proof);
@@ -452,6 +510,24 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
     await syncDir(area,r.area);
     if(restore)await afterLink(src,f.proof,1);
   }
+  // 回收期保留空季目录的原始身份供排他恢复，只有永久释放后才尝试删除空目录。
+  async function removeEmptySeason(v,r,lock,user){
+    if(!r.seasonFiles?.folders.length||!user)return;
+    const group=r.seasonFiles;
+    for(const {dir,dirId}of group.folders){
+      if(dir!==group.dir||dir===group.seriesDir||dir===v.root||!dirId)continue;
+      try{
+        checkSeasonOwners(r,lock.tasks,downloads.shelfTasks());
+        if(active.all().some(row=>decode(row).files.some(f=>f.dir===dir)))continue;
+        if(lock.tasks.some(t=>!t.mergeOnly&&!t.seasonFilesRemoved))continue;
+        await safeDir(v.root,dir,dirId);
+        if((await fs.readdir(dir)).length)continue;
+        await safeDir(v.root,dir,dirId);
+        guard(r);authorized(user,true);
+        await fs.rmdir(dir);
+      }catch{/* 目录不稳定或用户新建了文件时，保留该目录。 */}
+    }
+  }
   async function applyOne(v,r,kind,lock,user){
     if(kind==='review')return reconcileOne(r,lock,user);
     await checkBatch(v,r,lock,kind,true);
@@ -485,7 +561,8 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
     }
     r.settled=now();
     save(r,restore?'restored':'purged',{remove:restore?r.exclusions:[]});
-    if(restore){
+    if(!restore)await removeEmptySeason(v,r,lock,user);
+    if(restore&&!r.seasonFiles){
       const primary=lock.tasks.find(t=>!t.mergeOnly);
       if(primary&&downloads.syncArchive)await downloads.syncArchive(primary);
     }
@@ -516,11 +593,12 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
       if(!visible(r))noAccess();
       memberRecord(user,r,plan.kind);
     }
-    await checkpoint?.();
+    const saved=await checkpoint?.();
     const free=async v=>{const stat=await fs.statfs(v.root);return stat.bavail*stat.bsize;};
     const disks=new Map();
     for(const tuple of plan.versions){
       const {v,r}=await fresh(...tuple);
+      if(r.seasonFiles&&plan.kind!=='review')requireCheckpoint(saved);
       const dev=v.identity.split(':')[0];
       if(purge&&!disks.has(dev))disks.set(dev,{v,before:await free(v)});
       await downloads.withOfflineLock(r.source,r.seriesId,lock=>checkBatch(v,r,lock,plan.kind),{skipClean:true});
@@ -555,7 +633,10 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
   async function reconcileOne(r,lock,user,readOnly=false){
     const v=config(r.volume);
     if(!v)changed();
-    if(r.phase!=='purging')requireFlags(r);
+    if(r.phase!=='purging'){
+      requireFlags(r);
+      if(r.seasonFiles)checkSeasonOwners(r,lock.tasks,downloads.shelfTasks());
+    }
     guard(r);lock.skipCleanup();
     if(!readOnly&&user)authorized(user);
     const held=[],original=[],pairs=[];
@@ -587,10 +668,10 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
     for(const f of pairs)await retire(v,r,f,user,true);
     if(r.phase!=='purging'){
       if(held.length)detach(r,held,lock);
-      if(r.phase==='restoring'&&original.length)attach(r,original,lock);
+      if(r.phase==='restoring'&&original.length)attach(r,original,lock,!held.length);
       await lock.save();
     }
-    const stillExcluded=new Set(held.flatMap(f=>f.covered||[f.ep]));
+    const stillExcluded=new Set(held.flatMap(f=>f.asset?[]:f.covered||[f.ep]));
     const remove=r.phase==='purging'?[]:r.exclusions.filter(ep=>!stillExcluded.has(ep));
     if(held.length)r.files=held;
     r.exclusions=r.exclusions.filter(ep=>!remove.includes(ep));
@@ -656,10 +737,13 @@ export function createRecycle({db,dataDir,downloads,knownMature,flag,protectedSe
       const v=config(preview.volume);
       if(!v||v.revision!==preview.revision)changed();
       authorized(user);
-      await checkpoint?.();
+      const saved=await checkpoint?.();
       authorized(user);
-      return fn((rows,lock)=>move(v,rows,lock,user.uid,user));
+      return fn((rows,lock,assets)=>{
+        if(assets)requireCheckpoint(saved);
+        return move(v,rows,lock,user.uid,user,assets);
+      });
     });
   }
-  return {busy:()=>locked,blocked,previewMove,reserve,reconcile,action,sweep,start,stop};
+  return {busy:()=>locked,blocked,hasEntries,unresolved,previewMove,reserve,reconcile,action,sweep,start,stop};
 }

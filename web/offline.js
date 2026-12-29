@@ -29,6 +29,17 @@
     const i = Math.min(4, Math.floor(Math.log(Math.max(1, n)) / Math.log(1024)));
     return (n / (1024 ** i)).toFixed(i > 1 ? 2 : 0) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][i];
   }
+  // 整季删除和取消订阅后的二次确认共用服务端清单。旧版只支持删除视频。
+  function seasonRemoval(plan) {
+    const info=plan.seasonFiles;
+    if(info===undefined)return {count:0,bytes:0,folders:0,notice:'当前服务只清理视频，保留媒体资料。'};
+    if(!info||!['count','bytes','preserved','folders'].every(k=>Number.isSafeInteger(info[k])&&info[k]>=0)||
+        !Number.isSafeInteger(plan.bytes)||plan.bytes<0||!Number.isSafeInteger(plan.bytes+info.bytes))return null;
+    const kept=info.preserved?'保留 '+info.preserved+' 项共用或归属不明的文件。':'';
+    const folders=info.folders?(plan.recycle?'永久清空回收区时才移除':'预计移除')+' '+info.folders+' 个空目录。':'';
+    const detail=info.count?'媒体资料 '+info.count+' 份（'+bytes(info.bytes)+'），包括核实的海报、NFO 和分季档案。':'没有可清理的媒体资料。';
+    return {count:info.count,bytes:info.bytes,folders:info.folders,notice:detail+kept+folders};
+  }
   function button(label, click, cls = 'btn ghost', hint) {
     const b = el('button', cls, ...(Array.isArray(label) ? label : [label]));
     b.type = 'button';
@@ -90,6 +101,8 @@
   const listed = (s,ep) => s.summary || ready(ep) || online(s,ep);
   const playableSeason = s => available(s) || s.episodes.some(ep=>online(s,ep));
   const available = s => s.summary ? !!(s.ready || s.merged) : !!s.merged?.file || s.episodes.some(ready);
+  const seasonCleared = s => !available(s)&&!s.merged&&!s.bytes&&s.episodes.some(ep=>ep.status==='cleaned');
+  const seasonRemovable = s => available(s) || (seasonCleared(s)&&s.seasonFilesRemoved!==true);
   function shelfSeason(s) {
     const unpack=([id,number,name,displayNumber])=>({
       id, number, name:name||'第 '+number+' 集',
@@ -1071,7 +1084,7 @@
       const stillHere = () => session===page && visible && currentPanel===origin && (dialog.open || (!archivePanel && !!view));
       lock=true; message('正在处理…');
       try {
-        const fileCheck=action==='confirm'||(action==='preview'&&payload.wholeSeasons);
+        const fileCheck=action==='confirm'||(action==='preview'&&payload.removeSeasonFiles);
         let result = await deps.postJson('/api/offline/'+action,payload,{timeoutMs:fileCheck?900000:120000});
         if (session!==page) return;
         if (result.jobId) {
@@ -1105,7 +1118,9 @@
           if (!readOnly && !archivePanel) message(result.message || '操作已完成');
         } else if (visible && !dialog.open && !readOnly) deps.toast(result.message || '操作已完成');
       } catch (error) {
-        if (session===page && (!archivePanel || stillHere())) message(error.message || '操作失败');
+        if(action==='preview'&&payload.removeSeasonFiles&&stillHere())removalError(error);
+        else if(action==='confirm'&&stillHere())panel('清理未完成',note(error.message||'请重新核对清理范围。'),button('关闭',closePanel,'of-link of-full'));
+        else if (session===page && (!archivePanel || stillHere())) message(error.message || '操作失败');
       } finally {
         if (session===page) lock=false;
       }
@@ -1135,6 +1150,7 @@
       restored:'已恢复上架', available:'可用'
     };
     function archiveInfo(s) {
+      if(s.seasonFilesRemoved)return '本季资料已清理';
       const state = s.recovered ? '从本地恢复 · 只读' : s.archive ?
         (s.archiveComplete?'完整档案':'已保存，待核实完整性') : '待补齐';
       const art = s.localPoster ? '本地海报' : '缺少本地海报';
@@ -1987,7 +2003,7 @@
         pane.append(note('本季有其他账号使用，仅可查看文件和档案。'));
         return area;
       }
-      if (writable(s) && !blocked)
+      if (writable(s) && !blocked && !s.seasonFilesRemoved)
         pane.append(line('档案维护','补齐本季资料、海报和 NFO',button('补齐本季档案',()=>archiveAction('archive',s))));
       if(writable(s)&&!blocked&&s.archive&&window.AikanFieldEditor&&
         (!window.aikanFamily?.enabled()||window.aikanFamily.can('files')))
@@ -2001,7 +2017,16 @@
         maintenance.append(line('已合并原片',files.length+' 集 · 仅清理原片，保留长视频',
           button('预览清理',()=>preview([s],false,null,false,true))));
       }
-      if (may('admin') && deps.organize && s.taskId && !blocked) pane.append(line('整理系列','调整剧名或归属季度',button('整理',()=>{closePanel();deps.organize(s.taskId);})));
+      if (may('admin') && deps.organize && s.taskId && !blocked) {
+        if(seasonCleared(s)&&!s.keep&&!s.subscribed&&!s.orderPending&&shelfBook(s)?.seasons.length>1){
+          const target={...keyBody(s),taskId:s.taskId,groupId:s.groupId,season:s.season};
+          pane.append(line('整理系列','本季视频已清理，仍与其他季关联',button('取消关联',()=>
+            ask('取消本季关联',caption(s)+' · '+sourceTitle(s)+'。取消后将从本系列移出，保留原档案、观看记录和其他季。已清理的分集不会自动下载。',
+              '确认取消关联',()=>submit('detach',target,showList),back))));
+        }else if(!seasonCleared(s)){
+          pane.append(line('整理系列','调整剧名或归属季度',button('整理',()=>{closePanel();deps.organize(s.taskId);})));
+        }
+      }
       if(!blocked)pane.append(line('文件完整性','检查视频及音轨',button('深度校验',()=>ask('深度校验',
         '逐集检查视频与音轨，可能长时间占用处理器和磁盘。','开始检查',()=>perform(s,'check','check',{deep:true}),back))));
       if(window.openAikanVersions&&files.length&&(!window.aikanFamily?.enabled()||window.aikanFamily.can('files')))
@@ -2018,10 +2043,10 @@
       maintenance.append(line('跳过片头片尾','片头 '+(s.skipStart||0)+' 秒 · 片尾 '+(s.skipEnd||0)+' 秒',
         button('设置',()=>preferences(s,true))));
       const clean=concern(s)?[]:s.episodes.filter(ep=>ep.cleanable&&ready(ep));
-      maintenance.append(line('海报与 NFO',s.metadata?'已有媒体资料':'可尝试从来源补全资料',
+      if(!s.seasonFilesRemoved)maintenance.append(line('海报与 NFO',s.metadata?'已有媒体资料':'可尝试从来源补全资料',
         !blocked&&button(s.metadata?'刷新资料':'补全资料',()=>ask('补全媒体资料','从来源更新封面、简介和标签，不重新下载视频。','确认更新',
-          ()=>perform(s,'files','metadata'),back))),
-        line('保留整部剧','受保护的季度不参与清理与批量删除。',button(s.keep?'取消整剧保护':'设为保留',
+          ()=>perform(s,'files','metadata'),back))));
+      maintenance.append(line('保留整部剧','受保护的季度不参与清理与批量删除。',button(s.keep?'取消整剧保护':'设为保留',
           ()=>{
             const targets=protectionTargets(s);
             ask(s.keep?'取消整剧保护':'保留整部剧','此操作仅应用于本系列当前可管理的 '+targets.length+' 季。','确认',
@@ -2033,9 +2058,9 @@
       if(s.retainedBytes) pane.append(note('升级或修复前的原件仍占用 '+bytes(s.retainedBytes)+'，已计入视频空间。'));
       const seasons=data.items.filter(v=>groupKey(v)===groupKey(s)&&v.source===s.source);
       const whole=seasons.length>1&&seasons.some(available)&&!seasons.some(v=>protectedArchive(v)||v.sharedReadOnly);
-      if (canRemove() && !guarded && (whole || available(s))) area.append(line('删除本地视频','删完全部本地视频后，本剧将移出本地观看。订阅保留，已删除的集不会自动补回。',
+      if (canRemove() && !guarded && (whole || seasonRemovable(s))) area.append(line('删除本地内容','整季删除包括本季视频和媒体资料。保留订阅，已删除的集不会自动补回。',
         actions(!s.keep&&!blocked&&files.some(ready)&&link('选择分集',()=>details(s,'info',0,new Set())),
-          !s.keep&&!blocked&&available(s)&&button('删除本季',()=>deleteSeasons([s]),'of-link of-danger'),
+          !s.keep&&!blocked&&seasonRemovable(s)&&button(available(s)?'删除本季':'删除本季资料',()=>deleteSeasons([s]),'of-link of-danger'),
           whole&&button('删除整部',()=>deleteSeasons(seasons),'of-link of-danger'))));
       return area;
     }
@@ -2233,10 +2258,13 @@
       root.replaceChildren(el('section','of-storage',breadcrumb('空间管理'),el('h1','lh-title','空间管理'),list,pageFeedback));
       if(initial)window.scrollTo(0,0);
     }
+    function removalError(error) {
+      panel('无法核对清理范围',note(error.message||'未删除文件，请稍后再试。'),button('关闭',closePanel,'of-link of-full'));
+    }
     // 整剧使用当前可见且同来源的季。逐季核验，禁止把摘要、隐藏季和其他来源交给清理接口。
     async function deleteSeasons(seasons) {
       if (lock) return message('上一项操作还在处理');
-      panel('核对删除范围',note('正在核对视频和保护状态…'));
+      panel('核对删除范围',note('正在核对视频、媒体资料和保护状态…'));
       const origin=currentPanel, plans=[];
       const current=()=>visible && dialog.open && currentPanel===origin;
       try {
@@ -2248,11 +2276,11 @@
               seasonKey(full)!==seasonKey(s) || groupKey(full)!==groupKey(s) || s.season!==full.season ||
               !writable(full) || (hideAdult()&&isAdult(full)))throw new Error('剧目或管理权限已变化，请刷新后重新核对。');
           if(full.keep||full.active)throw new Error(seasonName(full)+'已保护或正在处理。未删除任何视频。');
-          if(available(full))plans.push(full);
+          if(seasonRemovable(full))plans.push(full);
         }
-        if(!plans.length)throw new Error('没有可删除的本地视频。');
+        if(!plans.length)throw new Error('没有可删除的本地文件。');
         preview(plans,false,null,true);
-      }catch(error){if(current())message(error.message);}
+      }catch(error){if(current())removalError(error);}
     }
     function preview(seasons,watchedOnly,picking,whole=false,mergedOriginals=false) {
       if(!canRemove())return;
@@ -2263,11 +2291,11 @@
       if (lock) return message('上一项操作还在处理');
       if(whole && seasons.some(s=>!writable(s)||s.keep||s.active))return message('有保护、只读或使用中的季，请重新核对范围');
       // 精简书架只带续播锚点，不能据此列出待删分集。混合了已打开的完整季时也统一按季核对。
-      const plans=batch ? seasons.filter(available).map(s=>({
+      const plans=batch ? seasons.filter(seasonRemovable).map(s=>({
         s,count:s.summary?s.ready:s.episodes.filter(ready).length,movie:!!s.merged
       })) : seasons.filter(s=>writable(s)&&!s.keep&&!s.active).map(s=>({
         s,eps:s.episodes.filter(ep=>ready(ep)&&(!watchedOnly||ep.cleanable&&ready(ep))&&(!picking||picking.has(ep.id)))
-      })).filter(v=>v.eps.length||whole&&v.s.merged?.file);
+      })).filter(v=>v.eps.length||whole&&seasonRemovable(v.s));
       if (!plans.length) return message('没有可清理的分集');
       const groups=plans.map(({s,eps,count,movie})=>batch?
         {...keyBody(s),groupId:groupKey(s),season:s.season,updatedAt:s.updatedAt,ready:count,merged:movie,includeMerged:true}:
@@ -2275,9 +2303,10 @@
       const merged=whole?plans.filter(v=>batch?v.movie:v.s.merged?.file).length:0;
       const count=total(plans,v=>batch?v.count:v.eps.length);
       panel('核对清理范围',note('正在核对分集及保护状态…'));
-      submit('preview',{groups,watchedOnly,...(batch&&{wholeSeasons:true,adult})},result=>{
+      submit('preview',{groups,watchedOnly,...(whole&&{removeSeasonFiles:true}),...(batch&&{wholeSeasons:true,adult})},result=>{
         const verified=result.seasons;
-        if (!allowed() || !result.token || result.count!==count+merged || (result.mergedCount||0)!==merged ||
+        const media=whole&&seasonRemoval(result);
+        if (!allowed() || !result.token || (whole&&!media) || result.count!==count+merged || (result.mergedCount||0)!==merged ||
             batch && (!Array.isArray(verified)||verified.length!==plans.length||plans.some(({s,count,movie},i)=>{
               const row=verified[i];
               return !row||seasonKey(row)!==seasonKey(s)||row.merged!==movie||!Array.isArray(row.numbers)||
@@ -2286,21 +2315,28 @@
           panel('清理范围已变化',note('未删除文件。请刷新列表，重新选择。'));
           return;
         }
-        const scope=(count?count+' 集':'')+(merged?(count?'、':'')+merged+' 个合并长视频':'');
+        if(whole&&!result.count&&!media.count&&!media.folders){
+          panel('没有可清理的文件',note(media.notice),button('关闭',closePanel,'of-link of-full'));return;
+        }
+        const scope=[count&&count+' 集',merged&&merged+' 个合并长视频',media?.count&&media.count+' 份资料'].filter(Boolean).join('、')||
+          media.folders+' 个空目录';
         const origin=view;
-        panel(result.recycle?'确认移入回收区':'确认清理范围',el('h3','',scope+(result.recycle?' · 将移入 ':' · 文件大小 ')+bytes(result.bytes)),
+        panel(result.recycle?'确认移入回收区':'确认清理范围',el('h3','',scope+' · 共 '+bytes(result.bytes+(media?.bytes||0))),
           ...plans.map(({s,eps,movie},i)=>{
             const checked=batch?verified[i].numbers.map(number=>({number})):eps;
             return line(caption(s),[checked.length?'第 '+ranges(checked)+' 集':'',
-              whole&&(batch?movie:s.merged?.file)?'合并长视频':'',checked.length&&fileHint(s)].filter(Boolean).join('、'),small(sourceTitle(s)));
+              whole&&(batch?movie:s.merged?.file)?'合并长视频':'',checked.length&&fileHint(s),
+              whole&&!checked.length&&!(batch?movie:s.merged?.file)&&'本季视频已清理'].filter(Boolean).join('、'),small(sourceTitle(s)));
           }),
+          whole&&note(media.notice),
           note(result.recycle?'将移入本卷回收区，保留 '+result.recycle.days+' 天。此操作影响所有账号，不释放空间。可在空间管理中恢复。移除的分集不会自动补回。':
             mergedOriginals?'将删除所选季的原始分集，保留本地合并长视频、资料和订阅。已核验章节可从合集定位，其余单集可在线播放，不会自动补回。操作影响所有账号，无法撤销。':
-            '删除共享视频会影响所有账号，无法撤销。删完本剧全部视频后将移出本地观看。保留资料和订阅，已删除的集不会自动补回。'+
-            (whole?'':'已有合并长视频将保留。')),
+            whole?'删除影响所有账号，无法撤销。保留订阅和观看记录，已删除的集不会自动补回。删完全部本地视频后，本剧将移出本地观看。':
+            '删除共享视频会影响所有账号，无法撤销。删完本剧全部视频后将移出本地观看。保留资料和订阅，已删除的集不会自动补回。已有合并长视频将保留。'),
           button('取消',closePanel,'of-link of-full'),
           button((result.recycle?'确认移入回收区 · ':'确认删除 ')+scope,()=>{
             if(!allowed())return panel('清理范围已变化',note('未删除文件。请刷新列表，重新选择。'));
+            if(whole)panel('正在清理整季文件',note(scope+'。核对文件及创建恢复检查点可能需要几分钟，请勿重复提交。'));
             return submit('confirm',{token:result.token},()=>{
               selected.clear(); editing=false;
               const updated=origin?.season&&lookup(seasonKey(origin.season));
@@ -2341,4 +2377,5 @@
     return {open, close, refresh, resumeList, resetReveal, clearRecommendations, refreshUpcoming, showList, restoreRoute, dialog, closePanel,seasonsForPlayer,
       selecting:()=>!!(view?.picking || editing),cancelSelection};
   };
+  window.createOffline.seasonRemoval=seasonRemoval;
 })();

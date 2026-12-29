@@ -6,27 +6,33 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fixture} from './field-editor-fixture.mjs';
 
+const draft=file=>typeof file==='string'&&/^\.aikan-nfo-[\da-f-]{36}\.tmp$/.test(path.basename(file));
+
 async function prepare(t,{before=false,atReader=false,change,late,wrong,stable=false}={}){
   const a=await fixture();t.after(()=>a.clean());
   const task=a.current(),target=path.join(task.dir,task.episodes[0].file).replace(/[.]mp4$/,'.nfo');
   const invoke=(op,body)=>a.invoke('episodenfo'+op,body,0,()=>true);
   const p=await invoke('preview',{}),apply=()=>invoke('apply',{token:p.token});
   const open=fs.open,ls=fs.lstat;
+  // 原有身份和时钟异常改为注入临时文件，发布后的链接变化由专用测试覆盖。
+  let published=false;
+  const link=fs.link;
+  t.mock.method(fs,'link',async(...args)=>{await link(...args);published=true;});
   let writer,synced=false,started=false,creates=0,writes=0,opens=0,reads=0,originals=0;
   function flags(st){
-    if(stable||!started||typeof st.ctimeNs!=='bigint'||atReader&&!opens)return st;
+    if(published||stable||!started||typeof st.ctimeNs!=='bigint'||atReader&&!opens)return st;
     const extra=opens===3?late?.(st):change?.(st);
     return Object.assign(Object.create(Object.getPrototypeOf(st)),st,{ctimeNs:st.ctimeNs+1n},extra);
   }
   t.mock.method(fs,'lstat',async(file,...args)=>{
     const st=await ls(file,...args);
-    if(file!==target)return st;
+    if(published||!draft(file))return st;
     if(before&&writer&&!synced&&typeof st.ctimeNs==='bigint')st.ctimeNs++;
     return flags(st);
   });
   t.mock.method(fs,'open',async(file,mode,...args)=>{
     const h=await open(file,mode,...args);
-    if(typeof file!=='string'||path.basename(file)!==path.basename(target))return h;
+    if(published||!draft(file))return h;
     const creating=!!(mode&constants.O_EXCL);
     if(creating){
       writer=h;creates++;
@@ -52,24 +58,25 @@ async function prepare(t,{before=false,atReader=false,change,late,wrong,stable=f
     };
     return h;
   });
-  return {apply,async check(){
+  return {apply,async check(done=false){
     assert.equal(creates,1);assert.equal(writes,before?0:1);assert.equal(writer.fd,-1);
-    assert.equal(await fs.readFile(target,'utf8'),before?'':p.sample);
+    if(done)assert.equal(await fs.readFile(target,'utf8'),p.sample);
+    else await assert.rejects(fs.stat(target),{code:'ENOENT'});
     await assert.rejects(apply(),/预览已过期或无效/);
-    assert.equal((await invoke('preview',{})).existing,1);
+    assert.equal((await invoke('preview',{})).existing,done?1:0);
     return {reads,opens,originals};
   }};
 }
 test('新建 NFO 指纹稳定时只独立读一次，不做额外核对',async t=>{
   const {apply,check}=await prepare(t,{stable:true});
   assert.equal((await apply()).created,1);
-  assert.deepEqual(await check(),{reads:1,opens:1,originals:0});
+  assert.deepEqual(await check(true),{reads:1,opens:1,originals:0});
 });
 for(const atReader of [false,true]){
   test('独占新建 NFO 的'+(atReader?'复核句柄':'目录项')+'首次 ctime 收敛，保留原句柄两次核对内容，另开两次读回',async t=>{
     const {apply,check}=await prepare(t,{atReader});
     assert.equal((await apply()).created,1);
-    assert.deepEqual(await check(),{reads:3,opens:3,originals:2});
+    assert.deepEqual(await check(true),{reads:3,opens:3,originals:2});
   });
 }
 const stopped={code:'PROTECTED',message:/已核实 0 份/};
@@ -120,7 +127,7 @@ async function empty(t,{change,late,dirChange=false,wrong,revoked=false,drift}={
       if(dirChecks===1||drift==='persistent'||drift==='late'&&opens===2)st.ino++;
       if(drift==='link'&&dirChecks===1)st.isDirectory=()=>false;
     }
-    if(file!==target||!writer||writes||typeof st.ctimeNs!=='bigint')return st;
+    if(!draft(file)||!writer||writes||typeof st.ctimeNs!=='bigint')return st;
     const first=!observed;observed=true;
     return advance(st,first);
   });
@@ -152,7 +159,7 @@ async function empty(t,{change,late,dirChange=false,wrong,revoked=false,drift}={
         return st;
       };
     }
-    if(typeof file!=='string'||path.basename(file)!==path.basename(target)||writes)return h;
+    if(!draft(file)||writes)return h;
     const creating=!!(mode&constants.O_EXCL);
     if(creating){
       creates++;writer=h;
@@ -176,10 +183,11 @@ async function empty(t,{change,late,dirChange=false,wrong,revoked=false,drift}={
   });
   return {apply,async check(done=false){
     assert.equal(creates,1);assert.equal(writes,done?1:0);assert.equal(writer.fd,-1);
-    assert.equal(await fs.readFile(target,'utf8'),done?p.sample:'');
+    if(done)assert.equal(await fs.readFile(target,'utf8'),p.sample);
+    else await assert.rejects(fs.stat(target),{code:'ENOENT'});
     if(!revoked){
       await assert.rejects(apply(),/预览已过期或无效/);
-      assert.equal((await invoke('preview',{})).existing,1);
+      assert.equal((await invoke('preview',{})).existing,done?1:0);
     }
     return {opens,paths,originals,dirChecks,held,fresh,videos};
   }};
@@ -228,7 +236,7 @@ for(const [label,params] of [
   ['复核遇到符号链接',{late:()=>({isFile:()=>false})}],
   ['复核时间继续变化',{late:s=>({ctimeNs:s.ctimeNs+2n})}]
 ]){
-  test('独占空文件在写前复核期间停止且保留空位文件，'+label,async t=>{
+  test('独占空文件在写前复核期间停止且正式名仍空缺，'+label,async t=>{
     const {apply,check}=await empty(t,params);
     await assert.rejects(apply(),stopped);
     await check();

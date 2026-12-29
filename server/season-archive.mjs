@@ -3,7 +3,7 @@ import { displayFields,editedArchive } from './field-values.mjs';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { checkPath, matchesFile, episodeNumbers } from './library.mjs';
+import { checkPath, matchesFile, episodeNumbers, archiveGroup } from './library.mjs';
 import { fail } from './errors.mjs';
 import { localArtRefs, missingArt } from './local-poster.mjs';
 import { registeredFile, replaceRegistered } from './archive-replace.mjs';
@@ -115,7 +115,7 @@ const serialize = doc => JSON.stringify(doc,null,2)+'\n';
 
 // 旧版记录只有路径、大小、修改时间和摘要。所有版本均复核打开前后及目录项的身份。
 // 未登记的档案不授权写入。迁移重建的只读清单不接受多链接。
-async function verifiedFile(root,file,record,recoveredDigest){
+async function verifiedFile(root,file,record,recoveredDigest,publication=false){
   if(!record&&!recoveredDigest)return null;
   let handle;
   try{
@@ -130,7 +130,17 @@ async function verifiedFile(root,file,record,recoveredDigest){
     const {bytesRead}=await handle.read(data,0,data.length,0);
     if(bytesRead!==st.size||hash(data)!==(record?record.digest:recoveredDigest))return null;
     await checkPath(root,path.dirname(file));
-    return sameFile(st,await handle.stat())&&sameFile(st,await fs.lstat(file))?{stat:st,data}:null;
+    const after=await handle.stat(),current=await fs.lstat(file);
+    if(sameFile(st,after)&&sameFile(st,current))return {stat:st,data};
+    // 新建档案通过硬链接排他发布。旧计数仅在首次完整读回时从 2 变为 1，
+    // 且字节、登记、句柄与路径均吻合时，允许关掉旧句柄再独立核对一次。
+    if(publication&&record&&st.nlink===2&&after.nlink===1&&sameFile(after,current)&&
+       st.dev===after.dev&&st.ino===after.ino&&st.size===after.size&&st.mtimeMs===after.mtimeMs){
+      await handle.close();handle=null;
+      const fresh=await verifiedFile(root,file,record);
+      if(fresh&&sameFile(after,fresh.stat))return fresh;
+    }
+    return null;
   }catch(e){
     if(['ENOENT','EACCES','ENOTDIR','ELOOP','EPERM','BAD_INPUT','NOT_FOUND'].includes(e.code))return null;
     throw e;
@@ -138,7 +148,7 @@ async function verifiedFile(root,file,record,recoveredDigest){
 }
 
 // 核验只读取当前索引登记的原件，不构造新档案、不重新认领文件、不触发资料刷新。
-export async function readAuditArchive(root,owners){
+export async function readAuditArchive(root,owners,{checkPublished=false}={}){
   const registered=owners.filter(t=>t.archiveRecord);
   if(registered.length!==1)return null;
   const [t]=registered,record=t.archiveRecord;
@@ -150,11 +160,11 @@ export async function readAuditArchive(root,owners){
     const marker=await verifiedFile(root,file+'.committed',null,hash(expected));
     if(!marker?.data.equals(expected))return null;
   }
-  const checked=await verifiedFile(root,file,record);
+  const checked=await verifiedFile(root,file,record,undefined,checkPublished&&!version);
   if(!checked)return null;
   const doc=JSON.parse(checked.data);
   if(doc.format!=='aikanduanju/season'||doc.version!==1||doc.source!==t.source||
-      doc.seriesId!==ref(t.seriesId)||doc.groupId!==t.library.groupId||doc.season!==t.library.season||
+      doc.seriesId!==ref(t.seriesId)||doc.groupId!==archiveGroup(t)||doc.season!==t.library.season||
       doc.complete!==record.complete||doc.lastVerifiedAt!==record.lastVerifiedAt||!Array.isArray(doc.episodes))return null;
   return doc;
 }
@@ -182,7 +192,7 @@ async function publish(root,file,data,stat){
   }
 }
 
-async function prepareArchive({root,owners,detail,refs,ffmpeg,imagesOnly=false,excluded=()=>false}){
+async function prepareArchive({root,owners,detail,refs,ffmpeg,imagesOnly=false,excluded=()=>false,organizing=false}){
   const t=archiveTask(owners);
   if(!t||!t.library)return null;
   const {dir,library:lib,source,seriesId}=t;
@@ -225,9 +235,9 @@ async function prepareArchive({root,owners,detail,refs,ffmpeg,imagesOnly=false,e
   const total=Math.max(episodes.length,use?.total||0,t.totalEpisodes||0);
   const complete=!!use?.complete&&total===use.rows.length&&episodes.every((e,i)=>
     e.status==='ready'&&e.id===ref(use.rows[i].id)&&e.number===i+use.first);
-  const art=refs||await localArtRefs(root,t,ffmpeg);
+  const art=refs||await localArtRefs(root,t,ffmpeg,organizing);
   const data=t.libraryData||{};
-  const doc={format:'aikanduanju/season',version:1,source,seriesId:ref(seriesId),groupId:lib.groupId,
+  const doc={format:'aikanduanju/season',version:1,source,seriesId:ref(seriesId),groupId:archiveGroup(t),
     seriesName:lib.seriesName,season:lib.season,title:clean(t.title),desc:clean(data.desc,12000),
     tags:names(data.tags),actors:names(data.actors),directors:names(data.directors),year:clean(data.year,16),score:Number(data.score)||0,
     finished:use?.finished??t.finished,totalEpisodes:total,numberStart:use?.first||1,complete,
@@ -381,8 +391,8 @@ export async function planLegacyRosterMigration({root,owners,detail,settings,exc
 }
 
 // 资料完整度独立于全季是否已完结，缺集本身不会触发反复补档。
-export async function inspectSeasonArchive({root,owners,settings,excluded,ffmpeg}){
-  const prepared=await prepareArchive({root,owners,excluded,ffmpeg});
+export async function inspectSeasonArchive({root,owners,settings,excluded,ffmpeg,organizing=false}){
+  const prepared=await prepareArchive({root,owners,excluded,ffmpeg,organizing});
   if(!prepared)throw fail('BAD_INPUT','请选择已归档的分集');
   const {t,refs,archive}=prepared;
   const missing=missingArt(root,t,refs,settings);
@@ -411,7 +421,7 @@ export async function rebindSeasonArchive({root,owners,settings,excluded,ffmpeg}
   if(!doc.groupId||!Number.isInteger(doc.season)||doc.season<1||doc.season>999||
       doc.merged||!doc.episodes.length||!Number.isSafeInteger(doc.totalEpisodes)||
       doc.totalEpisodes<doc.episodes.length||
-      owners.some(x=>!x.library||x.library.groupId!==doc.groupId||x.library.season!==doc.season||
+      owners.some(x=>!x.library||archiveGroup(x)!==doc.groupId||x.library.season!==doc.season||
         x.recovered||x.mergeOnly))return null;
   const partial=doc.totalEpisodes>doc.episodes.length;
   if(partial && (doc.complete!==false||existing.complete!==false))return null;

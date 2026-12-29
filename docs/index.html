@@ -45,6 +45,7 @@
   nav { font-size:14px; font-weight:600; gap:25px; color:#3a554e }
   nav a { gap:2px }
   nav .icon { width:16px }
+  .intro a { color:#176451; text-decoration:underline; text-underline-offset:3px }
   .intro { margin:27px 0 21px }
   h1 { font:800 clamp(32px,3.3vw,46px)/1.22 var(--serif); letter-spacing:-.025em }
   .intro p { margin-top:9px; color:var(--muted); font-size:16px }
@@ -252,6 +253,7 @@
     <div>
       <h1>Docker 配置生成器<span id="version"><a href="https://github.com/lyz1022/aikanduanju/releases/latest">正式版 ↗</a></span></h1>
       <p>填好访问地址，复制配置到 NAS，Docker 会自动拉取对应架构的镜像。</p>
+      <p>服务启动后，可<a href="https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk">下载电视 APK</a>，按<a href="https://github.com/lyz1022/aikanduanju#电视连接与账号管理">连接指南</a>在电视上续看。</p>
     </div>
     <svg aria-hidden="true" class="scene" viewBox="0 0 268 98" fill="none" stroke="#224e47" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
       <path d="M3 89h261" stroke="#c9d7cf"/>
@@ -280,19 +282,19 @@
       <p>固定镜像 <code>ghcr.io/lyz1022/aikanduanju:latest</code>　更新时在原项目中重新拉取并部署。<a href="https://github.com/lyz1022/aikanduanju#以后如何更新" class="inline">更新说明</a></p>
     </div>
     <div class="steps" id="terminal-route" hidden>
-      <p>使用 2.5.0 发布附件。填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
+      <p>使用 2.5.2 发布附件。填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
       <p>适用于支持 sh 的 Linux、NAS 或 macOS，需要 Docker Compose、curl 和 SHA-256 工具。请在可写目录首次安装，检测到同名项目时退出，保留现有服务。</p>
     </div>
     <div class="steps" id="build-route" hidden>
-      <p>支持 Git 构建的 Compose 管理器只需粘贴下方配置。主机会从 GitHub 获取 2.5.0 源码并构建镜像，首次构建需要联网和额外磁盘空间。</p>
+      <p>支持 Git 构建的 Compose 管理器只需粘贴下方配置。主机会从 GitHub 获取 2.5.2 源码并构建镜像，首次构建需要联网和额外磁盘空间。</p>
       <p>支持用 URL 导入 Compose 文件时，可<button type="button" id="build-link">复制默认配置链接</button>。链接仅限默认本机配置，修改设置后请复制或下载下方 YAML。</p>
     </div>
     <div class="steps" id="manual-route" hidden>
-      <p>选择 2.5.0 镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
+      <p>选择 2.5.2 镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
       <div class="files">
-        <span><a id="amd-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.5.0/aikanduanju-2.5.0-linux-amd64.tar">Intel / AMD 镜像</a><button type="button" data-link="amd-file">复制链接</button></span>
-        <span><a id="arm-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.5.0/aikanduanju-2.5.0-linux-arm64.tar">ARM64 镜像</a><button type="button" data-link="arm-file">复制链接</button></span>
-        <span><a id="default-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.5.0/compose.yaml">默认本机配置</a><button type="button" data-link="default-file">复制链接</button></span>
+        <span><a id="amd-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.5.2/aikanduanju-2.5.2-linux-amd64.tar">Intel / AMD 镜像</a><button type="button" data-link="amd-file">复制链接</button></span>
+        <span><a id="arm-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.5.2/aikanduanju-2.5.2-linux-arm64.tar">ARM64 镜像</a><button type="button" data-link="arm-file">复制链接</button></span>
+        <span><a id="default-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.5.2/compose.yaml">默认本机配置</a><button type="button" data-link="default-file">复制链接</button></span>
       </div>
     </div>
     <p id="copy-alt" hidden role="status"><label>请手动复制下方内容<textarea readonly rows="3"></textarea></label></p>
@@ -331,7 +333,7 @@
             <p class="help" id="media-help">留空使用 Docker 数据卷。单独保存时，请填主机上已建好的专用目录，允许 UID 1000 写入。</p>
             <div id="tag-row">
               <label>镜像版本（选填）<input type="text" id="tag" placeholder="latest" spellcheck="false" autocapitalize="off" aria-describedby="tag-help problem"></label>
-              <p class="help" id="tag-help">留空跟随最新正式版。要固定版本，请填写已发布的数字版本号，例如 2.5.0。</p>
+              <p class="help" id="tag-help">留空跟随最新正式版。要固定版本，请填写已发布的数字版本号，例如 2.5.2。</p>
             </div>
           </div>
         </details>
@@ -377,23 +379,23 @@ volumes=$(docker volume ls -q --filter 'name=^aikanduanju_aikan-data$')
 </script>
 <script type="text/plain" id="import-script">
 #!/bin/sh
-# 爱看短剧 2.5.0。自动选择并校验发布镜像。
+# 爱看短剧 2.5.2。自动选择并校验发布镜像。
 set -eu
-tag='aikanduanju:2.5.0'
+tag='aikanduanju:2.5.2'
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 target=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') || fail '请先启动 Docker 并确认当前用户有访问权限。'
 case "$target" in
   linux/amd64)
     arch=amd64
-    expected=f19bbd3e092e6461af8fdf115e0c74cbf059b447f8cde581729978c976c344c3
-    manifest=8a71d1cef054f6834303494ca16fa1f0e9cd1891c0eeca3aa45c6e82c1cbe96c
-    config=f9c0ff34dc0b7b1c8593313d3c090531e1397648f0b6d9f395542023bcbd8f7f
+    expected=8ea3c2f8a24b3681d160a57209885554165abf5c814577abee9f6616a631e8da
+    manifest=a79f633d1c31cb66798589a8b36fd4b61a2ac5dc40671d5f07b1939db735d0b8
+    config=908164127ccdbbd667b80d73a3aea349c424463b8070cd3f459a71864d7b7795
     ;;
   linux/arm64)
     arch=arm64
-    expected=f8c3c899f6bd4f00f9560a2d0784035be0c14d0adcc78ac95378580d2e0cf93d
-    manifest=80b7741cf3bfbf178099534eece6c081aee47345461406a9dd3e2d76af3322e7
-    config=2d9fa0e17bb9aee838bbd7f1e7b03882325bd056633bc24295c492894ad3227c
+    expected=9bbbafd2d03ff8f29d8d9c772eab900bfe7b5d1efaf42443a33a7981fbfd4476
+    manifest=6d99a2e4a47c29276eea6b3775833b4f055413e0d2835f0a6192f7cb2c320212
+    config=4455ffaf7383e0d1fdbc21efc943143b962cdc0bdb6010473133fdca6fab16f7
     ;;
   *) fail '请使用 Linux AMD64 或 ARM64 版 Docker。' ;;
 esac
@@ -422,7 +424,7 @@ import_image() {
   trap 'exit 1' HUP INT TERM
   echo "正在从 GitHub 下载 $target 镜像…"
   curl -q -fL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 25 -o "$tmp/image.tar" \
-    "https://github.com/lyz1022/aikanduanju/releases/download/v2.5.0/aikanduanju-2.5.0-linux-$arch.tar"
+    "https://github.com/lyz1022/aikanduanju/releases/download/v2.5.2/aikanduanju-2.5.2-linux-$arch.tar"
   actual=$(hash_file "$tmp/image.tar")
   [ "${actual%% *}" = "$expected" ] || fail '镜像校验失败，已停止导入。'
   docker image load -i "$tmp/image.tar"
@@ -430,14 +432,14 @@ import_image() {
   verify_id "$existing"
 }
 import_image
-echo '爱看短剧 2.5.0 镜像已就绪。'
+echo '爱看短剧 2.5.2 镜像已就绪。'
 </script>
 <script type="text/plain" id="start-script">
 umask 077
 mkdir ./aikanduanju
-cat > ./aikanduanju/compose.yaml <<'AIKAN_CONFIG_250'
+cat > ./aikanduanju/compose.yaml <<'AIKAN_CONFIG_252'
 @YAML@
-AIKAN_CONFIG_250
+AIKAN_CONFIG_252
 docker compose -p aikanduanju -f ./aikanduanju/compose.yaml config --quiet
 docker compose -p aikanduanju -f ./aikanduanju/compose.yaml up -d
 echo '服务启动后，请在浏览器打开 @ADDRESS@'
@@ -467,7 +469,7 @@ echo '首次登录请立即修改管理员密码。'
     const lines = [
       'services:',
       '  aikanduanju:',
-      '    image: aikanduanju:2.5.0  # 导入后核对名称和标签',
+      '    image: aikanduanju:2.5.2  # 导入后核对名称和标签',
       '    pull_policy: never         # 只用本地镜像',
       '    restart: unless-stopped',
       '    cpus: ' + cpu + '                  # 建议双核，可改为 1、1.5、4 等，填 0 不额外限核',
@@ -603,7 +605,7 @@ echo '首次登录请立即修改管理员密码。'
     yaml = compose({ip, webPort, quota, directory, acceleration, group: Number(gid.value)});
     if (route === 'registry') {
       if (version !== 'latest' && !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version)) {
-        return invalid(tag, '请填写已发布的数字版本号，如 2.5.0，或留空跟随 latest。');
+        return invalid(tag, '请填写已发布的数字版本号，如 2.5.2，或留空跟随 latest。');
       }
       const policy = version === 'latest' ? 'always  # 部署时检查最新正式版' : 'missing  # 未缓存时拉取指定版本';
       yaml = yaml.slice(0, yaml.indexOf('    image:')) +
@@ -611,8 +613,8 @@ echo '首次登录请立即修改管理员密码。'
         '    pull_policy: ' + policy + '\n' + yaml.slice(yaml.indexOf('    restart:'));
     } else if (route === 'build') {
       yaml = yaml.slice(0, yaml.indexOf('    image:')) +
-        '    # 首次启动从 GitHub 下载 2.5.0 源码并构建，需要联网\n' +
-        '    build:\n      context: "https://github.com/lyz1022/aikanduanju.git#v2.5.0"\n' +
+        '    # 首次启动从 GitHub 下载 2.5.2 源码并构建，需要联网\n' +
+        '    build:\n      context: "https://github.com/lyz1022/aikanduanju.git#v2.5.2"\n' +
         yaml.slice(yaml.indexOf('    restart:'));
     }
     problem.hidden = true;
@@ -654,9 +656,9 @@ echo '首次登录请立即修改管理员密码。'
       .replace('@ADDRESS@', () => byId('address').textContent)
       .replace('@YAML@', () => yaml.trimEnd()) : '';
     // Quoted here-documents keep shell metacharacters in media paths literal.
-    return "sh <<'AIKAN_INSTALL_250'\n" +
+    return "sh <<'AIKAN_INSTALL_252'\n" +
       loader.replace('\nimport_image\n', () => '\n' + before + 'import_image\n') +
-      after + '\nAIKAN_INSTALL_250\n';
+      after + '\nAIKAN_INSTALL_252\n';
   }
   function switchRoute(next) {
     route = next;

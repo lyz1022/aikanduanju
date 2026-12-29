@@ -276,26 +276,41 @@ test('合并后不保留分集时不留下失去原片的 NFO',async t=>{
   assert.deepEqual(await a.names(),[]);
 });
 
-test('独占创建 NFO 后点暂停，先完成当前这一份，不在目录里留下空文件',async t=>{
+const nfoDraft=(file,flags)=>!!(flags&constants.O_EXCL)&&/^\.aikan-nfo-[a-f0-9-]{36}\.tmp$/.test(path.basename(file));
+for(const stage of ['暂存 NFO 时','正式 NFO 发布后'])test(stage+'点暂停，只写完当前这一份，恢复后不覆盖',async t=>{
   const a=await fixture(t,{queued:true});
   await a.start();
-  const open=fs.open;let pause;
-  t.mock.method(fs,'open',async(file,flags,...args)=>{
-    const fh=await open(file,flags,...args);
-    if(!pause&&String(file).endsWith('S01E01.nfo')&&(flags&constants.O_EXCL)){
-      pause=a.downloads.pause(a.taskId);
-      await until(()=>a.downloads.shelfTasks()[0].canceled);
-    }
-    return fh;
-  });
+  let pause;
+  const stop=async()=>{
+    pause=a.downloads.pause(a.taskId);
+    await until(()=>a.downloads.shelfTasks()[0].canceled);
+  };
+  if(stage==='暂存 NFO 时'){
+    const open=fs.open;
+    t.mock.method(fs,'open',async(file,flags,...args)=>{
+      const fh=await open(file,flags,...args);
+      if(!pause&&nfoDraft(file,flags))await stop();
+      return fh;
+    });
+  }else{
+    const link=fs.link;
+    t.mock.method(fs,'link',async(from,to)=>{
+      await link(from,to);
+      if(!pause&&path.basename(to)===path.basename(a.file))await stop();
+    });
+  }
   a.downloads.startQueue();
   await until(()=>pause!==undefined);await pause;
+  const original=await fs.lstat(a.file,{bigint:true});
+  assert.equal(original.nlink,1n);
   assert.match(await fs.readFile(a.file,'utf8'),/<episode>1<\/episode>/);
   const task=await a.read();
   assert.equal(task.status,'paused');assert(!task.episodes[0].nfoPending);
   assert.deepEqual(a.calls,['e1']);
   await a.downloads.resume(a.taskId);await a.finish();
   assert.deepEqual(await a.names(),[1,3,4]);
+  const after=await fs.lstat(a.file,{bigint:true});
+  for(const k of ['dev','ino','size','mtimeNs','ctimeNs','nlink'])assert.equal(after[k],original[k],k);
 });
 
 test('下载中追加平台新集，复用追加时的详情并在下一集取流前发布',async t=>{
@@ -313,16 +328,40 @@ test('下载中追加平台新集，复用追加时的详情并在下一集取�
   assert.deepEqual(await a.names(),[1,3,4,5,6]);assert.equal(a.queries.length,2);
 });
 
-test('独占创建后关闭开关，本份完成读回且不再新建下一份',async t=>{
+test('临时名创建后关闭再开启自动生成，旧授权不发布正式 NFO，不碰已有资料',async t=>{
   const a=await fixture(t,{queued:true});await a.start();
+  const other=a.file.replace(/E01[.]nfo$/,'E03.nfo');
+  assert.notEqual(other,a.file);
+  await fs.writeFile(other,'手工资料',{flag:'wx'});
+  const before=await fs.lstat(other,{bigint:true});
   const open=fs.open;
   let switched=false;
   t.mock.method(fs,'open',async(file,flags,...args)=>{
     const fh=await open(file,flags,...args);
-    if(!switched&&String(file).endsWith('S01E01.nfo')&&(flags&constants.O_EXCL)){
-      switched=true;await a.policy(false);
+    if(!switched&&nfoDraft(file,flags)){
+      switched=true;
+      await a.policy(false);
+      await a.policy(true);
     }
     return fh;
+  });
+  a.downloads.startQueue();await a.finish();
+  assert(switched);
+  assert.deepEqual(await a.names(),[3]);
+  assert.equal(await fs.readFile(other,'utf8'),'手工资料');
+  const after=await fs.lstat(other,{bigint:true});
+  for(const k of ['dev','ino','size','mtimeNs','ctimeNs','nlink'])assert.equal(after[k],before[k],k);
+});
+
+test('正式 NFO 排他发布后关闭开关，本份完成读回且不再新建下一份',async t=>{
+  const a=await fixture(t,{queued:true});await a.start();
+  const link=fs.link;
+  let switched=false;
+  t.mock.method(fs,'link',async(from,to)=>{
+    await link(from,to);
+    if(!switched&&path.basename(to)===path.basename(a.file)){
+      switched=true;await a.policy(false);
+    }
   });
   a.downloads.startQueue();await a.finish();
   assert(switched);assert.deepEqual(await a.names(),[1]);

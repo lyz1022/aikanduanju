@@ -6,6 +6,8 @@ import {displayRatings} from './display-ratings.mjs';
 import {episodeNumber} from './episode-gaps.mjs';
 import {createTVAccounts,tvToken,fingerprint} from './tv-accounts.mjs';
 import {tvProgress} from './tv-progress.mjs';
+import {directoryProof,seriesTable,presentation,enrichSeries} from './tv-series.mjs';
+import {createTVUpdates} from './tv-updates.mjs';
 
 const bad=()=>{throw fail('BAD_INPUT','请重新选择平台或剧集');};
 const deny=()=>{throw fail('PROTECTED','电视账号没有该平台或操作的权限');};
@@ -144,6 +146,8 @@ export function createTelevision(deps){
   const localAccess=a=>!family?.accountsRequired||!!offline&&family.localAccess(a.owner);
   const localScope=a=>!family?.accountsRequired?()=>true:
     localAccess(a)?family.localScope(a.owner):()=>false;
+  const updates=createTVUpdates({db,family,now,publicId,text,allowed,visible,localScope,card,accounts,
+    enabled:!!users&&deps.updates!==false});
   function mature(source,id,item={}){
     return isMature({...item,source},sources)||!!knownMature?.(source+'|'+id);
   }
@@ -161,6 +165,7 @@ export function createTelevision(deps){
     const local=!!offline&&localAccess(actor);
     return {user:actor.id?{id:actor.id,username:actor.username}:null,permissions:{
       platforms:list,local,sync:actor.account?actor.sync:!!actor.id,favorites:canFavorite(actor),
+      ...(updates.supports(actor)&&canFavorite(actor)&&{updates:true}),
       localSources:!local?[]:limited?[...new Set((downloads?.shelfTasks?.()||[]).filter(t=>family.allowed(actor.owner,t)).map(t=>t.source))]:
         [...list.map(s=>s.id),...(actor.account||family?.accountsRequired&&!family.can(actor.owner,'admin')?[]:['archive','external'])],adult:!limited&&(!actor.account||platforms.some(s=>s.adult))}};
   }
@@ -274,7 +279,11 @@ export function createTelevision(deps){
     }else bad();
     if(result.source&&result.source!==s)deny();
     if((mode==='category'||mode==='recommend')&&result.page!=null&&Number(result.page)!==page)bad();
-    const seen=new Set(),items=[];
+    const seen=new Set(),items=[],cards=[];
+    const grouping=(mode==='home'||mode==='recommend')&&!adult;
+    const tasks=grouping&&actor.account?downloads?.shelfTasks?.()||[]:[];
+    const ratings=grouping&&displayRatings(tasks,knownMature,sources);
+    const permitted=(source,id,row)=>!row?.hidden&&!ratings.has(source+'|'+id)&&visible(actor,source,id,row,false);
     // 单榜、分类和推荐各自保持原始顺序，首页主推不能插到榜首。
     const featured=mode==='home'&&Array.isArray(result.featured)?result.featured:[];
     for(const v of [...featured,...(result.items||[])]){
@@ -291,7 +300,17 @@ export function createTelevision(deps){
         if(heat)c.heat=heat;
         if(Number.isFinite(v.score)&&v.score>0&&v.score<=10)c.score=v.score;
       }
-      items.push({...c,...displayLabels(v)});
+      const projected={...c,...displayLabels(v)};
+      items.push(projected);
+      if(grouping&&permitted(s,c.id,v))cards.push({card:projected,collection:v.collectionId,playable:v.playable,
+        table:seriesTable({...v,id:c.id,source:s},permitted,text)});
+    }
+    if(cards.length){
+      const scope=localScope(actor);
+      const confirmed=tasks.filter(t=>t.source===s&&t.library?.confirmed===true&&t.library.groupId&&
+        !t.hidden&&!t.removed&&permitted(s,t.seriesId,t)&&taskAllowed(actor,t,false,scope)&&t.episodes?.some(ready))
+        .map(t=>({seriesId:t.seriesId,library:t.library,title:text(t.title)}));
+      enrichSeries(s,cards,updates.tables(actor,s,permitted),confirmed);
     }
     return {items,hasMore:result.hasMore===true,...extra};
   }
@@ -300,7 +319,10 @@ export function createTelevision(deps){
     const k=shortKey(actor,s,id,adult);
     const cached=details.get(k);
     if(!refresh&&cached?.expires>now())return cached;
-    const item=await catalog.detail(s,id,{verifyIdentity:true});
+    const commit=actor.account&&!adult?updates.begin(s,id,actor):null;
+    let item;
+    try{item=await catalog.detail(s,id,{verifyIdentity:true});}
+    finally{commit?.(item);}
     const c=card(actor,s,item,adult);
     if(!c||c.id!==id)deny();
     const line=item.lines?.find(l=>l.episodes?.length)||item;
@@ -317,10 +339,12 @@ export function createTelevision(deps){
       if(number)taken.add(number);
       pairs.set(eid,{...record,original,index,flag:line.flag||''});episodes.push(record);
     }
-    const seasons=(item.seasons||[]).filter(v=>validId(v.id)&&visible(actor,s,v.id,v,adult)).map(v=>({
+    const seasons=(item.seasons||[]).filter(v=>validId(v.id)&&!v.hidden&&(!v.source||v.source===s)&&visible(actor,s,v.id,v,adult)).map(v=>({
       id:v.id,season:num(v.season),title:text(v.title),playable:!!(v.playable||v.episodes>0)}));
     const data={...c,desc:text(item.desc,2200),episodes,seasons,orderPending:!!(item.orderPending||item.provisional||item.numberConflict),
       orderChanged:!!item.orderChanged};
+    const table=seriesTable(item,(source,id,row)=>visible(actor,source,id,row,adult),text);
+    presentation(data,directoryProof(item,table,publicId,text),table);
     const value={data,pairs,expires:now()+2*minute};
     remember(details,k,value,80);
     return value;
@@ -328,25 +352,32 @@ export function createTelevision(deps){
   function taskAllowed(a,t,adult,scope=localScope(a)){
     return !!t&&live(t)&&scope(t.source,t.seriesId)&&visible(a,t.source,t.seriesId,t,adult)&&(adult||!isMature(t.libraryData,sources));
   }
-  function favoriteState(a,target){
+  function favoriteState(a,target,all=false){
     if(!canFavorite(a))deny();
     const rows=a.sync?users.listFavorites(a.owner):independent.all(a.account);
     const tasks=downloads?.shelfTasks?.()||[],ratings=displayRatings(tasks,knownMature,sources);
-    const scope=localScope(a),local=new Map();
+    const scope=localScope(a),local=new Map(),admissions=new Map();
     const key=(source,id)=>JSON.stringify([source,id]);
     const wanted=new Set((target?[target]:rows).map(r=>key(r.source,r.id)));
     for(const t of tasks){
       const k=key(t.source,t.seriesId);
-      if(!wanted.has(k)||local.has(k))continue;
+      if(!all&&(!wanted.has(k)||local.has(k)))continue;
       if(t.hidden||t.removed||!taskAllowed(a,t,false,scope)||!text(t.title))continue;
       if(!t.episodes?.some(ready)&&!(t.merged?.status==='done'&&t.merged.file&&t.merged.bytes>0))continue;
-      local.set(k,t);
+      if(!local.has(k))local.set(k,t);
+      if(all&&downloads.contentTimes){
+        const at=downloads.contentTimes(t)?.addedAt;
+        const entry=admissions.get(k);
+        if(!entry||at<entry.addedAt||!at)admissions.set(k,{
+          source:t.source,id:t.seriesId,title:t.title,season:t.library?.season,addedAt:num(at)
+        });
+      }
     }
     const permitted=(s,id,row)=>favoriteKey(s,id)&&!row?.hidden&&!ratings.has(s+'|'+id)&&visible(a,s,id,row,false);
-    return {rows,permitted,task:(s,id)=>local.get(key(s,id))};
+    return {rows,permitted,task:(s,id)=>local.get(key(s,id)),entries:()=>admissions.values()};
   }
   function favorites(a){
-    const {rows,permitted,task}=favoriteState(a),items=[];
+    const view=favoriteState(a),{rows,permitted,task}=view,items=[];
     for(const row of rows){
       const {source:s,id}=row;
       if(!permitted(s,id,row))continue;
@@ -357,6 +388,7 @@ export function createTelevision(deps){
       if(!cover)item.cover=localPoster(t);
       items.push({...item,at:row.at});
     }
+    updates.favorites(a,view,items);
     return {items};
   }
   async function setFavorite(actor,b,current){
@@ -465,5 +497,7 @@ export function createTelevision(deps){
     return {source,id,episodeId:episodeId&&/^[\w.:-]{1,160}$/.test(episodeId)?episodeId:'',epIdx,pos,dur,at,title:text(title),adult};
   }
   const minute=60000;
-  return {localAccess,localScope,localRecord,historyRecord,favorites,setFavorite,sample:data=>deps.playMetrics?.sample(data),accounts,auth,summary,asset,ticket,browse,play,directory,progress,context,task,taskAllowed,allowed,visible};
+  return {localAccess,localScope,localRecord,historyRecord,favorites,setFavorite,
+    updates:(a,q)=>updates.page(a,q,favoriteState(a,null,true)),observeDirectory:updates.begin,
+    sample:data=>deps.playMetrics?.sample(data),accounts,auth,summary,asset,ticket,browse,play,directory,progress,context,task,taskAllowed,allowed,visible};
 }

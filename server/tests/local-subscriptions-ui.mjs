@@ -27,7 +27,7 @@ try{
     const episodes=[];
     for(let i=1;i<=2;i++)episodes.push({epId:n+'-'+i,number:i,index:i-1,name:'第 '+i+' 集',...await make(i+'.mp4')});
     tasks.push({source,id:'dl-test'+n+'-abcdef',title:'本地管理演练 第 '+n+' 季',seriesId,dir,createdAt:n,status:'done',
-      library:{root,seriesDir,seriesName:'本地管理演练',groupId:'show',season:n},episodes,merged:await make('full.mp4')});
+      library:{root,seriesDir,seriesName:'本地管理演练',groupId:'show',season:n,seasonFolders:true},episodes,merged:await make('full.mp4')});
   }
   await fs.mkdir(state);
   await fs.writeFile(path.join(state,'tasks.json'),JSON.stringify({version:1,tasks}));
@@ -84,7 +84,7 @@ try{
   await subscribe();
   await cancel();await p.tap('#subDeleteFiles');
   await p.locator('.of-online').first().waitFor();
-  assert.equal((await fs.readdir(tasks[0].dir)).filter(f=>f.endsWith('.mp4')).length,0);
+  await assert.rejects(fs.stat(tasks[0].dir),{code:'ENOENT'});
   assert.equal(await p.locator('.of-online').count(),2);
   await btn('选择分集').tap();await p.locator('.of-online').first().tap();
   await btn('下载所选 1 集').tap();await btn('确认下载 1 集').tap();
@@ -101,11 +101,11 @@ try{
   await p.locator('.of-online').waitFor();
   assert.deepEqual((await fs.readdir(tasks[1].dir)).filter(f=>f.endsWith('.mp4')).sort(),['2.mp4','full.mp4']);
   await btn('文件管理').tap();
-  await btn('删除本季').tap();await btn('确认删除 1 集、1 个合并长视频').waitFor();
+  await btn('删除本季').tap();await btn('确认删除 1 集、1 个合并长视频、1 份资料').waitFor();
   await btn('取消').tap();
-  await btn('删除整部').tap();await btn('确认删除 3 集、2 个合并长视频').tap();
+  await btn('删除整部').tap();await btn('确认删除 3 集、2 个合并长视频、1 份资料').tap();
   await p.locator('.of-dialog').waitFor({state:'hidden'});
-  for(const t of tasks)assert.equal((await fs.readdir(t.dir)).filter(f=>f.endsWith('.mp4')).length,0);
+  for(const t of tasks)await assert.rejects(fs.stat(t.dir),{code:'ENOENT'});
   const empty=async()=>{
     await p.locator('.of-grid .of-empty').waitFor();
     assert.equal(await p.locator('.of-grid article,.of-detail').count(),0);

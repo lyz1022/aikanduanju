@@ -17,7 +17,7 @@ import { spawn } from "node:child_process";
 import { withTimeout } from "./util.mjs";
 import { probeMp4Head } from "./mp4.mjs";
 import { byteRange } from "./stream.mjs";
-import { defaults, librarySettings, planSeries, seasonDir, episodeNumbers, episodeFile, matchesFile, mergedFile, checkPath, moveSeason, removeEmpty } from "./library.mjs";
+import { defaults, librarySettings, planSeries, seasonDir, episodeNumbers, episodeFile, matchesFile, mergedFile, checkPath, moveSeason, removeEmpty, releasedSeason, retireLink } from "./library.mjs";
 import { finishMetadataJournal, hasMetadataJournal, recoverMetadataJournal } from "./metadata-journal.mjs";
 import { writeLibraryMetadata, freshPoster } from "./library-metadata.mjs";
 import { createPosterRepair } from "./poster-repair.mjs";
@@ -28,12 +28,15 @@ import { createTaskEvents } from "./task-events.mjs";
 import { episodeNumber } from "./episode-gaps.mjs";
 import { taskGroups, groupSummary } from "./task-groups.mjs";
 import { registeredFile } from "./archive-replace.mjs";
-import { roster, archiveOwner, checkMetadataRoster, nfoUpdates, writeConfirmedFields, inspectSeasonArchive, rebindSeasonArchive, archiveTask, writeSeasonArchive, localMergeDetail, planLegacyRosterMigration, legacyTaskFingerprint } from "./season-archive.mjs";
+import { inspectSeasonFiles, verifySeasonFile } from "./season-files.mjs";
+import { verifyIsolatedSeasonFile } from "./season-remove.mjs";
+import { readAuditArchive, versionedArchiveInfo, roster, archiveOwner, checkMetadataRoster, nfoUpdates, writeConfirmedFields, inspectSeasonArchive, rebindSeasonArchive, archiveTask, writeSeasonArchive, localMergeDetail, planLegacyRosterMigration, legacyTaskFingerprint } from "./season-archive.mjs";
 import { createArchiveMigration } from "./archive-migration.mjs";
 import { recoverArchives } from "./archive-recovery.mjs";
 import { backfillArt, serveLocalPoster, localFrame } from "./local-poster.mjs";
 import { inspectMedia, serveVariant } from "./offline-inspect.mjs";
 import { clearPendingNfo, publicationIdentity, videoVersion } from "./video-link.mjs";
+import { nfoFailure } from "./episode-nfo-maintenance.mjs";
 
 // 下载任务：把剧集落盘到数据卷（NAS 挂载点就是 DATA_DIR），支持「全集」与「合并为一个长视频」。
 // 内置红果：走 provider.stream 服务端解密，逐块写 MP4；
@@ -862,7 +865,8 @@ export function createDownloads({
         progress:{failed:t.episodes.filter(e=>e.status==="failed").length},
         ...(t.library && (t.posterVersion || t.archiveRecord || t.merged?.file || t.episodes.some(e=>e.status==="done" && e.file))
           ? {localCover:posterUrl(t)} : {}),
-        library:t.library?{groupId:t.library.groupId,seriesName:t.library.seriesName,season:t.library.season}:null}))};
+        library:t.library?{groupId:t.library.groupId,seriesName:t.library.seriesName,season:t.library.season,
+          ...(t.library.detachedFrom&&{detached:true})}:null}))};
   }
 
   async function seasonDownload(members,rows,recoveredBy) {
@@ -2181,7 +2185,13 @@ export function createDownloads({
   });
 
   const editFields=createFieldEditor({root:dataRoot,ffmpeg,locked:withOfflineLock});
-  const posters=createPosterRepair({root:dataRoot,ffmpeg,locked:withOfflineLock,allTasks:()=>[...tasks.values()].filter(holdsMedia)});
+  const posters=createPosterRepair({root:dataRoot,ffmpeg,locked:withOfflineLock,allTasks:()=>[...tasks.values()].filter(holdsMedia),
+    async official(t){
+      const d=await catalog.detail(t.source,t.seriesId,{subscriptionMerge:true,metadataOnly:true,verifyIdentity:true});
+      if(d.source!==t.source||String(d.id)!==t.seriesId||!d.episodes?.length||!t.title.trim()||t.title.trim()!==d.title?.trim())return null;
+      return freshPoster(d,catalog,ffmpeg);
+    },
+  });
   const fields=createArchiveFields({root:dataRoot,locked:withOfflineLock,
     write:args=>writeConfirmedFields({root:dataRoot,...args})});
 
@@ -2325,6 +2335,11 @@ export function createDownloads({
   async function archiveCurrent(t,detail) {
     if(!t.library||t.source==="archive")return;
     const owners=[...tasks.values()].filter(x=>holdsMedia(x)&&keyFor(x)===keyFor(t));
+    // 整季清空后仅保留订阅、集号与禁补凭据，后台刷新不得重建季目录。
+    if(owners.some(o=>o.seasonFilesRemoved)){
+      if(!owners.some(o=>o.merged?.file||o.episodes.some(e=>e.status==="done"&&e.file&&!e.superseded)))return;
+      for(const o of owners)delete o.seasonFilesRemoved;
+    }
     if(migration.blocked(owners))throw fail("PROTECTED","档案迁移恢复待核");
     try{
       await writeSeasonArchive({root:dataRoot,owners,detail,ffmpeg,excluded:policy.excluded,save:undo=>persistApi("season_archive",undo)});
@@ -2525,7 +2540,7 @@ export function createDownloads({
     };
     function deferred(stage,error){
       if(!reported){
-        log(JSON.stringify({event:"episode_nfo_deferred",taskId:task.id,stage,code:error?.code||"UNKNOWN"}));
+        log(JSON.stringify({event:"episode_nfo_deferred",taskId:task.id,stage,...nfoFailure(error)}));
         reported=true;
       }
     }
@@ -2830,16 +2845,65 @@ export function createDownloads({
       throw fail("BAD_INPUT","所选分集已主动清理，请先恢复补集");
   }
 
-  function enqueue(task, context, shouldRun) {
+  function unresolvedRecycle(t) {
+    if(policy.hasRecycleEntries?.(t.source,t.seriesId))return true;
+    if(policy.recycleUnresolved)return policy.recycleUnresolved(t);
+    return !!(t.recycledMovie||t.merged?.recycled||t.episodes.some(e=>e.recycled));
+  }
+
+  // 已解除关联的空季仅保留历史和清理凭据。为它预留一个尚不存在的独立目录，
+  // 不创建任何目录，不动原系列文件；以后手动恢复只能使用新位置。
+  async function planReleasedPaths(all,lib) {
+    if(!lib?.seasonFolders||lib.detachedFrom)return [];
+    const dir=seasonDir(lib);
+    const detached=all.filter(t=>t.library?.detachedFrom&&t.dir===dir);
+    if(!detached.length)return [];
+    await requireVolume(lib.root);
+    const released=await releasedSeason(all,lib);
+    if(!detached.every(t=>released.includes(t))||released.some(t=>unresolvedRecycle(t)||
+      protectedSeries(t)||reserved(t)||readers.has(keyFor(t))||mutating.has(keyFor(t))||
+      pendingOrder.has(keyFor(t))||policy.checking?.(t.source,t.seriesId)))
+      throw fail("PROTECTED","目标季尚有旧资料或待核记录，未接管原目录");
+    await requireNoOrderRecovery(released);
+    const plans=[];
+    for(const t of released){
+      const old=t.library;
+      let seriesDir=plans.find(([prev])=>keyFor(prev)===keyFor(t))?.[1].library.seriesDir;
+      if(!seriesDir){
+        const occupied=[...all.filter(other=>keyFor(other)!==keyFor(t)),...plans.map(([,draft])=>draft)];
+        const spare=await planSeries({source:t.source,id:t.seriesId,title:t.title},
+          {seriesName:old.seriesName,season:old.season,split:true},occupied,old.root,old);
+        seriesDir=spare.seriesDir;
+      }
+      const library={...old,seriesDir};
+      plans.push([t,{library,dir:seasonDir(library)}]);
+    }
+    return plans;
+  }
+
+  // 只在最终保存前同步切换这些字段，避免其他任务的进度快照提前带上未提交的路径。
+  function applyPathChanges(changes) {
+    const undo=[];
+    for(const [t,next] of changes)for(const key of Object.keys(next)){
+      const had=Object.hasOwn(t,key),before=t[key];
+      undo.push(()=>{if(had)t[key]=before;else delete t[key];});
+      if(next[key]===undefined)delete t[key];else t[key]=next[key];
+    }
+    return ()=>{for(const restore of undo)restore();};
+  }
+
+  function enqueue(task, context, shouldRun, released=[]) {
     return editQueue(async () => {
       const owners = [...tasks.values()].filter(t=>keyFor(t)===keyFor(task));
       await requireNoOrderRecovery(owners,task.dir,task.library?.season);
       requireQueueEntry(task);
       if (typeof shouldRun === "function" && !shouldRun()) throw fail("BUSY","订阅已暂停或取消，或新季条件已变化");
       // 去重检查不能见到尚未提交的任务。最后一次复核与登记、排队之间不再等待。
+      const undoPaths=applyPathChanges(released);
       if (context === "create") tasks.set(task.id,task);
       queue.push(task);
       const rollback=()=>{
+        undoPaths();
         if (context === "create") tasks.delete(task.id);
         const i=queue.indexOf(task);
         if (i>=0) queue.splice(i,1);
@@ -3780,8 +3844,15 @@ export function createDownloads({
     if (handoff&&(merged||dir!==handoff.holder.dir||lib?.groupId!==handoff.marker.groupId||lib?.season!==handoff.marker.season))
       throw fail("PROTECTED","校正后补集必须保留原分季归属和文件");
     await requireNoOrderRecovery([],dir,lib?.season,{allowPartialHandoff:!!handoff});
+    const released=await planReleasedPaths(all,lib);
     await checkPath(dataRoot, dir);
-    await fsp.mkdir(dir, { recursive: true });
+    if(released.length){
+      try{await fsp.mkdir(dir);}
+      catch(e){
+        if(e.code==="EEXIST")throw fail("PROTECTED","目标季目录已变化，未接管原目录");
+        throw e;
+      }
+    }else await fsp.mkdir(dir,{recursive:true});
     const line = (detail.lines || [])[0] || {};
     const task = {
       id,
@@ -3876,7 +3947,7 @@ export function createDownloads({
           catch(error){if(!error.indexUncertain)rollback();throw error;}
         });
       } else {
-        await enqueue(task,"create",body.shouldRun);
+        await enqueue(task,"create",body.shouldRun,released);
       }
     } catch (error) {
       if (!error.indexUncertain) {
@@ -4138,18 +4209,118 @@ export function createDownloads({
     }));
   }
 
-  async function retireArchive({dir,library,archiveRecord:r}) {
-    if(!r || !library || r.path!==path.join(dir,"aikanduanju-season-"+String(library.season).padStart(2,"0")+".json"))return;
+  async function retireArchive({dir,library,archiveRecord:r},proof,confirmTarget) {
+    // 迁移原件与凭据必须保留。只核退已登记并可证明独占的普通季档案。
+    if(!r || r.migrationTxn || !library ||
+       r.path!==path.join(dir,"aikanduanju-season-"+String(library.season).padStart(2,"0")+".json"))return false;
+    let stage="source",targetError;
+    const requireTarget=async()=>{
+      try{await confirmTarget();}
+      catch(error){targetError=error;throw error;}
+    };
+    const retain=(reason,code)=>{
+      log(JSON.stringify({event:"archive_retained",stage,reason,...(code&&{code})}));
+      return false;
+    };
+    const referenced=()=>[...tasks.values()].some(t=>t.archiveRecord?.path===r.path||t.metadata?.some(m=>m.path===r.path));
     try {
-      await checkPath(dataRoot,dir);
-      const st=await fsp.lstat(r.path);
-      if(!st.isFile()||st.nlink!==1||st.mtimeMs!==r.modified||st.size!==r.bytes)return;
-      if(crypto.createHash("sha256").update(await fsp.readFile(r.path)).digest("hex")!==r.digest)return;
-      const current=await fsp.lstat(r.path);
-      if(current.ino===st.ino&&current.dev===st.dev&&current.ctimeMs===st.ctimeMs)await fsp.unlink(r.path);
+      let st;
+      for(let attempt=0;;attempt++){
+        try{
+          await checkPath(dataRoot,dir);
+          st=await fsp.lstat(r.path,{bigint:true});
+          if(!st.isFile()||st.nlink!==1n)return retain("links");
+          if(proof){
+            if(proof.file!==r.path||proof.digest!==r.digest)return retain("record");
+            if(referenced())return retain("reference");
+            await verifySeasonFile(dataRoot,proof);
+          }else{
+            const checked=await registeredFile(dataRoot,r,16*1024*1024);
+            if(checked.links!==1||checked.hash!==r.digest)return retain("record");
+          }
+          break;
+        }catch(error){
+          // 只重取尚未产生目录变动的只读核验，绝不重复撤名、写索引或放宽身份要求。
+          if(!proof||attempt>=2||!["EAGAIN","EBUSY","EINTR"].includes(error.readCode||error.code))throw error;
+          await new Promise(resolve=>setTimeout(resolve,attempt?80:20));
+        }
+      }
+      if(proof)await requireTarget();
+      stage="retire";
+      const verify=proof?async held=>{
+        stage="isolated";
+        await verifyIsolatedSeasonFile(dataRoot,proof,held,requireTarget);
+        if(referenced())throw fail("PROTECTED","原档案仍有其他引用");
+        stage="release";
+      }:undefined;
+      return await retireLink(dataRoot,r.path,st,undefined,verify)||retain("identity");
     }catch(e){
-      if(e.code!=="ENOENT")log(JSON.stringify({event:"archive_retained"}));
+      if(targetError)throw targetError;
+      const code=e.readCode||e.code;
+      return retain(e.seasonField||"verification",/^[A-Z_]{2,24}$/.test(code||"")?code:"UNKNOWN");
     }
+  }
+
+  async function organizeFiles(task,related,all,lib,released) {
+    const owners=related.filter(holdsMedia);
+    const old=owners.find(o=>o.archiveRecord);
+    const before=old&&{dir:old.dir,library:old.library,archiveRecord:old.archiveRecord};
+    const assets=task.library?await inspectSeasonFiles({root:dataRoot,tasks:owners,allTasks:all.filter(holdsMedia)}):{files:[]};
+    const archive=assets.files.find(r=>r.file===before?.archiveRecord.path);
+    const episodeFiles=assets.files.filter(r=>r.file.endsWith(".nfo")&&path.basename(r.file)!=="season.nfo");
+    if(before&&!archive){
+      const record=before.archiveRecord;
+      if(!(record.migrationTxn||versionedArchiveInfo(path.basename(record.path)))||!await readAuditArchive(dataRoot,owners))
+        throw fail("PROTECTED","原分季档案未通过独占核验，未移动文件");
+    }
+    // moveSeason 暂存时只调整副本，包括留在原系列的共享附件。档案读回前，
+    // 即使其他任务保存进度，也不会把暂存路径或半份档案登记写入全局索引。
+    const originals=all.map(t=>({...t}));
+    const drafts=originals.map(t=>({...t}));
+    const moving=drafts.filter((_,i)=>related.includes(all[i]));
+    const target=moving.filter(holdsMedia);
+    const keys=["dir","library","episodes","merged","metadata","archiveRecord","archiveList","libraryData"];
+    const save=async()=>{
+      if(!await readAuditArchive(dataRoot,target,{checkPublished:true}))throw fail("PROTECTED","目标档案读回未通过，未提交整理");
+      const changes=[...released];
+      drafts.forEach((next,i)=>{
+        const edited=keys.filter(k=>next[k]!==originals[i][k]);
+        if(!edited.length)return;
+        if(edited.some(k=>all[i][k]!==originals[i][k])||tasks.get(all[i].id)!==all[i])
+          throw fail("BUSY","整理期间原任务已变化，请重新核对");
+        changes.push([all[i],Object.fromEntries(edited.map(k=>[k,next[k]]))]);
+      });
+      const rollback=applyPathChanges(changes);
+      await persistApi("organize",rollback);
+    };
+    const commit=async()=>{
+      const doc=await writeSeasonArchive({root:dataRoot,owners:target,ffmpeg,excluded:policy.excluded,organizing:true,save});
+      if(!doc)throw fail("PROTECTED","无法建立本季档案，未提交整理");
+    };
+    // 新索引已落盘。撤下其他旧文件前完成新档读回和旧档核验，避免源目录
+    // 视图在撤下同级文件时改变。读回失败必须保留两侧，不得走提交前回滚。
+    const afterCommit=async()=>{
+      const after=owners.find(o=>o.archiveRecord)?.archiveRecord;
+      const confirmTarget=async()=>{
+        if(!after||!owners.some(o=>o.archiveRecord===after)||!await readAuditArchive(dataRoot,owners,{checkPublished:true}))
+          throw fail("PROTECTED","整理后的分季档案待核，已保留原档案");
+      };
+      await confirmTarget();
+      if(!before||before.archiveRecord.path===after.path)return 0;
+      if(archive&&await retireArchive(before,archive,confirmTarget))return 0;
+      await confirmTarget();
+      return 1;
+    };
+    const retained=await moveSeason(moving,drafts,lib,dataRoot,commit,
+      {episodeFiles,verifyEpisode:row=>verifySeasonFile(dataRoot,row),afterCommit});
+    const result=await metadata(task);
+    if(result.updated)await writeSeasonArchive({root:dataRoot,owners,ffmpeg,excluded:policy.excluded,organizing:true,
+      save:undo=>persistApi("organized_metadata",undo)});
+    const status=await inspectSeasonArchive({root:dataRoot,owners,settings:library,ffmpeg,excluded:policy.excluded,organizing:true});
+    await media.finish(owners,0,0,status);
+    await persistApi("organized_metadata");
+    if(status.archive!=="ok")throw fail("PROTECTED","整理后的分季档案与登记不符，请核对");
+    return retained;
   }
 
   async function organize(id, body) {
@@ -4174,26 +4345,30 @@ export function createDownloads({
         lib.groupId = current.groupId;
         if (lib.seriesName === current.seriesName) Object.assign(lib, { root: current.root, seriesDir: current.seriesDir });
       }
-      for (const t of all) {
-        const involved = related.includes(t) || t.library && [lib.groupId, task.library?.groupId].includes(t.library.groupId);
-        if (involved && (reserved(t) || readers.has(keyFor(t)))) throw fail("BUSY", "请等待该系列的下载完成");
-      }
+      const parent=rest.find(t=>t.library?.groupId===lib.groupId&&!t.library.detachedFrom);
+      if(parent&&parent.library.seriesDir!==lib.seriesDir)
+        throw fail("PROTECTED","目标季仍有旧资料，不能移入所选系列目录");
+      const involved=all.filter(t=>related.includes(t)||t.library&&[lib.groupId,current?.groupId].includes(t.library.groupId));
+      if(involved.some(t=>reserved(t)||readers.has(keyFor(t))||mutating.has(keyFor(t))))
+        throw fail("BUSY","请等待该系列的下载或播放完成");
+      await requireVolume(lib.root);
+      if(current?.root)await requireVolume(current.root);
       await requireNoOrderRecovery(related,seasonDir(lib),lib.season);
-      await releaseCleaned(related);
-      const before = { ...related.find(t=>t.archiveRecord) };
-      const retained=await moveSeason(related, all, lib, dataRoot, () => persistApi("organize"));
-      if (related.some(t => t.episodes.some(e => e.status === "done"))) {
-        await metadata(task).catch(() => log(JSON.stringify({ event: "library_metadata_failed", taskId: task.id })));
-        await archiveCurrent(task);
-        await persistBackground("organized_metadata");
-        const after=related.find(t=>t.archiveRecord)?.archiveRecord;
-        if(after && before.archiveRecord && before.archiveRecord.path!==after.path){
-          await retireArchive(before);
-          if(before.dir!==task.dir)await removeEmpty(before);
-        }
-      }
-      if (retained) log(JSON.stringify({event:"organize_files_retained",taskId:id,count:retained}));
-      return { ok: true, ...(retained && {retained,message:"部分原路径需人工核对，已保留文件"}) };
+      if(related.some(t=>unresolvedRecycle(t)||policy.checking?.(t.source,t.seriesId)))
+        throw fail("PROTECTED","该季有回收记录或仍在核对，请稍后再整理");
+      if(related.some(t=>t.seasonFilesRemoved)&&!related.some(t=>t.merged?.file||
+          t.episodes.some(e=>e.status==="done"&&e.file&&!e.superseded)))
+        throw fail("PROTECTED","本季已经清空，没有可整理的实体文件");
+      const released=await planReleasedPaths(rest,lib);
+      const keys=new Set([...involved,...released.map(([t])=>t)].map(keyFor));
+      if([...keys].some(k=>readers.has(k)||mutating.has(k)))throw fail("BUSY","请等待该系列的下载或播放完成");
+      for(const k of keys)mutating.add(k);
+      try{
+        await releaseCleaned(related);
+        const retained=await organizeFiles(task,related,all,lib,released);
+        if(retained)log(JSON.stringify({event:"organize_files_retained",taskId:id,count:retained}));
+        return {ok:true,...(retained&&{retained,message:"部分原路径需人工核对，已保留文件"})};
+      }finally{for(const k of keys)mutating.delete(k);}
     });
   }
 
@@ -4668,6 +4843,10 @@ export function createDownloads({
       return mutating.has(key);
     },
     buildArchive, rebuildLibrary, media, editFields, applyPoster:posters.apply, applyFields:fields.apply,
+    checkPoster:posters.check,fillPoster:(source,id,proof,preflight,authority)=>posters.fill(source,id,proof,preflight,()=>{
+      authority();
+      if(library.poster===false)throw fail("BAD_INPUT","请先启用海报功能");
+    }),
     fillPublication:(id,expected)=>fields.fill(id,expected,key=>provider.publication(key)),
     async retryMetadata(id) { await load(); return media.retry(get(id)); },
     localMerge: (s,id) => localMergeDetail(dataRoot,[...tasks.values()].filter(t=>t.source===s&&t.seriesId===id)),

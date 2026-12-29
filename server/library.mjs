@@ -1,7 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import { fail } from "./errors.mjs";
+import { statIdentityRepresentation } from "./stat-identity.mjs";
 
 export const defaults = Object.freeze({
   groupSeries: true, seasonFolders: true, standardNames: true, poster: true, fanart: true, nfo: true,
@@ -21,6 +23,15 @@ export function librarySettings(input = {}, prev = defaults) {
 
 const badChars = /[\u0000-\u001f<>:"/\\|?*\u007f]/g;
 const group = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+// 清空后只改变逻辑归属。原目录、分季 JSON 和其他文件继续使用原来的物理身份。
+export const detachedGroup = (source,id,from) => group("detached", source, String(id), from);
+export function archiveGroup(task) {
+  const {groupId,detachedFrom} = task.library;
+  if (!detachedFrom) return groupId;
+  if (typeof detachedFrom !== "string" || groupId !== detachedGroup(task.source,task.seriesId,detachedFrom))
+    throw fail("PROTECTED","独立归档身份不一致，已保留本地档案");
+  return detachedFrom;
+}
 const validSeason = n => Number.isInteger(n) && n >= 1 && n <= 999;
 const pad = n => String(n).padStart(2, "0");
 function clean(value) {
@@ -80,6 +91,28 @@ export function seasonDir(lib) {
   return lib.seasonFolders ? path.join(lib.seriesDir, "Season " + pad(lib.season)) : lib.seriesDir;
 }
 
+// 仅释放明确清空的独立季。回收账本、播放及其他在途操作由持有库锁的调用方复核。
+export function clearedDetached(t) {
+  return !!(t.library?.detachedFrom && t.library.seasonFolders && t.seasonFilesRemoved===true &&
+    !t.archiveRecord && !t.metadata?.length && !t.recovered && !t.partialOrderHandoff && !t.mergeOnly &&
+    !t._runToken && !["queued","running","merging","paused"].includes(t.status) &&
+    !t.merged?.file && !["running","done"].includes(t.merged?.status) &&
+    t.episodes.every(e=>!e.file && !e.retainedFile && !e.inMerged && !e.publishing && e.status!=="running"));
+}
+
+// 整季删除后保留的清理记录仍指向原目录。新季占用前须同时确认旧目录、系列下的编号海报均已撤走。
+export async function releasedSeason(tasks,lib) {
+  if (!lib?.seasonFolders) return [];
+  const dir=seasonDir(lib);
+  const previous=tasks.filter(t=>t.library?.detachedFrom && t.library.seriesDir===lib.seriesDir &&
+    t.library.season===lib.season);
+  if (!previous.length || previous.some(t=>!clearedDetached(t) || t.dir!==dir || archiveGroup(t)!==lib.groupId) ||
+      tasks.some(t=>t.dir===dir && !previous.includes(t))) return [];
+  await checkPath(lib.root,lib.seriesDir);
+  if (await exists(dir) || await exists(path.join(lib.seriesDir,"season"+pad(lib.season)+"-poster.jpg"))) return [];
+  return previous;
+}
+
 export async function planSeries(detail, options, tasks, root, settings, suffix = "") {
   const input = options ?? {};
   if (typeof input !== "object" || Array.isArray(input) ||
@@ -98,14 +131,14 @@ export async function planSeries(detail, options, tasks, root, settings, suffix 
     throw fail("BAD_INPUT", "系列名称最多 50 字，不可包含路径分隔符或特殊字符");
   const split = input.split === true;
   const members = tasks.filter(t => t.library);
-  const existing = members.find(t => t.library.groupId === input.groupId);
+  const existing = members.find(t => !t.library.detachedFrom && t.library.groupId === input.groupId);
   if (!split && input.groupId && !existing && input.groupId !== hint.groupId) throw fail("BAD_INPUT", "所选系列已不存在，请刷新");
   let groupId = split ? randomUUID() : existing?.library.groupId || (settings.groupSeries ? hint.groupId : group("work", source, String(id)));
-  let target = members.find(t => t.library.groupId === groupId);
+  let target = members.find(t => !t.library.detachedFrom && t.library.groupId === groupId);
   const confirmed = Boolean(!hint.candidate && (validSeason(Number(detail.season)) ||
     (Array.isArray(detail.seasons) && detail.seasons.some(r => r && String(r.id) === String(id) && validSeason(Number(r.season))))));
   if (!target && !split && settings.groupSeries && settings.crossSource && confirmed) {
-    const matches = members.filter(t => t.source !== source && t.library.confirmed && t.library.seriesName === seriesName);
+    const matches = members.filter(t => t.source !== source && !t.library.detachedFrom && t.library.confirmed && t.library.seriesName === seriesName);
     if (new Set(matches.map(t => t.library.groupId)).size === 1) {
       groupId = matches[0].library.groupId;
       target = matches[0];
@@ -120,8 +153,12 @@ export async function planSeries(detail, options, tasks, root, settings, suffix 
     lib.seriesName = target.library.seriesName;
     lib.seriesDir = target.library.seriesDir;
     lib.seasonFolders = target.library.seasonFolders;
-  } else {
-    const base = path.join(root, seriesName + suffix);
+  }
+  // 取消关联本身不会释放目录。仅当该位置的旧季已全部清空才允许复用。
+  const detached = target && members.some(t => t.library.detachedFrom && t.library.seriesDir === lib.seriesDir &&
+      (t.library.season === season || !lib.seasonFolders));
+  if (!target || (detached && !(await releasedSeason(tasks,lib)).length)) {
+    const base = path.join(lib.root, lib.seriesName + suffix);
     let dir = base, n = 2;
     while (tasks.some(t => (t.library?.seriesDir || t.dir) === dir) || await exists(dir)) dir = base + "-" + n++;
     lib.seriesDir = dir;
@@ -154,26 +191,64 @@ export function matchesFile(stat, record) {
     (record.modified === undefined || record.modified === stat.mtimeMs);
 }
 
+const exactStat=file=>fs.lstat(file,{bigint:true});
+const sameFile=(s,expected)=>s.isFile() && s.dev===expected.dev && s.ino===expected.ino &&
+  s.size===expected.size && s.mtimeNs===expected.mtimeNs;
+
 // 不对共享路径做“先检查、后直接 unlink”。原子移入同卷独占目录后再次核验；
 // 若在 rename 前一刻被替换，排他恢复，不覆盖第三方新建的同名文件。
-async function retireLink(root,file,expected,keep) {
+export async function retireLink(root,file,expected,keep,verifyIsolated) {
   const dir=path.dirname(file);
   await checkPath(root,dir);
-  const stat=p=>fs.lstat(p,{bigint:true});
-  const same=s=>s.isFile() && s.dev===expected.dev && s.ino===expected.ino &&
-    s.size===expected.size && s.mtimeNs===expected.mtimeNs;
-  const retained=async()=>!keep || (await stat(keep).then(s=>same(s)&&s.nlink>=2n,()=>false));
-  if (!same(await stat(file)) || !await retained()) return false;
+  if (keep) await checkPath(root,path.dirname(keep));
+  // NAS 的目录项和已打开句柄可能长时间同时缓存旧链接数。仅在已知硬链接操作
+  // 与实际计数不符时读取一字节刷新。两端仍须是同一精确文件并重新满足目标计数。
+  async function refresh(entry) {
+    const h=await fs.open(entry,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+    try {
+      const valid=s=>sameFile(s,expected)&&s.mode===expected.mode&&s.uid===expected.uid&&s.gid===expected.gid;
+      if(!valid(await h.stat({bigint:true}))||!expected.size)return false;
+      if((await h.read(Buffer.alloc(1),0,1,0)).bytesRead!==1)return false;
+      return valid(await h.stat({bigint:true}))&&valid(await exactStat(entry));
+    }finally{await h.close();}
+  }
+  async function retained(entry) {
+    // NAS 刚建链接时可能仍报告旧计数。仅等待本次 1 → 2 的传播，任一身份变化即停止。
+    for (const delay of [0,8,16,32,64,128,256,512,1024]) {
+      if (delay) await wait(delay);
+      const current=await exactStat(entry);
+      if (!sameFile(current,expected)) return false;
+      if (!keep) return current.nlink===expected.nlink;
+      const other=await exactStat(keep).catch(()=>null);
+      if (!other || !sameFile(other,expected)) return false;
+      if (current.nlink===expected.nlink+1n && other.nlink===expected.nlink+1n) return true;
+      if (expected.nlink!==1n || ![current,other].every(s=>s.nlink===1n || s.nlink===2n)) return false;
+      if (!delay&&((current.nlink===1n&&!await refresh(entry))||(other.nlink===1n&&!await refresh(keep))))return false;
+    }
+    return false;
+  }
+  if (!await retained(file)) return false;
   const folder=await fs.mkdtemp(path.join(dir,".aikan-retire-"));
   const held=path.join(folder,"item");
   try {
     await fs.rename(file,held);
-    if (!same(await stat(held)) || !await retained()) {
+    if (!await retained(held)) {
       await fs.link(held,file);
       // 身份异常时保留隔离副本，不再自动删除。
       return false;
     }
+    // 单链接季资料在隔离后由调用方再验原件属性和完整摘要，失败保留现场。
+    if(verifyIsolated)await verifyIsolated(held);
     await fs.unlink(held);
+    if(keep){
+      const after=await exactStat(keep);
+      if(!sameFile(after,expected))return false;
+      if(after.nlink!==expected.nlink){
+        if(after.nlink!==expected.nlink+1n||!await refresh(keep))return false;
+        const final=await exactStat(keep);
+        if(!sameFile(final,expected)||final.nlink!==expected.nlink)return false;
+      }
+    }
     return true;
   } finally {
     await fs.rmdir(folder).catch(()=>{});
@@ -181,37 +256,85 @@ async function retireLink(root,file,expected,keep) {
 }
 
 // 先用同卷硬链接排他创建新文件，持久化新路径成功后才移除旧文件。目标存在或跨卷均安全拒绝。
-export async function moveSeason(tasks, all, lib, root, commit) {
+export async function moveSeason(tasks, all, lib, root, commit, {episodeFiles=[],verifyEpisode,afterCommit}={}) {
   const dir = seasonDir(lib);
   await checkPath(root, dir);
   for (const t of tasks) await checkPath(root, t.dir);
   const created = new Map(), moved = new Map();
+  const sidecars=new Map(episodeFiles.map(r=>[r.file,r]));
+  const conflict=()=>{throw fail("BAD_INPUT","目标已有同名文件，未覆盖");};
+  let retained=0;
   async function remember(file,record) {
-    const st=await fs.lstat(file,{bigint:true});
+    const st=await exactStat(file);
     const current=await fs.lstat(file);
-    if(!st.isFile() || Number(st.dev)!==current.dev || Number(st.ino)!==current.ino ||
-        Number(st.size)!==current.size || !matchesFile(current,record))
-      throw fail("BAD_INPUT","整理时原文件已变更");
+    const changed=()=>{throw fail("BAD_INPUT","整理时原文件已变更");};
+    // 普通 Stats 兼容旧登记的毫秒精度，跨时刻、跨路径的身份一律精确比较。
+    if(!st.isFile() || statIdentityRepresentation(current.dev,st.dev)==="mismatch" ||
+        statIdentityRepresentation(current.ino,st.ino)==="mismatch" || Number(st.size)!==current.size ||
+        !matchesFile(current,record) || record.ino!=null && (record.dev!==current.dev || record.ino!==current.ino)) changed();
+    if (sidecars.get(file)===record) {
+      if (!verifyEpisode || !await verifyEpisode(record)) changed();
+    } else if (record.path && record.digest) {
+      const h=await fs.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+      try {
+        if (!sameFile(await h.stat({bigint:true}),st) || st.size>16n*1024n*1024n) changed();
+        const data=Buffer.alloc(current.size);
+        if ((await h.read(data,0,data.length,0)).bytesRead!==data.length ||
+            createHash("sha256").update(data).digest("hex")!==record.digest) changed();
+      } finally {await h.close();}
+    }
+    const after=await exactStat(file);
+    if (!sameFile(after,st) || st.ctimeNs!==after.ctimeNs) changed();
     return st;
   }
   const prev = tasks.map(t => ({ dir: t.dir, library: t.library, episodes: t.episodes, merged: t.merged, metadata: t.metadata }));
   const transfers = [];
   const oldGroup = prev[0].library?.seriesDir;
   const remaining = oldGroup && all.find(t => !tasks.includes(t) && t.library?.seriesDir === oldGroup);
-  await fs.mkdir(dir, { recursive: true });
+  const prefix="aikanduanju-season-"+pad(lib.season);
+  const archive=path.join(dir,prefix+".json");
+  if (!tasks.some(t=>t.dir===dir && t.archiveRecord?.path===archive) && await exists(archive)) conflict();
+  const released=all.some(t=>!tasks.includes(t) && t.library?.detachedFrom && t.dir===dir);
+  if (released && !(await releasedSeason(all,lib)).length) conflict();
+  let made;
   async function stage(from, to, record) {
-    if (from === to || moved.get(from)?.to === to) return;
-    const stat = await fs.lstat(from);
-    if (!matchesFile(stat, record)) throw fail("BAD_INPUT", "文件已经丢失或变更，无法整理");
-    if (await exists(to)) throw fail("BAD_INPUT", "目标已有同名文件，未覆盖");
+    if (moved.get(from)?.to===to) return;
+    if (moved.has(from) || from!==to && await exists(to)) conflict();
     const stamp=await remember(from,record);
-    await fs.link(from, to);
+    if (from===to) return;
+    try { await fs.link(from, to); }
+    catch (e) { if(e.code==="EEXIST") conflict(); throw e; }
     moved.set(from, {stamp,to});
     created.set(to, {stamp,from});
-    const result=await fs.lstat(to,{bigint:true});
-    if (result.dev!==stamp.dev || result.ino!==stamp.ino) throw fail("BAD_INPUT","整理时文件被替换");
+    if (!sameFile(await exactStat(to),stamp)) throw fail("BAD_INPUT","整理时文件被替换");
+  }
+  async function stageEpisode(t,ep,file) {
+    const from=path.join(t.dir,ep.file),to=path.join(dir,file);
+    await stage(from,to,ep);
+    if (from===to || !/\.mp4$/i.test(from)) return;
+    const source=from.replace(/\.mp4$/i,".nfo"),destination=to.replace(/\.mp4$/i,".nfo");
+    if (await exists(destination)) conflict();
+    const row=sidecars.get(source);
+    // 只有已核实且剧名、季号未变的旁挂文件可以原样搬移。手工文件留在原处。
+    if (row && t.library?.seriesName===lib.seriesName && t.library.season===lib.season)
+      await stage(source,destination,row);
+    else if (await exists(source)) retained++;
   }
   try {
+    // 已清空的目录必须由本次排他创建，不能在计划和执行之间接管别人新建的目录。
+    if (released) {
+      try { await fs.mkdir(dir); made=dir; }
+      catch (e) { if (e.code==="EEXIST") conflict(); throw e; }
+    } else made=await fs.mkdir(dir, {recursive:true});
+    await checkPath(root,dir);
+    if (dir!==prev[0].dir || lib.season!==prev[0].library?.season) {
+      const poster="season"+pad(lib.season)+"-poster.jpg";
+      const names=await fs.readdir(dir);
+      if (names.some(n=>n.startsWith(prefix+".v2-") && /\.json(?:\.committed)?$/.test(n) ||
+          lib.seasonFolders && (n===poster || n==="season.nfo" || n==="poster.jpg")) ||
+          (oldGroup!==lib.seriesDir || lib.season!==prev[0].library?.season) &&
+          await exists(path.join(lib.seriesDir,poster))) conflict();
+    }
     const updates = [];
     for (const t of tasks) {
       if ([...t.episodes, t.merged].some(e => e?.file && path.basename(e.file) !== e.file))
@@ -220,7 +343,7 @@ export async function moveSeason(tasks, all, lib, root, commit) {
       for (const ep of t.episodes) {
         const variant = ep.epId?.match(/^linked:[\w-]+:\d+:([a-f0-9]{20})$/);
         const file = episodeFile(lib, ep.number || ep.index + 1, variant ? "-" + variant[1] : "", ep.file);
-        if (ep.status === "done" && ep.file) await stage(path.join(t.dir, ep.file), path.join(dir, file), ep);
+        if (ep.status === "done" && ep.file) await stageEpisode(t,ep,file);
         episodes.push({ ...ep, file: ep.file ? file : "" });
       }
       const merged = { ...t.merged };
@@ -240,6 +363,7 @@ export async function moveSeason(tasks, all, lib, root, commit) {
         // 季目录改为平铺时，只保留系列目录内的标准季海报。季号变化后的 NFO 在提交后按新季号生成。
         if (nested && (!lib.seasonFolders || (name === "season.nfo" && t.library.season !== lib.season))) {
           if (matchesFile(await fs.lstat(m.path), m)) moved.set(m.path,{stamp:await remember(m.path,m)});
+          else retained++;
           continue;
         }
         if (!seasonFile && oldGroup !== lib.seriesDir) {
@@ -250,6 +374,7 @@ export async function moveSeason(tasks, all, lib, root, commit) {
           if (await exists(dst) || (name === "tvshow.nfo" && t.library?.seriesName !== lib.seriesName)) {
             const stat = await fs.lstat(m.path);
             if (matchesFile(stat, m)) moved.set(m.path,{stamp:await remember(m.path,m)});
+            else retained++;
             continue;
           }
         }
@@ -271,17 +396,25 @@ export async function moveSeason(tasks, all, lib, root, commit) {
         updates[0].metadata.push({ path: cover, bytes: stat.size, modified: stat.mtimeMs });
       }
     }
+    for (const [file,{stamp,from}] of created) {
+      if (!sameFile(await exactStat(file),stamp) || from && !sameFile(await exactStat(from),stamp))
+        throw fail("BAD_INPUT","整理时文件被替换");
+    }
     tasks.forEach((t, i) => Object.assign(t, updates[i]));
     if (transfers.length) remaining.metadata = [...(remaining.metadata || []), ...transfers];
     await commit();
   } catch (error) {
+    // 索引可能已实际发布，回滚新链接会使其指向空目录。保留两侧供恢复核对。
+    if (error.indexUncertain) throw error;
     if (transfers.length) remaining.metadata = (remaining.metadata || []).filter(m => !transfers.includes(m));
     tasks.forEach((t, i) => Object.assign(t, prev[i]));
     for (const [file,{stamp,from}] of created) await retireLink(root,file,stamp,from).catch(()=>false);
-    if (dir !== prev[0].dir) await removeEmpty({dir, library:lib});
+    if (made) await fs.rmdir(dir).catch(()=>{});
+    if (made===lib.seriesDir && dir!==made) await fs.rmdir(made).catch(()=>{});
     throw error;
   }
-  let retained=0;
+  // 已提交之后不能将目标文件作为未提交的临时链接撤回。
+  if (afterCommit) retained+=await afterCommit();
   for (const [old,{stamp,to}] of moved) {
     if (!transfers.some(m => m.path === old) && !await retireLink(root,old,stamp,to).catch(()=>false)) retained++;
   }

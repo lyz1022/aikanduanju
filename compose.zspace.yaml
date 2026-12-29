@@ -6,11 +6,11 @@ services:
     # 推荐从 2 核起步。在 .env 中可按需调整 CPU 时间配额，0 表示不额外限制。
     cpus: "${AIKAN_CPUS:-2.0}"
     # 使用本项目源码构建，包含网页封面处理所需的浏览器依赖。
-    image: aikanduanju:2.5.0-local
+    image: aikanduanju:2.5.2-local
     build:
       context: .
       args:
-        APP_VERSION: "2.5.0"
+        APP_VERSION: "2.5.2"
     restart: unless-stopped
     ports:
       - "${AIKAN_BIND:-127.0.0.1}:${HG_PORT:-18787}:8787"

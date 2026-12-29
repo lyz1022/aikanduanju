@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
 import {localQualityFixture} from './quality-fixture.mjs';
 
-const {base,dir,db,close,input}=await localQualityFixture({consecutive:true});
+const {base,dir,db,close,input}=await localQualityFixture({consecutive:true,seasonLayout:true});
 const saved=await readFile(input);
 const engine=process.argv.includes('--webkit')?webkit:chromium;
 const browser=await engine.launch(engine===chromium?{channel:'chrome'}:{});

@@ -32,6 +32,12 @@ function upstream(error) {
 const reasons = new Map([
   ["space","空间不足"], ["write","写入失败"], ["timeout","请求超时"], ["limited","上游限流"],
   ["denied","上游拒绝"], ["poster","海报获取失败"], ["catalog","目录读取失败"], ["stream","取流校验失败"],
+  ["poster_size","海报文件或尺寸过大"], ["poster_format","海报格式不兼容或内容损坏"],
+  ["poster_missing","官网未提供对应海报"], ["poster_network","海报服务器连接失败"],
+]);
+const posterReasons = new Map([
+  ["TOO_BIG","poster_size"], ["CODEC_UNSUPPORTED","poster_format"],
+  ["NOT_FOUND","poster_missing"], ["SOURCE_LOAD","poster_network"],
 ]);
 function reason(error, phase) {
   const code = error?.code;
@@ -39,6 +45,7 @@ function reason(error, phase) {
   if (timeouts.has(code)) return "timeout";
   if (code === "HTTP_429" || code === "RATE_LIMITED") return "limited";
   if (code === "HTTP_403") return "denied";
+  if (phase === "poster" && posterReasons.has(code)) return posterReasons.get(code);
   return phase;
 }
 

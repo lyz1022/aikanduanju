@@ -77,7 +77,8 @@ process.on('exit',releaseLock);
 const db = openDb(DATA_DIR);
 const sources = new SourceManager({ builtinDir: BUILTIN_DIR, dataDir: DATA_DIR, db });
 const posterCache = createPosterCache({ dir: path.join(DATA_DIR, "online-posters") });
-const catalog = createCatalog({ provider, sources });
+let television;
+const catalog = createCatalog({ provider, sources,observeDirectory:(s,id)=>television?.observeDirectory(s,id) });
 // 下载落盘目录就在数据卷里（compose 把 NAS 目录挂到 /app/data），因此「保存到 NAS」无需额外配置。
 
 let downloadNotices,noticeCenter;
@@ -137,7 +138,7 @@ const seasons = createSeasonMonitor({ followLog,
   subscribed: (uid, source, id) => !mayQueue(uid,source) || subscriptions.has(subscriptionUid(uid), source, id) ||
     (source === "hongguo" && subscriptions.seasonExcluded(subscriptionUid(uid),id)),
 });
-const recommend = createRecommend({ localScope:family.localScope,allowed:family.allowed, catalog, users, sources, db, downloads });
+const recommend = createRecommend({ localScope:family.localScope,allowed:family.allowed, subscriptionUid, catalog, users, sources, db, downloads });
 const knownMature=k=>recommend.hasMatureKey(k);
 noticeCenter=createNoticeCenter({db,access,localScope:family.localScope,downloads,sources,subscriptions,knownMature,can:family.can,allowed:family.allowed});
 downloadNotices=createDownloadNotices({db,downloads,offline,subscriptions,sources,knownMature,inbox:noticeCenter.inbox});
@@ -149,7 +150,8 @@ backups=createBackups({...backupOptions,inbox:noticeCenter.inbox,
   releaseHeld:()=>releaseReview.held});
 const restore=backups?createRestore({...backupOptions,api:backups}):null;
 const playSessions=createPlaySessions(db);
-const television=createTelevision({db,users,family,sources,catalog,downloads,knownMature,offline,playSessions,playMetrics});
+television=createTelevision({db,users,family,sources,catalog,downloads,knownMature,offline,playSessions,playMetrics,
+  updates:process.env.TV_UPDATES!=='0'});
 const transcodeSettings = createTranscodeSettings({ db });
 const maintenance=backups&&createMaintenance({dataDir:DATA_DIR,version,
   idle:()=>!closing&&!releaseReview.held&&!backups.busy()&&!subscriptions.busy()&&!seasons.busy()&&

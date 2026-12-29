@@ -41,6 +41,12 @@ export class UserStore {
         FOREIGN KEY (user_id,source,vod_id) REFERENCES ${table}(user_id,source,vod_id) ON DELETE CASCADE
       ) WITHOUT ROWID`);
     }
+    // 历史主表仍只保留最近一次。分集完成证据随该用户的此条历史删除。
+    db.exec(`CREATE TABLE IF NOT EXISTS history_completed (
+      user_id INTEGER NOT NULL,source TEXT NOT NULL,series TEXT NOT NULL,episode TEXT NOT NULL,local INTEGER NOT NULL,
+      PRIMARY KEY(user_id,source,series,episode,local),
+      FOREIGN KEY(user_id,source,series) REFERENCES history(user_id,source,vod_id) ON DELETE CASCADE
+    ) WITHOUT ROWID`);
     try { this.db.prepare("DELETE FROM auth_tokens WHERE expires_at < ?").run(Date.now()); } catch { /* 清理过期令牌失败不影响启动 */ }
   }
 
@@ -171,6 +177,11 @@ export class UserStore {
           ON CONFLICT(user_id,source,vod_id) DO UPDATE SET adult=max(adult,excluded.adult),
           episode_id=excluded.episode_id,stamp=excluded.stamp`)
           .run(userId,str(item.source,64),str(item.id,128),Number(isMature(item)),episodeId,stamp);
+        if(episodeId&&stamp>0&&Number.isFinite(item.dur)&&item.dur>0&&Number.isFinite(item.pos)&&
+            item.pos>=item.dur*.95&&item.pos<=item.dur&&!isMature(item)){
+          this.db.prepare("INSERT OR IGNORE INTO history_completed VALUES(?,?,?,?,?)")
+            .run(userId,str(item.source,64),str(item.id,128),episodeId,Number(item.lineName==='本地播放'));
+        }
       }
     } catch (error) {
       this.db.exec("ROLLBACK TO user_display");

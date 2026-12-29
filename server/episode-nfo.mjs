@@ -109,7 +109,7 @@ async function verifyCreated(root,target,file,initial,expected,guard){
     observe(await fs.lstat(target,{bigint:true}));
   };
   await readPath();
-  if(ctime===result.ctimeNs)return;
+  if(ctime===result.ctimeNs)return result;
   // 只接纳一次向前变化。原句柄在独立复读前后均核对全部字节，复读中任何变化立即停止。
   await wait(24);
   await guard();
@@ -120,21 +120,82 @@ async function verifyCreated(root,target,file,initial,expected,guard){
   await bytes(file);
   observe(await fs.lstat(target,{bigint:true}));
   await guard();
+  return {...result,ctimeNs:ctime};
 }
-// 目标名只来自已核实的本地视频，任何已存在的目录项（包括断链）都不覆盖。
-async function writeOne(root,plan,row,folder,opened,valid){
+// 只在这个进程亲手建立或释放硬链接后等待计数收敛。两个路径的 ctime
+// 在部分挂载上并不相同，因此每个名字只与它自己的打开句柄和第二次复读比较。
+async function verifyLinks(root,file,paths,written,bytes,guard){
+  const matches=st=>requireState(complete(st)&&st.isFile()&&entity(st)===entity(written)&&
+    st.size===written.size&&st.mtimeNs===written.mtimeNs&&(st.nlink===1n||st.nlink===2n));
+  const expected=BigInt(paths.length);
+  const sample=async()=>{
+    let ready=true;
+    const times=[];
+    const observe=st=>{
+      matches(st);
+      if(st.nlink!==expected)ready=false;
+      return st.ctimeNs;
+    };
+    for(const p of paths){
+      const ctime=observe(await fs.lstat(p,{bigint:true}));
+      const {handle,stat}=await openRegular(root,p);
+      try{
+        requireState(stat.nlink===1||stat.nlink===2);
+        if(stat.nlink!==paths.length)ready=false;
+        if(observe(await handle.stat({bigint:true}))!==ctime)ready=false;
+        const data=Buffer.alloc(bytes.length);
+        requireState((await handle.read(data,0,data.length,0)).bytesRead===bytes.length&&data.equals(bytes));
+        if(observe(await handle.stat({bigint:true}))!==ctime)ready=false;
+      }finally{await handle.close();}
+      if(observe(await fs.lstat(p,{bigint:true}))!==ctime)ready=false;
+      times.push(ctime);
+    }
+    times.push(observe(await file.stat({bigint:true})));
+    return ready?times:null;
+  };
+  for(const ms of [0,8,16,32,64,128,256,512,768,1024,1024,1024,1024,1024,1024,1024]){
+    if(ms)await wait(ms);
+    await guard();
+    const a=await sample(),b=a&&await sample();
+    if(a&&b&&a.every((v,i)=>v===b[i]))return b;
+  }
+  throw fail('PROTECTED','本次新建文件的链接状态尚未稳定');
+}
+
+// 仅限未发布时的错误清理。清理前文件必须仍是本次持有的单链接空文件，或完整的目标字节。
+// 写了一半、目录或文件身份不明、链接结果不明时保留临时项，不把它当作后续补漏的依据。
+async function discardDraft(root,plan,folder,file,tmp,anchored,initial,bytes){
+  if(!initial||initial.nlink!==1n||initial.size!==0n)return;
+  const now=await file.stat({bigint:true});
+  if(now.size!==0n&&now.size!==BigInt(bytes.length))return;
+  const same=st=>st.isFile()&&creator(st)===creator(initial)&&st.size===now.size&&
+    st.ctimeNs===now.ctimeNs&&st.mtimeNs===now.mtimeNs;
+  if(!same(now)||dirIdentity(await folder.stat({bigint:true}))!==plan.dirId||await directory(root,plan.dir)!==plan.dirId)return;
+  const data=Buffer.alloc(bytes.length);
+  if((await file.read(data,0,bytes.length,0)).bytesRead!==Number(now.size)||now.size&&!data.equals(bytes))return;
+  if(!same(await file.stat({bigint:true}))||!same(await fs.lstat(tmp,{bigint:true})))return;
+  await fs.unlink(anchored);
+  await folder.sync();
+}
+
+// 写入、同步、完整读回均在临时名完成。正式名仅用同目录排他 link 发布，绝不覆盖或移除。
+async function writeOne(root,plan,row,folder,opened,valid,stage){
+  stage('prepare');
   requireState(await directory(root,plan.dir)===plan.dirId);
   requireState(await videoVersion(root,path.join(plan.dir,row.file),row.ep)===row.signature);
-  const target=path.join(plan.dir,row.name);
-  const anchored=process.platform==='linux'?path.join('/proc/self/fd',String(folder.fd),row.name):target;
+  const anchor=process.platform==='linux'?path.join('/proc/self/fd',String(folder.fd)):plan.dir;
+  const name='.aikan-nfo-'+randomUUID()+'.tmp',tmp=path.join(plan.dir,name),anchored=path.join(anchor,name);
+  const target=path.join(plan.dir,row.name),bytes=Buffer.from(row.content);
   valid(row);
+  stage('create');
   const file=await fs.open(anchored,constants.O_CREAT|constants.O_EXCL|constants.O_RDWR|constants.O_NOFOLLOW,0o644);
+  let initial,linkStarted=false;
   try{
-    const initial=await file.stat({bigint:true});
-    requireState(initial.isFile()&&initial.nlink===1n&&initial.size===0n);
+    stage('empty');
+    initial=await file.stat({bigint:true});
+    requireState(initial.isFile()&&initial.nlink===1n&&initial.size===0n&&complete(initial));
     const observed=await directory(root,plan.dir),recheckDir=observed!==plan.dirId;
-    // 部分文件系统每增加一个普通文件都会改变目录链接数，目录从独占创建后开始比较；
-    // 新文件自身的链接数则从首次 fstat 开始始终必须为 1。
+    // 目录项数可能随本次 create/link/unlink 变化，仅在各自阶段内比较。
     let links;
     const sameFolder=async handle=>{
       const st=await handle.stat({bigint:true});
@@ -151,23 +212,53 @@ async function writeOne(root,plan,row,folder,opened,valid){
       }
       requireState(await videoVersion(root,path.join(plan.dir,row.file),row.ep)===row.signature);
       if(recheckDir)requireState(await directory(root,plan.dir)===plan.dirId);
-      valid(row,true);
+      valid(row,linkStarted);
     };
     if(recheckDir){
-      // 仅容许创建后的第一次路径查询返回不同标识。原目录句柄从未变化，
-      // 等待后再打开的目录、原片和空文件必须全部匹配初始证据。
-      requireState(/^\d+:\d+$/.test(observed)&&complete(opened)&&complete(initial)&&initial.dev===opened.dev);
+      // dev/ino 可能是带符号的 BigInt。只认原句柄及重新打开后的精确相等，不转 Number 或取绝对值。
+      requireState(complete(opened)&&initial.dev===opened.dev);
       await sameFolder(folder);
       await wait(24);
       await guard();
     }
-    await verifyEmpty(root,target,file,initial,guard,recheckDir);
-    valid(row,true);
-    await file.writeFile(row.content);
+    await verifyEmpty(root,tmp,file,initial,guard,recheckDir);
+    valid(row);
+    stage('write');
+    await file.writeFile(bytes);
+    stage('sync');
     await file.sync();
-    await verifyCreated(root,target,file,initial,Buffer.from(row.content),guard);
+    stage('verify');
+    const written=await verifyCreated(root,tmp,file,initial,bytes,guard);
+    stage('prelink');
+    await guard();
+    const st=await file.stat({bigint:true}),entry=await fs.lstat(tmp,{bigint:true});
+    for(const sample of [st,entry])requireState(sample.isFile()&&creator(sample)===creator(written)&&
+      sample.size===written.size&&sample.mtimeNs===written.mtimeNs&&sample.ctimeNs===written.ctimeNs);
+    valid(row);
+    stage('link');
+    linkStarted=true;
+    await fs.link(anchored,path.join(anchor,row.name));
+    stage('linked');
+    links=undefined;
+    await folder.sync();
+    const times=await verifyLinks(root,file,[target,tmp],written,bytes,guard);
+    stage('release');
+    await sameFolder(folder);
+    const refs=[await fs.lstat(target,{bigint:true}),await file.stat({bigint:true}),await fs.lstat(anchored,{bigint:true})];
+    for(const [i,s] of refs.entries())requireState(s.isFile()&&entity(s)===entity(written)&&s.nlink===2n&&
+      s.size===written.size&&s.mtimeNs===written.mtimeNs&&s.ctimeNs===times[[0,2,1][i]]);
+    await fs.unlink(anchored);
+    stage('released');
+    links=undefined;
+    await folder.sync();
+    await verifyLinks(root,file,[target],written,bytes,guard);
+  }catch(error){
+    if(!linkStarted||error.code==='EEXIST')
+      await discardDraft(root,plan,folder,file,tmp,anchored,initial,bytes).catch(()=>{});
+    throw error;
   }finally{await file.close();}
 }
+
 function index(rows,name){
   const m=new Map();
   for(const row of rows||[]){
@@ -285,19 +376,24 @@ export function createEpisodeNfo({dataDir,downloads,excluded,protectedSeason,che
   }
   async function publish(s,id,plan,valid){
     const folder=await openFolder(plan.dir);
-    let created=0;
+    let created=0,stage='directory';
     try{
       const opened=await folder.stat({bigint:true});
       requireState(opened.isDirectory()&&dirIdentity(opened)===plan.dirId);
       for(const row of plan.files){
         await writeOne(dataDir,plan,row,folder,opened,(_,claimed)=>{
           valid(claimed);canRun(s,id);requireState(!excluded(s,id,row.ep.epId));
-        });
+        },step=>{stage=step;});
         created++;
       }
+      stage='directory-sync';
       await folder.sync();
-    }catch{
-      throw fail('PROTECTED','分集 NFO 写入已停止。已核实 '+created+' 份，保留已写入的文件，请重新检查。');
+    }catch(e){
+      const problem=fail('PROTECTED','分集 NFO 写入已停止。已核实 '+created+' 份，保留已写入的文件，请重新检查。');
+      problem.nfoStage=stage;
+      problem.nfoCause=['EACCES','EPERM','ENOSPC','EDQUOT','EIO','ENOENT','EEXIST','EROFS','EXDEV','PROTECTED','NOT_FOUND']
+        .includes(e?.code)?e.code:'UNKNOWN';
+      throw problem;
     }finally{await folder.close();}
     return {ok:true,created,message:'已生成并核对 '+created+' 份分集 NFO'};
   }

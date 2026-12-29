@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { rankFeed, genres, platformScore, showKey } from "./recommend-engine.mjs";
 import { createPool, isMature, key, list, summary, tags, text } from "./recommend-pool.mjs";
 import { createTaste } from "./taste.mjs";
+import { createDailyFeatured } from "./daily-featured.mjs";
 import { withTimeout } from "./util.mjs";
 
 const fingerprint=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -21,9 +22,10 @@ function interleave(groups,limit,work) {
   return items;
 }
 
-export function createRecommend({catalog,users,sources,db,downloads,allowed,localScope,now=Date.now}) {
+export function createRecommend({catalog,users,sources,db,downloads,allowed,localScope,subscriptionUid,now=Date.now}) {
   const pool=createPool({catalog,db,sources,now});
-  const taste=createTaste({db,users,downloads,sources,pool,allowed,localScope,now});
+  const taste=createTaste({db,users,downloads,sources,pool,allowed,localScope,subscriptionUid,now});
+  const featured=createDailyFeatured({db,pool,taste,sources,now});
   const cache=new Map();
   function clear(uid){
     for(const k of cache.keys())if(k.startsWith(uid+":"))cache.delete(k);
@@ -104,5 +106,5 @@ export function createRecommend({catalog,users,sources,db,downloads,allowed,loca
     }
     return value;
   }
-  return {forYou,configure,hasMatureKey:pool.hasMature,observe:pool.observe,start:pool.activate,stop:pool.stop};
+  return {forYou,featured,configure,hasMatureKey:pool.hasMature,observe:pool.observe,start:pool.activate,stop:pool.stop};
 }

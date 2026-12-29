@@ -61,7 +61,7 @@ export function createWebScope({access,family,sources,television}){
         if(row.source&&id&&!req.localPermit(row.source,id))deny();
         if(row.source&&id&&paths==='/api/offline/preview'&&!family.library.exclusive(uid,row.source,id))deny();
         if(row.source&&id&&req.localShared(row.source,id)&&
-            !/^\/api\/offline\/(?:progress|seen|skip|pin|unlist|check|fieldeditor|versionlist|episodenfopreview)$/.test(paths))deny();
+            !/^\/api\/offline\/(?:progress|seen|skip|pin|unlist|check|postercheck|fieldeditor|versionlist|episodenfopreview)$/.test(paths))deny();
         if(row.source&&id&&paths==='/api/offline/fieldeditor'&&b.mode==='apply'&&req.localShared(row.source,id))deny();
       }
     };

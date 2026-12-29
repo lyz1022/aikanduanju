@@ -403,6 +403,15 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
     if (body.owner && body.owner !== (user ? "u"+user.id : "guest"))
       throw fail("UNAUTHORIZED","登录状态已变化，请刷新");
     ctx.res.setHeader("Cache-Control","private, no-store");
+    if(!settings&&body.mode==="featured"){
+      if(!user||body.owner!=="u"+user.id)throw fail("UNAUTHORIZED","请重新确认登录状态");
+      if(typeof body.source!=="string"||!body.source||typeof body.batch!=="string"||
+         !/^[a-f0-9-]{36}$/.test(body.batch))throw fail("BAD_INPUT","请刷新首页后再换一批");
+      ctx.req.checkCurrent?.();
+      // 换批不接收客户端的候选、分级标记、历史或图片地址。
+      const result=recommend.featured({user,source:body.source,batch:body.batch,adult:body.adult===true});
+      return ctx.json(200,ratings().project(result));
+    }
     // 严禁从请求体接受账号身份，账号也不接收任何访客历史。
     const data={...body,user};
     if (user) {delete data.seeds;delete data.guest;}
@@ -414,7 +423,7 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
     marked:t=>isMature(t,sources)||isMature(t.libraryData,sources),known:k=>recommend?.hasMatureKey?.(k)});
   const taskRows=(req,rows)=>!req.localPermit?rows:rows.filter(t=>req.localPermit(t.source,t.seriesId)).map(t=>
     req.localShared(t.source,t.seriesId)?{...t,sharedReadOnly:true}:t);
-  const indexed = data=>ratings().project(recommend?.observe?.(data) || data);
+  const indexed = (data,context)=>ratings().project(recommend?.observe?.(data,"",context) || data);
   // 只缓存行摘要。不同账号与显示范围不复用，丢失基准时按一次完整查询处理。
   const rowVersions=new Map();
   function taskChanges(uid,adult,since,result){
@@ -1143,10 +1152,25 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       res.end(jpeg);
     }],
     // ---- 目录 ----
-    ["GET", /^\/api\/home$/, async ({ json, q }) =>
-      json(200, indexed(await catalog.home(q.get("source") || undefined, pageOf(q))))],
-    ["GET", /^\/api\/recommend$/, async ({ json, q }) =>
-      json(200, indexed(await catalog.recommend(pageOf(q), q.get("source") || undefined)))],
+    ["GET", /^\/api\/home$/, async ctx => {
+      const {json,q,req,res}=ctx,source=q.get("source")||undefined,page=pageOf(q);
+      const entry=sources?.get?.(source);
+      const home=await catalog.home(source,page);
+      req.checkCurrent?.();
+      const data=indexed(home,{kind:"home",entry});
+      if(page!==1||q.get("daily")!=="1"||!recommend?.featured||!req.headers["x-auth-token"]||
+         entry?.type==="local"||req.method!=="GET")return json(200,data);
+      const user=requireUser(ctx),adult=q.get("adult")==="1";
+      if(source&&source!==data.source||entry&&sources.get(data.source)!==entry)
+        throw fail("BAD_INPUT","平台已变更，请重新打开首页");
+      res.setHeader("Cache-Control","private, no-store");
+      const {items,daily}=recommend.featured({user,source:data.source,adult});
+      return json(200,{...data,featured:items,daily});
+    }],
+    ["GET", /^\/api\/recommend$/, async ({json,q})=>{
+      const source=q.get("source")||undefined,entry=sources?.get?.(source||"hongguo");
+      return json(200,indexed(await catalog.recommend(pageOf(q),source),{kind:"recommend",entry}));
+    }],
     ["GET", /^\/api\/category$/, async ({ json, q }) => {
       const tid = (q.get("tid") || "").trim();
       if (!tid) throw fail("BAD_INPUT", "缺少分类参数");
@@ -1156,7 +1180,9 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
         if (rawExtend.length > 2000) throw fail("BAD_INPUT", "分类筛选参数过长");
         extend = parseJsonBody(rawExtend);
       }
-      return json(200, indexed(await catalog.category(q.get("source") || undefined, tid, pageOf(q), extend)));
+      const source=q.get("source")||undefined,entry=sources?.get?.(source);
+      return json(200,indexed(await catalog.category(source,tid,pageOf(q),extend),
+        {kind:"category",entry,tid,sortType:extend?.sort_type}));
     }],
     ["GET", /^\/api\/search$/, async ctx => {
       const {json, q} = ctx;
@@ -1801,7 +1827,7 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
         };
         if(actor.data)return json(200,actor.data);
         if(actor.uid&&!['GET','HEAD'].includes(req.method)&&/^\/api\/(?:settings|backups|downloads|sources|offline)\b/.test(url.pathname)&&
-          !['/api/offline/progress','/api/offline/shelf'].includes(url.pathname)){
+          !['/api/offline/progress','/api/offline/shelf','/api/offline/postercheck'].includes(url.pathname)){
           const op=url.pathname.split('/').slice(2,4).filter(v=>/^[a-z-]+$/.test(v)).join('/');
           res.once('finish',()=>{if(res.statusCode<400)family.audit(actor.uid,op);});
         }

@@ -352,7 +352,7 @@ export function createFamily({db,users,downloads,sources,knownMature,access,now=
     if(can(uid,'download')&&can(uid,'files')&&/^offline\/(?:redownload|restore|repair|upgrade|fill|fillpublication|versioncheck|versionstatus|versioncancel|versionfetch)$/.test(p))return {uid};
     if(access&&(/^(?:offline\/(?:preview|confirm)|recycle\/settings)$/.test(p)))denied();
     if(can(uid,'files')&&/^recycle(?:\/(?:settings|preview|apply))?$/.test(p))return {uid};
-    if(can(uid,'files')&&/^offline\/(?:job|preview|confirm|seen|skip|archive|posterpreview|posterapply|fieldsapply|fieldeditor|protect|check|metadata|merge|versionlist|versionpreview|versionapply|versionpolicy|episodenfopreview|episodenfoapply|episodenforetry)$/.test(p))return {uid};
+    if(can(uid,'files')&&/^offline\/(?:job|preview|confirm|seen|skip|archive|posterpreview|posterapply|postercheck|posterfill|fieldsapply|fieldeditor|protect|check|metadata|merge|versionlist|versionpreview|versionapply|versionpolicy|episodenfopreview|episodenfoapply|episodenforetry)$/.test(p))return {uid};
     denied();
   }
   return {library,localAccess,localScope,claimLocal,register,enter,episode,enabled,profile,publicState,can,limited,adminInfo,allowed,change,bind,inspect,readOnly,audit,accountsRequired:!!access,platform,mediaLogin};

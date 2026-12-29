@@ -187,3 +187,107 @@ test("普通来源稳定排在 18+ 之前，全部源置顶，首次进入选中
   assert.equal(ctx.state.source,'');
   assert.equal(options.length,0);
 });
+
+test("同页失败按剧号提前响应，成功海报不受影响，手动补档不使用旧缓存", async t=>{
+  const { createSourceHealth } = await import("../source-health.mjs");
+  const health = createSourceHealth();
+  t.after(()=>health.close());
+  const gate = Promise.withResolvers();
+  const store = createCovers({...fake,health},async (_,path,emit,site,problem)=>{
+    if(path.startsWith("/search/")) return problem("2","CODEC_UNSUPPORTED");
+    await Promise.resolve();
+    problem("1","TOO_BIG");
+    await gate.promise;
+    emit("2",poster);
+  });
+  record(store,"huangguo","1");
+  record(store,"huangguo","2");
+  const pending=store.get("huangguo","1"), other=store.get("huangguo","2");
+  try {
+    await assert.rejects(pending,{code:"TOO_BIG"});
+    await assert.rejects(store.get("huangguo","1"),{code:"TOO_BIG"});
+    assert.match(health.snapshot("huangguo").stages.poster.lastFailure,/过大/);
+  } finally { gate.resolve(); }
+  assert.equal((await other).jpeg,poster);
+  await assert.rejects(store.get("huangguo","2",{fresh:true,title:"样本"}),{code:"CODEC_UNSUPPORTED"});
+  assert.match(health.snapshot("huangguo").stages.poster.lastFailure,/格式/);
+  assert.equal((await store.get("huangguo","2")).jpeg,poster);
+  assert.equal(health.snapshot("huangguo").stages.stream.samples,0);
+  assert.equal(health.snapshot("huangguo").stages.catalog.samples,0);
+  assert.deepEqual(health.events(),[]);
+});
+
+test("官网缺图、整页网络错误和超时分别回报，不转发签名链接", async t=>{
+  const { createSourceHealth } = await import("../source-health.mjs");
+  const health = createSourceHealth();
+  t.after(()=>health.close());
+  for (const [input,code,reason] of [["","NOT_FOUND",/未提供/],["ETIMEDOUT","TIMEOUT",/超时/],["ENOTFOUND","SOURCE_LOAD",/连接/]]) {
+    const store=createCovers({...fake,health},async ()=>{
+      if (input) throw Object.assign(new Error("https://example.invalid?auth_key=SECRET"), {code:input});
+    });
+    record(store,"huangtao","3");
+    for (const options of [undefined,{fresh:true,title:"样本"}]) {
+      await assert.rejects(store.get("huangtao","3",options),err=>{
+        assert.equal(err.code,code);
+        assert.doesNotMatch(err.message,/SECRET|auth_key|http/);
+        return true;
+      });
+      assert.match(health.snapshot("huangtao").stages.poster.lastFailure,reason);
+    }
+  }
+});
+
+function channelRecord(store, id, title, overrides={}) {
+  store.attach(builtin("huangguo"),{id,title}, {
+    vod_id:id, vod_name:title, vod_cover_page:"/ai-duanju/", ...overrides,
+  });
+}
+
+test("黄果隐藏分区只按已核实题名和剧号再查一次，复用本页结果并限制并发",async ()=>{
+  const calls=[];
+  let active=0, peak=0;
+  const store=createCovers(fake,async (_,path,emit,site,problem,target)=>{
+    calls.push(path);
+    if(path==="/ai-duanju/"){
+      emit("1",poster);
+      return;
+    }
+    peak=Math.max(peak,++active);
+    await new Promise(resolve=>setTimeout(resolve,8));
+    active--;
+    emit("1",Buffer.from("wrong"));
+    if(target!=="7") emit(target,poster);
+  });
+  for(let n=1;n<=7;n++)channelRecord(store,String(n),"示例 第 "+n+" 季");
+  await Promise.all(Array.from({length:6},async()=>{
+    assert.equal((await store.get("huangguo","2")).jpeg,poster);
+  }));
+  assert.deepEqual(calls,["/ai-duanju/","/search/video/"+encodeURIComponent("示例 第 2 季")+"/"]);
+  await Promise.all(["3","4","5","6"].map(id=>store.get("huangguo",id)));
+  assert.ok(peak<=2);
+  assert.equal((await store.get("huangguo","1")).jpeg,poster);
+  await assert.rejects(store.get("huangguo","7"),{code:"NOT_FOUND"});
+  assert.equal(calls.filter(p=>p==="/ai-duanju/").length,1);
+  assert.equal(calls.length,7);
+});
+
+test("黄果目录明确失败、标题或剧号不符、搜索页缺图均不触发二次搜索",async ()=>{
+  for(const [overrides,code] of [[{},"TOO_BIG"],[{},"NOT_FOUND"],[{},"TIMEOUT"],[{},"CODEC_UNSUPPORTED"],
+      [{vod_id:"8"}],[{vod_name:"另一个标题"}],[{vod_cover_page:"/search/video/test/"}]]) {
+    let calls=0;
+    const store=createCovers(fake,async (_,path,emit,site,problem)=>{
+      calls++;
+      if(code) problem("1",code);
+    });
+    channelRecord(store,"1","示例",overrides);
+    await assert.rejects(store.get("huangguo","1"),{code:code||"NOT_FOUND"});
+    assert.equal(calls,1);
+  }
+  for (const title of ["","../x","a\\b","\ud800","\u0000bad"]) {
+    let calls=0;
+    const store=createCovers(fake,async()=>{calls++});
+    channelRecord(store,"1",title);
+    await assert.rejects(store.get("huangguo","1"),{code:"NOT_FOUND"});
+    assert.equal(calls,1);
+  }
+});

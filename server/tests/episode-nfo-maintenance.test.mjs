@@ -181,7 +181,7 @@ test('重启后只重试待写分集，以原档及新目录交叉核实，保�
   assert.equal(a.count,1);
 });
 
-test('关停恰逢独占创建时只完成这一份，余下缺口保持不动，下一轮再补',async t=>{
+test('关停恰逢排他链接成功时只完成这一份，余下缺口保持不动，下一轮再补',async t=>{
   const a=await prepare(t);
   await a.policy(false);
   const detail=a.details[key.seriesId];
@@ -189,12 +189,11 @@ test('关停恰逢独占创建时只完成这一份，余下缺口保持不动�
   detail.totalEpisodes=2;
   await a.download(key.seriesId,'later');
   await a.policy(true);
-  const open=fs.open;
+  const link=fs.link;
   let stop;
-  const pause=t.mock.method(fs,'open',async(file,flags,...rest)=>{
-    const f=await open(file,flags,...rest);
-    if(flags&constants.O_EXCL&&file.endsWith('.nfo')&&!stop)stop=a.offline.stop();
-    return f;
+  const pause=t.mock.method(fs,'link',async(from,to)=>{
+    await link(from,to);
+    if(to.endsWith('.nfo')&&!stop)stop=a.offline.stop();
   });
   const r=await a.offline.scanEpisodeNfo();
   assert(stop);await stop;
@@ -232,4 +231,31 @@ test('巡检与待写重试分开，首次启动不立即扫库，六小时开�
   assert.deepEqual(logs.map(x=>x.event),['episode_nfo_checked']);
   service.stop();t.mock.timers.tick(360*60000);
   assert.equal(reads,72);
+});
+
+test('巡检关停发生在临时文件打开期间不发布正式名，重启后可续补',async t=>{
+  const a=await prepare(t);
+  const open=fs.open;
+  let stop;
+  const pause=t.mock.method(fs,'open',async(file,flags,...rest)=>{
+    const f=await open(file,flags,...rest);
+    if(flags&constants.O_EXCL&&path.basename(file).startsWith('.aikan-nfo-')&&!stop)stop=a.offline.stop();
+    return f;
+  });
+  const r=await a.offline.scanEpisodeNfo();
+  assert(stop);await stop;
+  assert.equal(r.failed,1);
+  await assert.rejects(fs.stat(a.target),{code:'ENOENT'});
+  pause.mock.restore();
+  await a.downloads.shutdown();await a.restart();
+  assert.equal((await a.offline.scanEpisodeNfo()).created,1);
+  assert.equal((await a.status()).ready,1);
+});
+
+test('补漏和下载仅记固定 NFO 阶段和错误码，错误文本不可带入路径',async()=>{
+  const {nfoFailure}=await import('../episode-nfo-maintenance.mjs');
+  assert.deepEqual(nfoFailure({code:'PROTECTED',nfoStage:'link',nfoCause:'EEXIST',message:'private'}),
+    {code:'PROTECTED',nfoStage:'link',nfoCause:'EEXIST'});
+  assert.deepEqual(nfoFailure({code:'private',nfoStage:'http://untrusted',nfoCause:'private'}),
+    {code:'UNKNOWN'});
 });

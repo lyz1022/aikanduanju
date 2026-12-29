@@ -74,7 +74,37 @@ async function unchanged(root,file,{stat,handle}) {
   return same(await handle.stat()) && same(await lstat(file));
 }
 
-async function image(root, dirs, kind, ffmpeg = ffmpegDefault) {
+// 同卷归档建立或撤下链接时，首次读取可能刷新 ctime。不能因此把下一张
+// 副本写进季档案。持有首个句柄，只重读同一原件，路径、属性和字节必须相符。
+async function organizedPoster(root,file,record,ffmpeg) {
+  const changed=()=>{throw fail("PROTECTED","整理时海报发生变化，请重新核对");};
+  const initial=await record.handle.stat({bigint:true});
+  const same=s=>s.isFile()&&["dev","ino","size","mtimeNs","birthtimeNs","mode","uid","gid"].every(k=>s[k]===initial[k]);
+  let original;
+  for(const delay of [0,20,80]){
+    if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+    const current=delay?await openRegular(root,file):record;
+    try{
+      const {handle,stat}=current;
+      const before=await handle.stat({bigint:true});
+      if(!same(before)||BigInt(stat.size)!==initial.size)changed();
+      const bytes=Buffer.alloc(stat.size);
+      if((await handle.read(bytes,0,bytes.length,0)).bytesRead!==bytes.length||
+          (original&&!original.equals(bytes)))changed();
+      original=bytes;
+      let entry;
+      try{entry=await decode("organize:"+digest(bytes),bytes,ffmpeg,false);}
+      catch{entry=null;}
+      const after=await handle.stat({bigint:true}),named=await lstat(file,{bigint:true});
+      if(!same(after)||!same(named))changed();
+      if([after,named].every(s=>s.ctimeNs===before.ctimeNs&&s.nlink===before.nlink)&&
+          await unchanged(root,file,current))return entry;
+    }finally{if(delay)await current.handle.close();}
+  }
+  changed();
+}
+
+async function image(root, dirs, kind, ffmpeg = ffmpegDefault, organizing=false) {
   for (const file of candidates(dirs,kind)) {
     let handle;
     try {
@@ -82,6 +112,13 @@ async function image(root, dirs, kind, ffmpeg = ffmpegDefault) {
       handle = record.handle;
       const st = record.stat;
       if (!st.size || st.size > maxBytes) continue;
+      if (organizing) {
+        const entry=await organizedPoster(root,file,record,ffmpeg).catch(()=>{
+          throw fail("PROTECTED","整理时海报无法稳定读回，请重新核对");
+        });
+        if(!entry)continue;
+        return { ...entry, relative:path.relative(root,file), modified:st.mtimeMs, bytes:st.size, season:kind==="season" };
+      }
       const id = [st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,kind === "fanart"].join(":");
       let entry = cache.get(id);
       if (!entry) {
@@ -92,7 +129,10 @@ async function image(root, dirs, kind, ffmpeg = ffmpegDefault) {
       }
       if (!await unchanged(root,file,record)) continue;
       return { ...entry, relative:path.relative(root,file), modified:st.mtimeMs, bytes:st.size, season:kind==="season" };
-    } catch { /* 已移除、软链接、非图片或解码失败，继续查找下一张可用图。 */ }
+    } catch (error) {
+      if(organizing&&error.code==="PROTECTED")throw error;
+      // 已移除、软链接、非图片或解码失败，继续查找下一张可用图。
+    }
     finally { await handle?.close(); }
   }
   return null;
@@ -172,10 +212,10 @@ async function nfoRef(root,file,season) {
   finally { await handle?.close(); }
 }
 
-export async function localArtRefs(root, task, ffmpeg) {
+export async function localArtRefs(root, task, ffmpeg, organizing=false) {
   const dirs = layout(root,task);
-  const seasonPoster = (await image(root,dirs,"season",ffmpeg))?.relative || "";
-  const seriesPoster = (await image(root,dirs,"series",ffmpeg))?.relative || "";
+  const seasonPoster = (await image(root,dirs,"season",ffmpeg,organizing))?.relative || "";
+  const seriesPoster = (await image(root,dirs,"series",ffmpeg,organizing))?.relative || "";
   return {
     poster:seasonPoster || seriesPoster, seasonPoster, seriesPoster,
     fanart:(await image(root,dirs,"fanart",ffmpeg))?.relative || "",
