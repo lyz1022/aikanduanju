@@ -24,7 +24,7 @@ final class Viewing {
     private final Executor serial;
     private final String source,id,title;
     private final boolean adult;
-    private boolean active,limited,closed,blocked;
+    private boolean active,limited,closed,blocked,previewing;
     private String session;
     private long seq,issued,played,episodeStart,last;
     // 剩余时长随真实播放减少，时段按截止时刻计算，电视本地日期和进度条不参与。
@@ -35,7 +35,7 @@ final class Viewing {
             if(check())send(true);
         }
     };
-    private final Runnable alarm=()->{if(active&&!closed&&!blocked){advance();check();}};
+    private final Runnable alarm=()->{if((active||previewing)&&!closed&&!blocked){advance();check();}};
 
     Viewing(Ui ui,Executor serial,Sender sender,boolean limited,String source,String id,String title,boolean adult){
         this.ui=ui;this.sender=sender;this.serial=serial;
@@ -65,6 +65,16 @@ final class Viewing {
         }else if(check())send(true);
     }
     boolean blocked(){return blocked;}
+    // Scrubbing pauses actual watch time. Wall-clock restrictions still apply
+    // even when every frame is already buffered and no new GET is needed.
+    boolean preview(boolean visible){
+        if(closed||blocked)return false;
+        if(previewing==visible)return true;
+        previewing=visible;
+        if(!visible&&!active){ui.cancel(alarm);return true;}
+        advance();
+        return check();
+    }
     void close(){
         running(false);
         closed=true;
@@ -77,6 +87,7 @@ final class Viewing {
         else if(last>=window)stop(WINDOW);
         else if(played>=verified)stop(UNAVAILABLE);
         else if(active)ui.post(alarm,Math.min(Math.min(daily-played,window-last),verified-played));
+        else if(previewing&&window<Long.MAX_VALUE)ui.post(alarm,window-last);
         return !blocked;
     }
     private void stop(String reason){

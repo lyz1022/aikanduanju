@@ -382,7 +382,7 @@ final class Library {
         final ArrayList<Episode> episodes = new ArrayList<>();
         final List<Season> related=new ArrayList<>();
         final HashSet<Integer> ambiguous = new HashSet<>();
-        final boolean orderPending,partial,retryable;
+        final boolean orderPending,partial,retryable,supplementing;
         final JSONObject localRow;
         private final Season verified;
         final Set<String> invalidIds=new HashSet<>();
@@ -393,7 +393,7 @@ final class Library {
         Detail(JSONObject row) { this(row,false); }
         Detail(JSONObject row,boolean online){this(row,online,false);}
         Detail(JSONObject row,boolean online,boolean partial) {
-            this.partial=partial;retryable=partial;
+            this.partial=partial;retryable=partial;supplementing=false;
             localRow=online?null:row;
             verified=null;
             orderPending = row.optBoolean("orderPending") || row.optBoolean("orderChanged") || row.optBoolean("orderWatch");
@@ -438,9 +438,13 @@ final class Library {
                 episodes.add(new Episode(movie,true));
         }
         Detail(Season checked,Detail local,Detail remote,boolean partial){
+            this(checked,local,remote,partial,false);
+        }
+        Detail(Season checked,Detail local,Detail remote,boolean partial,boolean supplementing){
             verified=checked;
             this.partial=partial;
-            retryable=partial;
+            this.supplementing=supplementing;
+            retryable=partial&&!supplementing;
             localRow=local==null?null:local.localRow;
             orderPending=local!=null&&local.orderPending||remote!=null&&remote.orderPending;
             desc=remote!=null&&!remote.desc.isEmpty()?remote.desc:local==null?"":local.desc;

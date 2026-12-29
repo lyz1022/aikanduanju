@@ -2,6 +2,7 @@ package cn.aikanduanju.tv;
 
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.*;
 import okhttp3.mockwebserver.*;
 import org.json.*;
 import org.junit.Test;
@@ -35,6 +36,221 @@ public class SeasonCatalogTest {
     private Library.Detail load(Station station,Directory policy,Library.Season target,Library.Season copy)throws Exception{
         return SeasonCatalog.load(station,policy,Library.Show.online(target),target,
             copy==null?Collections.emptyMap():Collections.singletonMap(copy.key(),copy));
+    }
+
+    @Test public void localFilesCanPlayDuringHandoffWithoutSharingMutableEpisodes()throws Exception{
+        Queue<Runnable> pending=new ArrayDeque<>();
+        try(MockWebServer web=new MockWebServer()){
+            Station origin=station(web);
+            Directory member=policy();
+            JSONObject row=disk(1,3).put("resume",mark("e3",12,10));
+            Library.Season target=new Library.Season(row);
+            SeasonCatalog.Read request=new SeasonCatalog.Read(origin,member,Library.Show.online(target),target,
+                Collections.emptyMap(),Runnable::run);
+            web.enqueue(local(row));
+            web.enqueue(ok(catalog(6)));
+            List<Library.Detail> results=new ArrayList<>(),early=new ArrayList<>();
+            request.start(pending::add,(d,e)->fail("left shelf"));
+            pending.remove().run();
+            request.listen((d,e)->{assertNull(e);results.add(d);});
+            request.onLocal(early::add);
+            assertEquals(1,early.size());
+            Library.Detail files=early.get(0);
+            files.apply(target,false);
+            assertTrue(files.supplementing&&files.partial&&!files.retryable);
+            assertEquals(2,files.numbered);
+            assertEquals(1,files.continuation(target));
+            assertEquals(-1,files.next(0));
+            Library.Episode playing=files.episodes.get(1);
+            assertEquals("/api/downloads/demo/episodes/2",playing.file);
+            assertFalse(playing.online);
+            assertEquals(12000,playing.resume());
+            assertTrue(results.isEmpty());
+            assertEquals(1,web.getRequestCount());
+            playing.when=123;playing.position=18000;
+            pending.remove().run();
+            Library.Detail full=results.get(0);
+            assertEquals(5,full.numbered);
+            assertFalse(full.supplementing||full.partial);
+            assertEquals(2,PlayerMenus.playingIndex(full,playing));
+            assertNotSame(playing,full.episodes.get(2));
+            assertNotEquals(18000,full.episodes.get(2).position);
+            SeasonCatalog.carryProgress(files,full);
+            full.apply(target,false);
+            assertEquals(18000,full.episodes.get(2).position);
+            assertEquals(1,full.next(0));
+            assertEquals(2,web.getRequestCount());
+            assertEquals(1,early.size());
+        }
+    }
+    @Test public void noEarlyPlayForUncertainOrderOrAfterCancellation()throws Exception{
+        try(MockWebServer web=new MockWebServer()){
+            Station origin=station(web);
+            Directory member=policy();
+            JSONObject duplicate=disk(1,2);
+            duplicate.getJSONArray("episodes").getJSONObject(1).put("id","e1");
+            List<JSONObject> rejected=Arrays.asList(disk(1,2).put("orderPending",true),disk(1,1),duplicate,disk());
+            List<JSONObject> samples=new ArrayList<>(rejected);
+            samples.add(disk(31,32));samples.add(disk(1,3));
+            for(JSONObject row:samples){
+                Library.Season target=new Library.Season(row);
+                Queue<Runnable> pending=new ArrayDeque<>(),ui=new ArrayDeque<>();
+                SeasonCatalog.Read request=new SeasonCatalog.Read(origin,member,Library.Show.online(target),target,
+                    Collections.emptyMap(),ui::add);
+                request.onLocal(d->fail("invalid or cancelled"));
+                web.enqueue(local(row));
+                request.start(pending::add,(d,e)->fail("cancelled"));
+                pending.remove().run();
+                assertEquals(rejected.contains(row)?0:1,ui.size());
+                request.cancel();
+                while(!ui.isEmpty())ui.remove().run();
+                pending.remove().run();
+            }
+            assertEquals(samples.size(),web.getRequestCount());
+        }
+    }
+    @Test public void lateDenialIsDeliveredAndNoOnlineRowCanAdoptAnEarlyGrant()throws Exception{
+        JSONObject row=disk(1,3);
+        try(MockWebServer web=new MockWebServer()){
+            for(MockResponse rejection:Arrays.asList(new MockResponse().setResponseCode(401),
+                    new MockResponse().setResponseCode(403),new MockResponse().setResponseCode(503)
+                    .setBody("{\"code\":\"BUSY\"}"),new MockResponse().setResponseCode(403)
+                    .setBody("{\"code\":\"WATCH_LIMIT\",\"reason\":\"daily\"}"))){
+                Library.Season target=new Library.Season(row);
+                SeasonCatalog.Read request=new SeasonCatalog.Read(station(web),policy(),Library.Show.online(target),
+                    target,Collections.emptyMap(),Runnable::run);
+                List<Library.Detail> first=new ArrayList<>();
+                List<Exception> errors=new ArrayList<>();
+                web.enqueue(local(row));web.enqueue(rejection);
+                request.onLocal(first::add);
+                request.start(Runnable::run,(d,e)->{assertNull(d);errors.add(e);});
+                assertEquals(1,first.size());
+                assertEquals(1,errors.size());
+                assertTrue(errors.get(0) instanceof Station.Denied||errors.get(0) instanceof Station.Limit);
+            }
+            Library.Season fromOnline=new Library.Season(row,true);
+            SeasonCatalog.Read request=new SeasonCatalog.Read(station(web),policy(),Library.Show.online(fromOnline),
+                fromOnline,Collections.singletonMap(fromOnline.key(),new Library.Season(row)),Runnable::run);
+            web.enqueue(local(row));web.enqueue(ok(catalog(3)));
+            request.onLocal(d->fail("online entry"));
+            request.start(Runnable::run,(d,e)->{assertNull(e);assertEquals(3,d.numbered);});
+        }
+    }
+    @Test public void focusedReadOverlapsBothSourcesAndTransfersExactlyOnce()throws Exception{
+        JSONObject files=disk(1);
+        MockResponse local=local(files),online=ok(catalog(151));
+        CountDownLatch arrived=new CountDownLatch(2),release=new CountDownLatch(1);
+        BlockingQueue<Runnable> ui=new LinkedBlockingQueue<>();
+        ExecutorService pool=Executors.newFixedThreadPool(2);
+        try(MockWebServer web=new MockWebServer()){
+            web.setDispatcher(new Dispatcher(){
+                @Override public MockResponse dispatch(RecordedRequest req)throws InterruptedException{
+                    arrived.countDown();
+                    if(!release.await(5,TimeUnit.SECONDS))return new MockResponse().setResponseCode(500);
+                    return req.getPath().startsWith("/api/offline?")?local:online;
+                }
+            });
+            Station origin=station(web);
+            Directory member=policy();
+            Library.Season target=new Library.Season(files);
+            SeasonCatalog.Read request=new SeasonCatalog.Read(origin,member,Library.Show.online(target),target,
+                Collections.emptyMap(),ui::add);
+            request.start(pool,(data,error)->fail("the departed shelf must not receive a result"));
+            try{
+                assertTrue("both requests must start before either response",arrived.await(4,TimeUnit.SECONDS));
+                assertTrue(request.matches(origin,member,target));
+                assertFalse(request.matches(station(web),member,target));
+                assertFalse(request.matches(origin,policy(),target));
+                assertFalse(request.matches(origin,member,target.copy()));
+                request.listen((data,error)->{
+                    assertNull(error);
+                    assertEquals(150,data.numbered);
+                    assertEquals(-1,data.index("e4"));
+                    assertFalse(data.partial);
+                });
+            }finally{release.countDown();}
+            Runnable notify=ui.poll(5,TimeUnit.SECONDS);
+            assertNotNull(notify);
+            notify.run();
+            assertFalse(request.matches(origin,member,target));
+            assertTrue(ui.isEmpty());
+            assertEquals(2,web.getRequestCount());
+        }finally{pool.shutdownNow();}
+    }
+    @Test public void cancelledDetailDropsQueuedDeliveryAndNeverStartsUnsubmittedCalls()throws Exception{
+        Queue<Runnable> tasks=new ArrayDeque<>(),ui=new ArrayDeque<>();
+        try(MockWebServer web=new MockWebServer()){
+            Station origin=station(web);
+            Directory member=policy();
+            Library.Season target=new Library.Season(disk(1));
+            SeasonCatalog.Read.Result wrong=(data,error)->fail("cancelled visit");
+            SeasonCatalog.Read first=new SeasonCatalog.Read(origin,member,Library.Show.online(target),target,
+                Collections.emptyMap(),ui::add);
+            first.start(tasks::add,wrong);
+            first.cancel();
+            while(!tasks.isEmpty())tasks.remove().run();
+            assertTrue(ui.isEmpty());
+            assertEquals(0,web.getRequestCount());
+            SeasonCatalog.Read second=new SeasonCatalog.Read(origin,member,Library.Show.online(target),target,
+                Collections.emptyMap(),ui::add);
+            web.enqueue(local(disk(1)));web.enqueue(ok(catalog(2)));
+            second.start(Runnable::run,wrong);
+            target.lastPlayed=6;
+            assertFalse(second.matches(origin,member,target));
+            second.cancel();
+            ui.remove().run();
+            assertTrue(ui.isEmpty());
+        }
+    }
+    @Test public void noPermissionOrIdentityFallbackWhenTheLocalResponseArrivesFirst()throws Exception{
+        try(MockWebServer web=new MockWebServer()){
+            Station origin=station(web);
+            Directory member=policy();
+            Library.Season target=new Library.Season(disk(1));
+            for(MockResponse rejection:Arrays.asList(new MockResponse().setResponseCode(403),
+                    ok(catalog(2).put("season",2)))){
+                web.enqueue(local(disk(1)));web.enqueue(rejection);
+                SeasonCatalog.Read read=new SeasonCatalog.Read(origin,member,Library.Show.online(target),target,
+                    Collections.emptyMap(),Runnable::run);
+                List<Exception> errors=new ArrayList<>();
+                read.start(Runnable::run,(detail,error)->{assertNull(detail);errors.add(error);});
+                assertEquals(1,errors.size());
+                assertTrue(errors.get(0) instanceof IOException);
+            }
+        }
+    }
+
+    @Test public void aSlowSourceCanCompleteInTheBackgroundForLocalEntries()throws Exception{
+        JSONObject files=disk(1),catalog=catalog(2);
+        MockResponse local=local(files);
+        BlockingQueue<Runnable> ui=new LinkedBlockingQueue<>();
+        ExecutorService pool=Executors.newFixedThreadPool(3);
+        try(MockWebServer web=new MockWebServer()){
+            web.setDispatcher(new Dispatcher(){
+                @Override public MockResponse dispatch(RecordedRequest req){
+                    if(req.getPath().startsWith("/api/offline?"))return local;
+                    return ok(catalog).setHeadersDelay(3400,TimeUnit.MILLISECONDS);
+                }
+            });
+            Directory member=policy();
+            Station site=station(web);
+            for(boolean withFiles:new boolean[]{true,false}){
+                Library.Season target=withFiles?new Library.Season(files):new Library.Season(files,true);
+                SeasonCatalog.Read request=new SeasonCatalog.Read(site,member,Library.Show.online(target),target,
+                    Collections.emptyMap(),ui::add);
+                request.start(pool,(data,failure)->{
+                    assertNull(failure);
+                    assertFalse(data.partial);
+                    assertEquals(2,data.numbered);
+                });
+            }
+            for(int i=0;i<2;i++){
+                Runnable ready=ui.poll(8,TimeUnit.SECONDS);
+                assertNotNull(ready);
+                ready.run();
+            }
+            assertEquals(3,web.getRequestCount());
+        }finally{pool.shutdownNow();}
     }
 
     @Test public void localHistoryAndOnlineFavoriteUseTheSameOrderedDirectoryAndStableTickets()throws Exception{
@@ -158,6 +374,18 @@ public class SeasonCatalogTest {
             assertEquals("merged",result.episodes.get(5).id);
             assertFalse(result.episodes.get(5).online);
             assertEquals(-1,result.next(4));
+        }
+    }
+    @Test public void conflictingOnlyEpisodeLeavesNoSelectableIndex()throws Exception{
+        JSONObject files=disk(1),remote=catalog(1);
+        remote.getJSONArray("episodes").getJSONObject(0).put("number",2);
+        Library.Season season=new Library.Season(files);
+        try(MockWebServer web=new MockWebServer()){
+            web.enqueue(local(files));web.enqueue(ok(remote));
+            Library.Detail full=load(station(web),policy(),season,season);
+            assertTrue(full.episodes.isEmpty());
+            assertEquals(-1,full.primary(season));
+            assertEquals(-1,PlayerMenus.playingIndex(full,new Library.Detail(files).episodes.get(0)));
         }
     }
     @Test public void conflictingStableIdsAreNeverRoutedByNumber()throws Exception{

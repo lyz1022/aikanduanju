@@ -63,6 +63,31 @@ public class ViewingTest {
         p.put("limited",false);
         assertFalse(current.sameAs(new Directory(r,false)));
     }
+    @Test public void aSeekWindowObservesTheDeadlineWithoutCountingAsWatchTime()throws Exception {
+        Harness t=new Harness(true);
+        t.response=policy(true,true,15000L,4000L,"");
+        t.watch.running(true);t.run(1000);
+        t.response=policy(true,true,14000L,3000L,"");
+        t.watch.running(false);t.run(300);
+        assertTrue(t.watch.preview(true));
+        t.run(2699);
+        assertNull(t.reason);
+        t.run(1);
+        assertEquals(Viewing.WINDOW,t.reason);
+        assertEquals(2,t.calls.size());
+        assertEquals(1000,t.calls.get(1).getLong("elapsedMs"));
+        assertFalse(t.watch.preview(true));
+        Harness paused=new Harness(true);
+        paused.response=policy(true,true,15000L,4000L,"");
+        paused.watch.running(true);paused.run(0);
+        paused.watch.running(false);paused.run(0);
+        assertTrue(paused.watch.preview(true));
+        assertTrue(paused.watch.preview(false));
+        paused.run(5000);
+        assertNull(paused.reason);
+        assertFalse(paused.watch.preview(true));
+        assertEquals(Viewing.WINDOW,paused.reason);
+    }
     @Test public void cumulativeActualTimeExcludesPauseAndChangesSessionPerEpisode()throws Exception {
         Harness t=new Harness(false);
         t.run(14000);assertTrue(t.calls.isEmpty());

@@ -29,80 +29,174 @@ final class DetailView {
     private int primary;
     private Boolean favorite;
     private boolean saving;
+    private SeasonCatalog.Read reading;
+    private int visitPage;
+    private Library.Detail interim,arrival;
+    private TvPlayer playing;
+    boolean dialogOpen;
     String focusEpisode="";
     boolean startAtFirst, chooseSeason;
     private static final int WARNING=0xffffbf8f;
 
     DetailView(LibraryView host,Library.Show show,Map<String,Library.Show> recent,Runnable leave){
-        this.host=host;this.show=show;this.recent=recent;this.leave=leave;
+        this.host=host;this.show=show;this.recent=recent;this.leave=()->{cancelRead();leave.run();};
         a=host.a;ui=host.ui;
     }
 
+    private void cancelRead(){
+        if(reading!=null)reading.cancel();
+        reading=null;
+        arrival=interim=null;
+    }
+    private boolean owns(Station station){
+        return a.current(visitPage)&&a.station==station&&a.directory==host.account&&a.player==playing;
+    }
     void open(Library.Season target,boolean resume,boolean jump){
-        boolean switching=cursor.data!=null;
-        Runnable back=switching?()->render(false):leave;
-        a.loading("正在加载分集…",back);
+        Library.Season previous=cursor.season;
+        Library.Detail before=cursor.data;
+        int anchor=cursor.selected;
+        cancelRead();
+        dialogOpen=false;
+        long start=android.os.SystemClock.elapsedRealtime();
+        Runnable back=before!=null?()->{
+            // An interrupted season change must return once, even if the old
+            // directory was still waiting for a response when we left it.
+            cursor.enter(previous,before.supplementing?new Library.Detail(previous.copy(),before,null,true):before);
+            cursor.selected=anchor;
+            render(false);
+        }:leave;
         Station station=a.station;
-        int request=a.request();
-        a.io.execute(()->{
-            try{
-                Library.Detail result=SeasonCatalog.load(station,host.account,show,target,host.localSeasons);
-                a.runOnUiThread(()->{
-                    if(!a.current(request)||a.station!=station||a.directory!=host.account)return;
-                    if(result.localRow!=null&&host.account.sync)LocalPins.readSeason(host.all,target,result.localRow);
-                    Library.VisitHistory.restore(target,host.localSeasons,recent);
-                    result.apply(target,station.user.isEmpty());
-                    if(target.online&&!result.partial)host.favorites.rememberTotal(target);
-                    if(!result.related.isEmpty()){
-                        Set<String> ids=new HashSet<>();
-                        for(Library.Season item:show.seasons)ids.add(item.key());
-                        for(Library.Season item:result.related)if(ids.add(item.key())){
-                            item.apply(host.marks.get(item.key()));
-                            Library.VisitHistory.restore(item,host.localSeasons,recent);
-                            show.seasons.add(item);
-                        }
-                        Collections.sort(show.seasons,(l,r)->Integer.compare(l.number,r.number));
-                    }
-                    cursor.enter(target,result);
-                    int next=resume?(startAtFirst?result.primary(target):result.continuation(target)):-1;
-                    int selected=focusEpisode.isEmpty()?-1:result.index(focusEpisode);
-                    focusEpisode="";
-                    if(selected>=0)cursor.selected=selected;
-                    // Resolving a direct play does not put a detail screen on the back stack.
-                    if(next>=0)play(next,true,true);
-                    else{
-                        render(jump||resume);
-                        if(chooseSeason&&show.seasons.size()>1)new DetailDialog(this).seasons();
-                        chooseSeason=false;
-                    }
-                });
-            }catch(Station.Denied expired){
-                a.runOnUiThread(()->{if(a.current(request)&&a.station==station)a.denied(station);});
-            }catch(Exception failure){
-                a.runOnUiThread(()->{
-                    if(!a.current(request)||a.station!=station)return;
-                    String message=switching?"第 "+target.number+" 季加载失败，按返回键查看第 "+cursor.season.number+" 季。"
-                        :"分集加载失败，请检查连接后重试。";
-                    a.error(message,()->open(target,resume,jump),back);
-                });
+        SeasonCatalog.Read pending=host.takeSummary(target);
+        SeasonCatalog.Read read;
+        try{
+            read=pending!=null?pending:new SeasonCatalog.Read(station,host.account,show,target,host.localSeasons,a.main::post);
+        }catch(java.io.IOException failure){
+            failed(station,target,resume,jump,previous,back,failure);
+            return;
+        }
+        reading=read;
+        Runnable cancel=()->{cancelRead();back.run();};
+        root=a.screen(cancel);
+        visitPage=a.request();
+        loading(target,cancel);
+        SeasonCatalog.Read.Result finish=(result,failure)->{
+            if(reading!=read||!owns(station))return;
+            reading=null;
+            if(playing==null&&interim!=null&&cursor.data!=interim)return;
+            if(failure!=null){
+                if(playing!=null&&!playing.uses(target,interim))return;
+                if(failure instanceof Station.Denied){a.denied(station);return;}
+                if(playing!=null&&failure instanceof Station.Limit){
+                    playing.limit(failure.getMessage());return;
+                }
+                if(playing!=null)playing.close(false);
+                playing=null;
+                failed(station,target,resume,jump,previous,back,failure);
+                return;
             }
+            if(interim==null)enter(target,result,resume,jump);
+            else{
+                // Never repeat the initial play command after a background read.
+                arrival=result;
+                if(playing!=null)playing.supplement(target,interim,result);
+                else applySupplement();
+            }
+            if(BuildConfig.DEBUG)android.util.Log.i("AikanCatalog","ready ms="+
+                (android.os.SystemClock.elapsedRealtime()-start)+" local="+read.localMs+" online="+read.onlineMs+
+                " count="+result.numbered+" partial="+result.partial+" joined="+(pending!=null));
+        };
+        if(pending!=null)read.listen(finish);
+        else read.start(a.io,finish);
+        if(!target.online)read.onLocal(local->{
+            if(reading!=read||!owns(station)||a.stopped||chooseSeason)return;
+            if(!focusEpisode.isEmpty()&&local.index(focusEpisode)<0)return;
+            if(resume){
+                Library.Season copy=target.copy();
+                local.apply(copy,station.user.isEmpty());
+                if((startAtFirst?local.primary(copy):local.continuation(copy))<0)return;
+            }
+            interim=local;
+            enter(target,local,resume,jump);
+            if(BuildConfig.DEBUG)android.util.Log.i("AikanCatalog","local interactive ms="+
+                (android.os.SystemClock.elapsedRealtime()-start)+" count="+local.numbered);
         });
+    }
+    // A dialog choice is an index into the grid the user is still looking at.
+    // Let it close and resolve that choice before changing the grid.
+    void applySupplement(){
+        if(arrival==null||playing!=null||dialogOpen||!a.current(visitPage)||a.directory!=host.account)return;
+        Library.Detail result=arrival;
+        arrival=null;
+        if(cursor.data!=interim)return;
+        boolean onCell=grid.hasFocus();
+        SeasonCatalog.carryProgress(interim,result);
+        interim=null;
+        apply(cursor.season,result);
+        render(onCell,true);
+    }
+    private void failed(Station station,Library.Season target,boolean resume,boolean jump,Library.Season previous,Runnable back,Exception failure){
+        dialogOpen=false;
+        if(failure instanceof Station.Denied){a.denied(station);return;}
+        String message=previous!=null&&target!=previous?"第 "+target.number+" 季加载失败，按返回键查看第 "+previous.number+" 季。"
+            :"分集加载失败，请检查连接后重试。";
+        a.error(message,()->open(target,resume,jump),back);
+    }
+    private void apply(Library.Season target,Library.Detail result){
+        if(result.localRow!=null&&host.account.sync)LocalPins.readSeason(host.all,target,result.localRow);
+        Library.VisitHistory.restore(target,host.localSeasons,recent);
+        result.apply(target,a.station.user.isEmpty());
+        if(target.online&&!result.partial)host.favorites.rememberTotal(target);
+        if(!result.related.isEmpty()){
+            Set<String> ids=new HashSet<>();
+            for(Library.Season item:show.seasons)ids.add(item.key());
+            for(Library.Season item:result.related)if(ids.add(item.key())){
+                item.apply(host.marks.get(item.key()));
+                Library.VisitHistory.restore(item,host.localSeasons,recent);
+                show.seasons.add(item);
+            }
+            Collections.sort(show.seasons,(l,r)->Integer.compare(l.number,r.number));
+        }
+        cursor.enter(target,result);
+    }
+    private void enter(Library.Season target,Library.Detail result,boolean resume,boolean jump){
+        apply(target,result);
+        int next=resume?(startAtFirst?result.primary(target):result.continuation(target)):-1;
+        int selected=focusEpisode.isEmpty()?-1:result.index(focusEpisode);
+        focusEpisode="";
+        if(selected>=0)cursor.selected=selected;
+        // Resolving a direct play does not put a detail screen on the back stack.
+        if(next>=0&&a.canAutoStart())play(next,true,true);
+        else{
+            render(jump||resume);
+            if(chooseSeason&&show.seasons.size()>1)new DetailDialog(this).seasons();
+            chooseSeason=false;
+        }
     }
 
     private void play(int index,boolean direct,boolean mainAction){
         cursor.selected=index;
         Station origin=a.station;
         Library.VisitHistory visit=new Library.VisitHistory(show);
-        a.player=new TvPlayer(a,host.localSeasons,show,cursor.season,cursor.data,index,mainAction,(season,data,actual)->{
+        playing=a.player=new TvPlayer(a,host.localSeasons,show,cursor.season,cursor.data,index,mainAction,(season,data,actual)->{
+            playing=null;
             if(a.station!=origin||a.directory!=host.account)return;
             visit.publish(host.localSeasons,recent);
             host.afterPlay();
             if(direct){leave.run();return;}
+            if(data.supplementing&&data!=interim){
+                // A different local season was selected in the player. The
+                // player's pending read has ended with its visit.
+                focusEpisode=data.episodes.get(actual).id;
+                open(season,false,true);
+                return;
+            }
             cursor.enter(season,data);
             cursor.selected=actual;
             render(true);
+            applySupplement();
         },host);
         a.player.open();
+        visitPage=a.request();
     }
 
     private String meta(){
@@ -128,16 +222,28 @@ final class DetailView {
         if(!data.ambiguous.isEmpty())return "部分集号重复，请手动选集";
         int gap=cursor.grid.gap(cursor.selected);
         if(gap>0)return "第 "+gap+" 集暂缺";
-        if(data.missingHistory(s))return "无法续看上次的分集，请重新选集";
+        if(!data.supplementing&&data.missingHistory(s))return "无法续看上次的分集，请重新选集";
         return "";
     }
-    private void render(boolean jump){
-        Library.Season s=cursor.season;
-        Library.Detail data=cursor.data;
-        root=a.screen(leave);
-        int oldFocus=root.getDescendantFocusability();
-        root.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        tools.clear();
+    // Keep the title and artwork anchored while the two data sources resolve.
+    // Pressing OK on a loading screen must never activate the back action.
+    private void loading(Library.Season target,Runnable cancel){
+        banner(target,cancel);
+        ui.label(root,ShelfProgress.season(target),52,124,650,28,16,INK,true);
+        ui.label(root,target.description,52,155,514,28,15,MUTED,false);
+        TextView label=ui.label(root,"正在加载分集…",52,196,305,38,16,MUTED,true);
+        label.setFocusable(true);
+        label.setOnKeyListener((v,k,e)->k==KEYCODE_DPAD_CENTER||k==KEYCODE_ENTER||k==KEYCODE_NUMPAD_ENTER||k==KEYCODE_SPACE);
+        activate(label);
+        ui.label(root,"按返回键取消",52,484,856,28,14,MUTED,false);
+        FrameLayout tiles=ui.put(root,new FrameLayout(a),52,254,856,224);
+        tiles.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        for(int i=0;i<12;i++){
+            View tile=ui.put(tiles,new View(a),i%COLUMNS*144,i/COLUMNS*46,135,37);
+            tile.setBackground(ui.box(i<COLUMNS?0x13ffffff:0x0cffffff,0,5));
+        }
+    }
+    private TextView banner(Library.Season s,Runnable back){
         if(!s.wide.isEmpty()||!s.poster.isEmpty()){
             ImageView art=ui.put(root,new ImageView(a),296,0,664,326);
             a.posters.art(art,a.station,s,true);
@@ -153,11 +259,27 @@ final class DetailView {
         for(String tag:s.tags)if(topics.size()<3)topics.add(tag);
         String subject=topics.isEmpty()?"":"    /    "+android.text.TextUtils.join(" · ",topics);
         TextView crumb=ui.label(root,label+"    /    剧目详情"+subject,52,28,640,26,15,MUTED,false);
-        crumb.setOnClickListener(v->leave.run());
+        crumb.setOnClickListener(v->back.run());
         crumb.setFocusable(false);
         String name=show.titleFor(s);
         TextView title=ui.heroTitle(root,name,51,54,570,68,36);
         if(s.pinnedAt>0)title.setTextColor(PINNED);
+        return title;
+    }
+    private void render(boolean jump){render(jump,false);}
+    private void render(boolean jump,boolean refresh){
+        Library.Season s=cursor.season;
+        Library.Detail data=cursor.data;
+        if(!refresh){
+            root=a.screen(leave);
+            visitPage=a.request();
+        }
+        int oldFocus=root.getDescendantFocusability();
+        root.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if(refresh)root.removeAllViews();
+        tools.clear();
+        TextView title=banner(s,leave);
+        String name=show.titleFor(s);
         ui.label(root,meta(),52,124,650,28,16,INK,true);
         description=data.desc.isEmpty()?s.description:data.desc;
         summary=ui.label(root,"",52,155,514,28,15,MUTED,false);
@@ -189,7 +311,7 @@ final class DetailView {
         if(data.retryable)x=tool(Tool.RETRY,"重试",x,compact?80:96,()->open(s,false,true));
         if(a.station.television&&FavoriteCatalog.supported(host.account,s)){
             tool(Tool.FAVORITE,"请稍候…",x,compact?108:130,this::changeFavorite);
-            readFavorite();
+            if(refresh)updateFavoriteLabel();else readFavorite();
         }
 
         if(!tools.containsKey(active))active=Tool.PRIMARY;
@@ -260,6 +382,10 @@ final class DetailView {
     }
     private void favoriteLabel(){
         saving=false;
+        updateFavoriteLabel();
+    }
+    private void updateFavoriteLabel(){
+        if(saving)return;
         TextView button=tools.get(Tool.FAVORITE);
         button.setText(favorite==null?"重试收藏":favorite?"★  已收藏":"☆  收藏");
         if(button.hasFocus())message(false);

@@ -50,6 +50,7 @@ final class TvPlayer {
     private View currentProgress;
     private TextView settingsHint;
     private PlayerFeedback feedback;
+    private SeekWindow seekWindow;
     private int speedSlot, qualitySlot, aspectSlot, autoSlot, episodesSlot, settingsSlot;
     private int previousQuality,previousVariant;
     private boolean changingQuality, restoringQuality, retryQuality, wasPlaying;
@@ -73,6 +74,9 @@ final class TvPlayer {
     private final Library.Show show;
     private Library.Season season;
     private Library.Detail data;
+    private final Set<SeasonCatalog.Read> seasonReads=new HashSet<>();
+    private SeasonCatalog.Read openingSeason;
+    private final Map<Library.Detail,Library.Detail> supplements=new IdentityHashMap<>();
     // A directory retry can add a remote copy for the currently playing local
     // episode. Keep its active file and progress session until the next start.
     private Library.Episode playingEpisode;
@@ -126,13 +130,74 @@ final class TvPlayer {
     private static long now(){ return SystemClock.elapsedRealtime(); }
     private static void trace(String event){ if(BuildConfig.DEBUG)Log.i("AikanTv",event); }
     private Library.Episode current(){return playingEpisode;}
+    boolean uses(Library.Season target,Library.Detail initial){
+        return !closed&&!locked&&target==season&&initial==data;
+    }
+    void supplement(Library.Season target,Library.Detail initial,Library.Detail result){
+        if(!initial.supplementing||closed||locked)return;
+        if(!uses(target,initial)&&(browseSeason!=target||browseData!=initial||!drawer()))return;
+        supplements.put(initial,result);
+        applySupplement();
+    }
+    // Only change the directory. The active stream, time, progress writer,
+    // viewing session and handoff to a new decoder belong to the actual start.
+    private void applySupplement(){
+        if(supplements.isEmpty()||closed||locked||failed||loadingSeason||exo==null
+                ||a.stopped||a.station!=origin||a.directory!=host.account||a.player!=this
+                ||!firstFrame||changing()||loading||scrub.pending())return;
+        if(pane!=FULL&&pane!=CONTROLS&&pane!=EPISODES&&pane!=END)return;
+        boolean browsing=pane==EPISODES&&browseData!=data;
+        Library.Detail previous=browsing?browseData:data;
+        Library.Detail fresh=supplements.remove(previous);
+        if(fresh==null)return;
+        if(browsing&&fresh.episodes.isEmpty()){
+            // Conflicting IDs can remove every entry in another season.
+            // Keep the current video and return to its valid picker.
+            openPicker();
+            note("本季信息已变化，请重新选择",1800);
+            return;
+        }
+        int matched=PlayerMenus.playingIndex(fresh,current());
+        if(!browsing&&matched<0){
+            // A changed ID/number pair cannot inherit this playback session.
+            close(true);
+            return;
+        }
+        int selected=pane==EPISODES?PlayerMenus.playingIndex(fresh,browseData.episodes.get(pick)):-1;
+        boolean tool=pane==EPISODES&&focus<tools;
+        int offset=pane==CONTROLS?focus-choices.indexOf(playIcon):0;
+        boolean settings=pane==CONTROLS&&focus==settingsSlot;
+        boolean actions=pane==CONTROLS&&focus<episodesSlot;
+        CharSequence endChoice=pane==END&&!choices.isEmpty()?choices.get(focus).getText():null;
+        SeasonCatalog.carryProgress(previous,fresh);
+        fresh.apply(browsing?browseSeason:season,origin.user.isEmpty());
+        if(!browsing){
+            invalidateNext();
+            data=confirmedData=fresh;
+            index=confirmedIndex=matched;
+        }
+        addRelated(fresh);
+        if(pane==EPISODES){
+            enterSeason(browseSeason,fresh);
+            picker(selected>=0?selected:browsing?0:index);
+            if(tool)choose(pickerTool());
+        }else if(pane==CONTROLS){
+            controls(settings);
+            if(actions)choose(choices.indexOf(playIcon)+offset);
+        }else if(pane==END){
+            endPanel(PlayerMenus.Entry.DEFAULT);
+            for(int n=0;n<choices.size();n++)if(choices.get(n).getText().equals(endChoice)){choose(n);break;}
+        }
+        trace("directory updated n="+current().number+" index="+index+" count="+fresh.numbered);
+    }
     private static String positionKey(Library.Season s,Library.Episode ep){return s.key()+"\n"+ep.id;}
     private boolean changing(){return changingQuality||restoringQuality;}
     private void invalidateNext(){if(upcoming!=null){upcoming.cancel();upcoming=null;}}
     private NextEpisode upcoming;
     private volatile NextEpisode transferring;
     private Station resolving;
-    private boolean warmedTicket,manualForward;
+    private final EpisodeSlide turn=new EpisodeSlide();
+    private boolean warmedTicket,stageTurn;
     private long observedAt,lastPosition;
     private void clearTransfer(){
         NextEpisode prior=transferring;
@@ -170,21 +235,8 @@ final class TvPlayer {
         trace("preload started n="+target.number);
     }
     private void finishAnimation(){
-        viewport.animate().cancel();
-        viewport.setTranslationY(0);viewport.setScaleX(1);viewport.setScaleY(1);
-    }
-    private void showTransition(){
-        if(!manualForward)return;
-        manualForward=false;
-        if(pane!=FULL||ui.reducedMotion()||android.os.Build.VERSION.SDK_INT<30||
-            a.getSystemService(android.app.ActivityManager.class).isLowRamDevice()
-            ||!android.animation.ValueAnimator.areAnimatorsEnabled())return;
-        // A small overscan keeps the leading edge filled. No frame capture or second decoder.
-        viewport.setScaleX(1.05f);viewport.setScaleY(1.05f);
-        viewport.setTranslationY(viewport.getHeight()*.024f);
-        viewport.animate().translationY(0).scaleX(1).scaleY(1).setDuration(180)
-            .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
-        trace("manual transition ms=180");
+        stageTurn=false;
+        turn.finish();
     }
     private boolean busy(){return loading||changing()||!firstFrame&&!failed&&!ended();}
     private PlayerMenus.Playback playback(){
@@ -288,10 +340,13 @@ final class TvPlayer {
             @Override public void onRenderedFirstFrame() {
                 if(exo!=engine || closed || locked || firstFrame || loading || failed || pane==REST)return;
                 cancelWait();
+                boolean consumed=transferring!=null&&transferring.consumed();
                 clearTransfer();
                 firstFrame=true;
-                showTransition();
+                turn.reveal(now()-startedAt,pane==FULL&&!a.stopped,consumed);
                 confirmedSeason=season; confirmedData=data; confirmedIndex=index;
+                applySupplement();
+                if(closed||exo!=engine)return;
                 if(engine.isPlaying())running(true);
                 if(locked)return;
                 long elapsed=now()-startedAt;
@@ -315,6 +370,9 @@ final class TvPlayer {
             @Override public void onPlaybackStateChanged(int state) {
                 if(exo!=engine || closed || locked || pane==REST||loading||failed)return;
                 syncPause();
+                // A late end event can race the pause at the start of a scrub.
+                // Leave final positioning to the matching release or cancel.
+                if(state==Player.STATE_ENDED&&scrub.pending())return;
                 if(state==Player.STATE_ENDED&&!firstFrame&&!loading&&!failed){
                     firstFrameTimeout.run();
                     return;
@@ -459,6 +517,8 @@ final class TvPlayer {
     private final Runnable tick=new Runnable(){
         @Override public void run(){
             if(closed||exo==null)return;
+            applySupplement();
+            if(closed||exo==null)return;
             if(exo.isPlaying() && !scrub.pending() && now()-reportedAt>12000)save(false,true);
             if(pane!=FULL)updateTime();
             if(timerValue!=null)updateTimerLabel();
@@ -502,7 +562,7 @@ final class TvPlayer {
     private void begin(Library.Season target,Library.Detail detail,int next,boolean fromStart) {
         if(exo==null || locked || next<0 || next>=detail.episodes.size())return;
         finishAnimation();
-        manualForward=progress!=null&&firstFrame&&!ended()&&pane==CONTROLS&&target==season&&data==detail&&data.next(index)==next;
+        boolean switchEpisode=progress!=null&&firstFrame&&!failed&&(target!=season||next!=index);
         boolean adjacent=target==season&&data==detail&&data.next(index)==next;
         NextEpisode prepared=upcoming;
         upcoming=null;
@@ -547,6 +607,8 @@ final class TvPlayer {
             reason->a.runOnUiThread(()->rejected(reason)));
         Directory.Video warm=transferring==null?null:transferring.ticket();
         if(transferring!=null&&(!transferring.ready()||savedPosition!=0))clearTransfer();
+        // Even a primed response must pass the identity probe in NextEpisode.take.
+        stageTurn=switchEpisode&&EpisodeSlide.supported(a);
         if(nextEpisode&&warm==null&&transferring==null)trace("preload miss");
         if(warm!=null){
             warmedTicket=true;
@@ -624,10 +686,10 @@ final class TvPlayer {
     private void prepare(long offset,boolean play,boolean continuing) {
         if(exo==null)return;
         if(!continuing){
-            invalidateNext();clearTransfer();warmedTicket=false;manualForward=false;
+            invalidateNext();clearTransfer();warmedTicket=false;finishAnimation();
             beginWait();
         }
-        scrub.cancel();
+        closeSeekWindow();scrub.cancel();
         savedPosition=offset;
         firstFrame=false; failed=false;
         active=seeking=false;
@@ -642,6 +704,14 @@ final class TvPlayer {
         MediaItem.Builder item=new MediaItem.Builder().setUri(origin.address()+path);
         if(quality>0 || online() && ticket.options.get(variant).hls)item.setMimeType(MimeTypes.APPLICATION_M3U8);
         exo.setMediaItem(item.build(),Math.max(0,offset));
+        if(stageTurn){
+            stageTurn=false;
+            SurfaceView output=turn.stage(viewport,surface);
+            if(output!=surface){
+                surface=output;
+                exo.setVideoSurfaceView(output);
+            }
+        }
         exo.setPlaybackSpeed(SPEEDS[prefs.speed]);
         exo.prepare();
         exo.setPlayWhenReady(play);
@@ -651,7 +721,7 @@ final class TvPlayer {
     private int direction(){return videoAspect>0&&videoAspect<1?1:0;}
     private float zoom(){Float z=prefs.zoom.get(show.key);return z==null?1f:z;}
     private boolean drawer(){return pane==SETTINGS||pane==SPEED||pane==QUALITY||pane==ASPECT||pane==EPISODES||pane==SEASONS||pane==RANGE||pane==SIMILAR||pane==TIMER;}
-    private boolean hasEpisodes(){return show.seasons.size()>1||data.episodes.size()>1||data.retryable;}
+    private boolean hasEpisodes(){return show.seasons.size()>1||data.episodes.size()>1||data.partial;}
     private int previous(){return index>0&&data.next(index-1)==index?index-1:-1;}
     private String barrier(boolean finished){
         if(data.partial&&data.next(index)<0)return finished?"本集已播完":"";
@@ -693,6 +763,11 @@ final class TvPlayer {
         }
     }
     private void reset(int target){
+        cancelOpeningSeason();
+        if(target!=FULL){
+            finishAnimation();
+            if(scrub.pending()){closeSeekWindow();scrub.cancel();}
+        }
         PlayerMenus.Area previous=area();
         pane=target;
         feedback.clear();
@@ -928,12 +1003,12 @@ final class TvPlayer {
             return;
         }
         scrub.cancel();
-        feedback.removeCallbacks(movePointer);
+        closeSeekWindow();
         exo.pause();
         if(locked||closed||exo==null)return;
         cancelWait();
         clearTransfer();
-        warmedTicket=manualForward=false;
+        warmedTicket=false;
         finishAnimation();
         if(!firstFrame||loading||changing()){
             // Invalidate any in-flight source. Resolve again on explicit resume.
@@ -1179,6 +1254,48 @@ final class TvPlayer {
         }
         hint("确定查看分集，返回取消");choose(n-group);
     }
+    private void cancelOpeningSeason(){
+        if(openingSeason==null)return;
+        openingSeason.cancel();
+        seasonReads.remove(openingSeason);
+        openingSeason=null;
+    }
+    // A season picked inside the player uses the same two deliveries as a
+    // detail visit. Only the first delivery may navigate or start a video.
+    private void readSeason(Library.Season target,boolean allowLocal,SeasonCatalog.Read.Result first){
+        cancelOpeningSeason();
+        int request=++requestSeason,screen=a.request();
+        SeasonCatalog.Read read;
+        try{
+            read=new SeasonCatalog.Read(origin,host.account,show,target,localSeasons,a.main::post);
+        }catch(java.io.IOException error){first.ready(null,error);return;}
+        openingSeason=read;
+        seasonReads.add(read);
+        class Delivery implements SeasonCatalog.Read.Result {
+            Library.Detail initial;
+            @Override public void ready(Library.Detail result,Exception failure){
+                if(result==null||!result.supplementing)seasonReads.remove(read);
+                if(closed||locked||!a.current(screen)||a.station!=origin||a.directory!=host.account)return;
+                if(openingSeason==read)openingSeason=null;
+                if(initial==null&&(requestSeason!=request||exo==null)){read.cancel();seasonReads.remove(read);return;}
+                if(initial!=null&&data!=initial&&(browseData!=initial||!drawer()))return;
+                if(failure instanceof Station.Denied){a.denied(origin);return;}
+                if(failure instanceof Station.Limit){limit(failure.getMessage());return;}
+                if(initial==null){
+                    if(result!=null&&result.supplementing)initial=result;
+                    first.ready(result,failure);
+                }else if(failure==null)supplement(target,initial,result);
+                else if(data==initial||browseData==initial&&drawer()){
+                    // Never use a conflicting platform identity as a new playback source.
+                    if(data==initial)close(true);
+                    else {openPicker();note("本季信息已变化，请重新选择",1800);}
+                }
+            }
+        }
+        Delivery delivery=new Delivery();
+        if(allowLocal&&!target.online)read.onLocal(local->delivery.ready(local,null));
+        read.start(a.io,delivery);
+    }
     private void browse(Library.Season s){browse(s,false);}
     private void browse(Library.Season s,boolean retry){
         if(s==browseSeason&&!retry){picker(pick);return;}
@@ -1186,35 +1303,22 @@ final class TvPlayer {
         String anchor=browseData.episodes.get(pick).id;
         menus.remember(EpisodePages.scope(browseSeason),anchor);
         if(s==season&&!retry){showSeason(s,data);return;}
-        int request=++requestSeason;
-        Directory dir=a.directory;
         note(retry?"正在重新加载分集":"正在加载第 "+s.number+" 季",1200);
-        a.io.execute(()->{
-            try{
-                Library.Detail detail=SeasonCatalog.load(origin,dir,show,s,localSeasons);
-                a.runOnUiThread(()->{
-                    if(closed||locked||requestSeason!=request||exo==null||origin!=a.station||dir!=a.directory)return;
-                    if(detail.episodes.isEmpty()){note("本季暂无可播放分集",1600);return;}
-                    if(retry&&detail.retryable){note("分集暂时无法加载，请稍后重试",1900);return;}
-                    if(s==season){
-                        int matched=PlayerMenus.playingIndex(detail,current());
-                        if(matched<0){note("当前集已变更，请返回重新选集",1900);return;}
-                        index=confirmedIndex=matched;
-                        data=confirmedData=detail;
-                    }
-                    detail.apply(s,origin.user.isEmpty());
-                    addRelated(detail);
-                    if(retry)menus.remember(EpisodePages.scope(s),anchor);
-                    hideNote();showSeason(s,detail);
-                });
-            }catch(Exception problem){
-                a.runOnUiThread(()->{
-                    if(closed||locked||requestSeason!=request||exo==null||origin!=a.station||dir!=a.directory)return;
-                    if(problem instanceof Station.Denied)a.denied(origin);
-                    else if(problem instanceof Station.Limit)limit(problem.getMessage());
-                    else note("本季加载失败，按确定重试",2100);
-                });
+        readSeason(s,!retry,(detail,problem)->{
+            if(problem!=null){note("本季加载失败，按确定重试",2100);return;}
+            if(detail.episodes.isEmpty()){note("本季暂无可播放分集",1600);return;}
+            if(retry&&detail.retryable){note("分集暂时无法加载，请稍后重试",1900);return;}
+            if(s==season){
+                int matched=PlayerMenus.playingIndex(detail,current());
+                if(matched<0){note("当前集已变更，请返回重新选集",1900);return;}
+                SeasonCatalog.carryProgress(data,detail);
+                index=confirmedIndex=matched;
+                data=confirmedData=detail;
             }
+            detail.apply(s,origin.user.isEmpty());
+            addRelated(detail);
+            if(retry)menus.remember(EpisodePages.scope(s),anchor);
+            hideNote();showSeason(s,detail);
         });
     }
     private void showSeason(Library.Season s,Library.Detail detail){
@@ -1323,38 +1427,21 @@ final class TvPlayer {
     // dismissed end card or replace the episode that actually reached first frame.
     private void loadEndSeason(Library.Season target,boolean replay){
         if(loadingSeason||pane!=END||closed||locked||a.station!=origin||a.directory!=host.account)return;
-        int request=++requestSeason,screen=a.request();
         loadingSeason=true;
         note("正在加载第 "+target.number+" 季",0);
-        a.io.execute(()->{
-            try{
-                Library.Detail detail=SeasonCatalog.load(origin,host.account,show,target,localSeasons);
-                a.runOnUiThread(()->{
-                    if(!endRequest(request,screen))return;
-                    loadingSeason=false;hideNote();
-                    if(detail.episodes.isEmpty()){note("本季暂无可播放分集",1800);return;}
-                    host.restoreSeason(target);
-                    detail.apply(target,origin.user.isEmpty());
-                    addRelated(detail);
-                    int selected=replay?detail.orderPending||!detail.ambiguous.isEmpty()||
-                        detail.episodes.get(0).number!=1?-1:0:detail.primary(target);
-                    if(selected<0)openPicker(target,detail,Math.max(0,detail.saved(target)));
-                    else begin(target,detail,selected,replay||detail.fromStart(target,selected));
-                });
-            }catch(Exception failure){
-                a.runOnUiThread(()->{
-                    if(!endRequest(request,screen))return;
-                    loadingSeason=false;hideNote();
-                    if(failure instanceof Station.Denied)a.denied(origin);
-                    else if(failure instanceof Station.Limit)limit(failure.getMessage());
-                    else note("本季加载失败，按确定重试",2000);
-                });
-            }
+        readSeason(target,true,(detail,failure)->{
+            if(!loadingSeason||pane!=END)return;
+            loadingSeason=false;hideNote();
+            if(failure!=null){note("本季加载失败，按确定重试",2000);return;}
+            if(detail.episodes.isEmpty()){note("本季暂无可播放分集",1800);return;}
+            host.restoreSeason(target);
+            detail.apply(target,origin.user.isEmpty());
+            addRelated(detail);
+            int selected=replay?detail.orderPending||!detail.ambiguous.isEmpty()||
+                detail.episodes.get(0).number!=1?-1:0:detail.primary(target);
+            if(selected<0)openPicker(target,detail,Math.max(0,detail.saved(target)));
+            else begin(target,detail,selected,replay||detail.fromStart(target,selected));
         });
-    }
-    private boolean endRequest(int request,int screen){
-        return !closed&&!locked&&loadingSeason&&requestSeason==request&&exo!=null&&pane==END
-            &&a.current(screen)&&a.station==origin&&a.directory==host.account;
     }
     private void similar(List<Library.Show> items){
         reset(SIMILAR);header("看看同类");
@@ -1382,7 +1469,7 @@ final class TvPlayer {
         if(reason!=null)limit(reason);
         else a.denied(origin);
     }
-    private void limit(String reason){
+    void limit(String reason){
         if(closed||locked||a.station!=origin)return;
         locked=failed=true;
         autoplay=loading=playingBeforeStop=false;
@@ -1397,8 +1484,8 @@ final class TvPlayer {
         choose(0);
     }
     private void failure(){
-        scrub.cancel();
-        cancelWait();invalidateNext();clearTransfer();warmedTicket=manualForward=false;
+        closeSeekWindow();scrub.cancel();
+        cancelWait();invalidateNext();clearTransfer();warmedTicket=false;
         hideNote();
         reset(ERROR);
         boolean alternative=(!current().online||ticket!=null)&&hasQuality();
@@ -1432,19 +1519,41 @@ final class TvPlayer {
     }
 
 
+    private void closeSeekWindow(){
+        a.main.removeCallbacks(preparePreview);
+        feedback.removeCallbacks(movePointer);
+        if(seekWindow!=null){seekWindow.close();seekWindow=null;}
+        if(viewing!=null)viewing.preview(false);
+    }
+    private final Runnable preparePreview=this::preparePreview;
+    boolean ownsPreview(Surface video,MediaItem item){
+        return scrub.pending()&&firstFrame&&pane==FULL&&exo!=null&&!locked&&!closed&&!failed
+            &&surface.getHolder().getSurface()==video&&item.equals(exo.getCurrentMediaItem());
+    }
+    private void preparePreview(){
+        if(seekWindow!=null||!scrub.pending()||pane!=FULL||closed||locked||failed||exo==null
+                ||a.stopped||!a.hasWindowFocus()||a.station!=origin||a.directory!=host.account)return;
+        if(viewing!=null&&!viewing.preview(true))return;
+        seekWindow=new SeekWindow(a,origin,exo.getCurrentMediaItem(),feedback,videoAspect,this::rejected);
+        if(!season.mature&&!seeking)seekWindow.prepare(surface.getHolder().getSurface());
+    }
     private final Runnable movePointer=new Runnable(){
         @Override public void run(){
             if(!scrub.pending()||pane!=FULL||a.stopped||closed||locked||exo==null)return;
             long target=scrub.preview(SystemClock.uptimeMillis());
             feedback.preview(scrub.origin,target,scrub.duration,scrub.direction);
+            if(seekWindow==null)preparePreview();
+            if(seekWindow!=null)seekWindow.move(target,scrub.duration);
             if(scrub.direction>0?target<scrub.duration-100:target>0)feedback.postOnAnimation(this);
         }
     };
     void cancelSeek(){
         if(!scrub.pending())return;
         boolean resume=scrub.resume;
-        feedback.removeCallbacks(movePointer);
+        closeSeekWindow();
         scrub.cancel();feedback.clear();hideNote();
+        if(exo!=null&&!closed&&!locked&&exo.getPlaybackState()==Player.STATE_ENDED)
+            exo.seekTo(Math.min(scrub.origin,scrub.duration-100));
         if(resume&&exo!=null&&!closed&&!locked&&!a.stopped&&!sleep.due(now()))exo.play();
         syncPause();
     }
@@ -1532,13 +1641,14 @@ final class TvPlayer {
                 hideNote();feedback.clear();
                 exo.pause();
                 if(locked||exo==null)return true;
-                long wait=Math.max(0,e.getEventTime()+PlayerSeek.HOLD_MS-SystemClock.uptimeMillis());
-                feedback.postOnAnimationDelayed(movePointer,wait);
+                long pressClock=SystemClock.uptimeMillis();
+                a.main.postDelayed(preparePreview,scrub.prepareDelay(pressClock));
+                feedback.postOnAnimationDelayed(movePointer,scrub.holdDelay(pressClock));
             }else if(scrub.pending()&&scrub.direction==(left?-1:1)){
-                feedback.removeCallbacks(movePointer);
+                closeSeekWindow();
                 long target=scrub.release(e.getEventTime());
                 feedback.clear();
-                if(target!=scrub.origin){
+                if(target!=scrub.origin||exo.getPlaybackState()==Player.STATE_ENDED){
                     seeking=true;
                     exo.seekTo(target);
                     if(locked||exo==null||closed||failed)return true;
@@ -1605,7 +1715,7 @@ final class TvPlayer {
         if(locked){close(true);return;}
         if(exo==null)return;
         if(scrub.pending()){cancelSeek();return;}
-        if(loadingSeason){requestSeason++;loadingSeason=false;hideNote();return;}
+        if(loadingSeason){cancelOpeningSeason();requestSeason++;loadingSeason=false;hideNote();return;}
         if(changingQuality){restoreQuality();return;}
         if(pane==FULL||pane==ERROR||pane==END||pane==REST||restoringQuality){close(true);return;}
         if(failed){closeDrawer();return;}
@@ -1617,12 +1727,13 @@ final class TvPlayer {
     }
 
     private void release() {
+        cancelOpeningSeason();
         cancelWait();invalidateNext();clearTransfer();finishAnimation();
-        warmedTicket=manualForward=false;
+        warmedTicket=false;
         loadId++;requestSeason++;changingQuality=restoringQuality=retryQuality=false;
         loadingSeason=false;
         a.main.removeCallbacks(sleepAlarm);
-        feedback.removeCallbacks(movePointer);
+        closeSeekWindow();
         feedback.clear();
         a.main.removeCallbacks(firstFrameTimeout);
         a.main.removeCallbacks(slow);
@@ -1668,6 +1779,8 @@ final class TvPlayer {
     void close(boolean navigate) {
         if(closed)return;
         closed=true;
+        for(SeasonCatalog.Read read:seasonReads)read.cancel();
+        seasonReads.clear();supplements.clear();
         sleep.clear();
         if(viewing!=null)viewing.close();
         release();

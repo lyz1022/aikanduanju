@@ -10,7 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createCatalog} from '../catalog.mjs';
 import {createSourceHealth} from '../source-health.mjs';
 import {SourceRuntime,validateMeta} from '../sources/runtime.mjs';
-import {OfficialRouteRuntime,officialSites,verifyManifest} from '../sources/official-routes.mjs';
+import {OfficialRouteRuntime,officialSites} from '../sources/official-routes.mjs';
 import {createHuangjuRuntime} from '../sources/huangju.mjs';
 import {createHuolongRuntime} from '../sources/huolong.mjs';
 
@@ -185,41 +185,44 @@ for(const id of ['huangguo','huangtao'])test('R05 '+id+' 首片到达并验证�
   const blocked=t.mock.method(Socket.prototype,'connect',()=>assert.fail('不能建立真实连接'));
   t.after(()=>{rt.dispose();sourceHealth.close();assert.equal(blocked.mock.calls.length,0);});
   const primary=officialSites[id],alternate='https://test.exampletest.cc';
-  const theList=t.mock.method(SourceRuntime.prototype,'call',async method=>{
-    assert.equal(method,'officialRoutes');return [alternate];
+  const outcomes=['invalid-manifest','wrong-range','short','valid'];
+  const samples=[];
+  const theList=t.mock.method(SourceRuntime.prototype,'call',async (method,[site,action,args]=[])=>{
+    if(method==='officialRoutes')return [alternate];
+    assert.equal(method,'via');
+    if(site===primary)throw Object.assign(new Error(),{code:'TIMEOUT'});
+    assert.equal(site,alternate);
+    if(action==='probeList')return outcomes.map((_,i)=>({id:String(i+1)}));
+    assert.equal(action,'probe');
+    samples.push(args[0].id);
+    return {url:site+'/index.m3u8'};
   });
-  let state='invalid-manifest';
   const arrived=Promise.withResolvers(),release=Promise.withResolvers();
   const checks=[];
-  rt.probe=async site=>{
-    if(site===primary)return false;
-    assert.equal(site,alternate);
-    return verifyManifest(site+'/index.m3u8',site,rt.abort.signal,async (url,opts)=>{
-      assert.equal(opts.allowPrivate,false);
-      assert.equal(opts.redirect,'manual');
-      const playlist=url.endsWith('/index.m3u8');
-      checks.push([state,playlist?'index':'segment']);
-      let body,status=200,headers={};
-      if(playlist)body=state==='invalid-manifest'?'<html>failed</html>':'#EXTM3U\n#EXTINF:4,\nfirst.ts';
-      else {
-        assert.equal(opts.headers.range,'bytes=0-1023');
-        status=state==='wrong-range'?200:206;
-        headers={'content-range':'bytes 0-1023/4096'};
-        body=Buffer.alloc(state==='short'?512:1024,71);
-        if(state==='valid'){arrived.resolve();await release.promise;}
-      }
-      const res=new Response(body,{status,headers});
-      return {url,status,headers:res.headers,body:res.body,discard(){res.body.cancel();}};
-    });
+  rt.probeRequest=async (url,opts)=>{
+    const state=outcomes[Number(samples.at(-1))-1];
+    assert.equal(opts.allowPrivate,false);
+    assert.equal(opts.redirect,'manual');
+    const playlist=url.endsWith('/index.m3u8');
+    checks.push([state,playlist?'index':'segment']);
+    let body,status=200,headers={};
+    if(playlist)body=state==='invalid-manifest'?'<html>failed</html>':'#EXTM3U\n#EXTINF:4,\nfirst.ts';
+    else {
+      assert.equal(opts.headers.range,'bytes=0-1023');
+      status=state==='wrong-range'?200:206;
+      headers={'content-range':'bytes 0-1023/4096'};
+      body=Buffer.alloc(state==='short'?512:1024,71);
+      if(state==='valid'){arrived.resolve();await release.promise;}
+    }
+    const res=new Response(body,{status,headers});
+    return {url,status,headers:res.headers,body:res.body,discard(){res.body.cancel();}};
   };
-  for(const stage of ['invalid-manifest','wrong-range','short']){
-    state=stage;rt.nextCheck=0;
-    assert.equal(await rt.checkRoutes(),false);
-    assert.equal(rt.site,primary);
-    assert.equal(sourceHealth.snapshot(id).route,null);
-  }
+  assert.equal(await rt.checkRoutes(),false);
+  assert.deepEqual(samples,['1','2','3']);
+  assert.equal(rt.site,primary);
+  assert.equal(sourceHealth.snapshot(id).route,null);
   assert.equal(sourceHealth.blocked(id,0),true);
-  state='valid';rt.nextCheck=0;
+  rt.nextCheck=0;
   const check=rt.checkRoutes();
   assert.equal(check,rt.checkRoutes(),'并发检测应共享同一次验证');
   await arrived.promise;
@@ -233,7 +236,8 @@ for(const id of ['huangguo','huangtao'])test('R05 '+id+' 首片到达并验证�
   assert.equal(health.route,'已验证备用线路');
   assert.equal(sourceHealth.blocked(id,0),false);
   assert.deepEqual(sourceHealth.events().map(event=>event.type),['source.down','source.recovered']);
-  assert.equal(theList.mock.calls.length,4);
+  assert.deepEqual(samples,['1','2','3','4']);
+  assert.equal(theList.mock.calls.filter(c=>c.arguments[0]==='officialRoutes').length,2);
   assert.equal(checks.length,7);
   t.diagnostic(JSON.stringify({id,checks,heldUntilVerified:true,after:health.route,externalRequests:blocked.mock.calls.length}));
 });

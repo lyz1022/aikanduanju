@@ -20,7 +20,9 @@ final class PlayerFeedback extends View {
     private final Runnable dismiss=()->{
         if(paused)mark();else clear();
     };
-    private String heading,timing;
+    private String heading,timing,seekDelta;
+    private boolean frameVisible;
+    void frameVisible(boolean visible){frameVisible=visible;invalidate();}
     private Mode mode;
     private float start,progress;
     private long previewTenth=-1;
@@ -58,7 +60,8 @@ final class PlayerFeedback extends View {
         previewTenth=target/100;
         String action=direction<0?"快退  −":"快进  ＋";
         long delta=Math.abs(target-origin);
-        show(Mode.SEEK,stamp(target)+"."+(target/100%10)+"     "+action+stamp(delta)+"."+(delta/100%10),
+        seekDelta=action+seekStamp(delta);
+        show(Mode.SEEK,seekStamp(target)+"     "+seekDelta,
             "原位置  "+stamp(origin)+"  /  "+stamp(duration),origin,target,duration);
     }
     void position(long target,long duration){
@@ -68,6 +71,9 @@ final class PlayerFeedback extends View {
     static String stamp(long ms){
         long seconds=Math.max(0,ms)/1000;
         return String.format(java.util.Locale.ROOT,"%02d:%02d",seconds/60,seconds%60);
+    }
+    static String seekStamp(long ms){
+        return stamp(ms)+"."+(Math.max(0,ms)/100%10);
     }
     private void show(Mode next,String title,String time,long origin,long position,long duration){
         removeCallbacks(dismiss);
@@ -105,7 +111,7 @@ final class PlayerFeedback extends View {
             c.drawRoundRect(63,478,68,496,1,1,ink);
             label(c,heading,79,495,19,true,false);
         }else{
-            label(c,heading,54,495,20,true,false);
+            label(c,mode==Mode.SEEK&&frameVisible?seekDelta:heading,54,495,20,true,false);
             if(mode==Mode.SEEK)label(c,"松开跳转  ·  返回取消",380,494,14,false,false);
         }
         label(c,timing,906,494,16,false,true);

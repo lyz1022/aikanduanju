@@ -43,10 +43,13 @@ final class Station {
     String address() { String value = origin.toString(); return value.substring(0,value.length()-1); }
     // Optional metadata reads have their own deadline and cancellation scope.
     // Never cancel the active player's requests when the user moves the focus.
-    Station summary(int timeoutMs){return new Station(this,timeoutMs,false);}
-    Station browse(int timeoutMs){return new Station(this,timeoutMs,true);}
+    Station summary(int timeoutMs){return new Station(this,timeoutMs,false,false);}
+    Station browse(int timeoutMs){return new Station(this,timeoutMs,true,false);}
+    // The online catalogue is supplementary only when this member already has a
+    // matching local season. Never shorten the sole source's normal read timeout.
+    Station catalogue(boolean supplement){return new Station(this,0,false,supplement);}
     void cancel(){http.dispatcher().cancelAll();}
-    private Station(Station parent,int timeoutMs,boolean browse){
+    private Station(Station parent,int timeoutMs,boolean browse,boolean supplement){
         origin=parent.origin;site=parent.site;user=parent.user;television=parent.television;
         http=parent.http.newBuilder().dispatcher(new Dispatcher()).callTimeout(timeoutMs,TimeUnit.MILLISECONDS)
             .addInterceptor(chain->{
@@ -59,6 +62,8 @@ final class Station {
                     ("/api/tv/detail".equals(path)
                     ||"/api/offline".equals(path)&&"season".equals(req.url().queryParameter("view")));
                 if(!"GET".equals(req.method())||!allowed)throw new IOException("请返回后重试");
+                if(supplement&&"/api/tv/detail".equals(path))
+                    return chain.withReadTimeout(3000,TimeUnit.MILLISECONDS).proceed(req);
                 return chain.proceed(req);
             }).build();
     }
@@ -148,7 +153,9 @@ final class Station {
         if(Viewing.PATH.equals(path))call.timeout().timeout(3500,TimeUnit.MILLISECONDS);
         try (Response response = call.execute()) {
             if(response.code()==403 && response.body()!=null){
-                String message=limitMessage(response.peekBody(4097).bytes());
+                String message;
+                try{message=limitMessage(response.peekBody(4097).bytes());}
+                catch(IOException unavailable){throw new Denied(403);}
                 if(message!=null)throw new Limit(message);
             }
             if (response.code() == 401 || response.code() == 403) throw new Denied(response.code());
@@ -157,6 +164,16 @@ final class Station {
                 long delay=60;
                 try{delay=Long.parseLong(response.header("Retry-After","60"));}catch(NumberFormatException ignored){}
                 throw new Directory.Throttled(delay);
+            }
+            if(response.code()==503&&television&&"/api/tv/detail".equals(request.url().encodedPath())
+                    &&response.body()!=null){
+                // tv-http checks the actor again after retrieving a directory.
+                // An ownership/revision change is not an upstream outage.
+                byte[] bytes=response.peekBody(4097).bytes();
+                if(bytes.length<=4096)try{
+                    JSONObject info=new JSONObject(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
+                    if("BUSY".equals(info.optString("code")))throw new Denied(503);
+                }catch(JSONException other){ /* Ordinary 503 without a TV error envelope. */ }
             }
             if (response.code()>=500)throw new Unavailable();
             if (!response.isSuccessful() || response.body() == null) throw new IOException("服务暂不可用");

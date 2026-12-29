@@ -103,13 +103,14 @@ test("A10.1 · 红果首块原验证通过才报告取流恢复，监控复用�
       return Buffer.from("0000ftypisom0000");
     },
   })};
-  const catalog={home:async()=>({items:[{id:"1"}]}),detail:async()=>({episodes:[{id:"2"}]})};
+  const catalog={home:async()=>({items:[{id:"1"},{id:"2"},{id:"3"}]}),
+    detail:async(_,id)=>({episodes:[{id:id+"01"}]})};
   const monitor=createMonitor({provider,catalog,sourceHealth:sources.health,log:{error(){}}});
   t.after(()=>monitor.stop());
   monitor.start({initialDelayMs:60_000});
   const read=()=>sources.health.snapshot("hongguo");
   assert.ok(read().nextCheckAt>Date.now());
-  for(let i=0;i<3;i++) await Promise.all([monitor.checkNow(),monitor.checkNow()]);
+  await Promise.all([monitor.checkNow(),monitor.checkNow()]);
   assert.equal(runs,3);
   assert.equal(read().stages.stream.samples,3);
   assert.equal(read().route,null);
@@ -131,7 +132,11 @@ for(const source of ["huangtao","huangguo"]) test("R05 · "+source+" 复用原�
   rt.site="https://abc.examplefoo.cc";
   // 先保留未验证状态，再走原 inspect 中优先回测内置主站的路径，不读外部公告。
   const original=rt.inspect;
-  rt.inspect=async()=>false;
+  rt.inspect=async round=>{
+    round.listed=true;
+    round.failures=new Set(["1","2","3"]);
+    return false;
+  };
   rt.startChecks();
   assert.ok(read().nextCheckAt>Date.now());
   for(let i=0;i<3;i++) { rt.nextCheck=0; await rt.checkRoutes(); }
@@ -192,14 +197,36 @@ test("A10.1 · 管理摘要不重复发布旧更新错误中的私有参数，�
   assert.ok(list.find(s=>s.id==="qimao").lastError);
   assert.doesNotMatch(JSON.stringify(list),/SECRET|private/);
   const provider={
-    home:async()=>({items:[{id:"12",title:"示例"}]}),
-    detail:async()=>({episodes:[{id:"13"}]}),
+    home:async()=>({items:["12","13","14"].map(id=>({id,title:"示例"+id}))}),
+    detail:async id=>({episodes:[{id:id+"01"}]}),
     stream:async()=>{throw timeout;},
   };
   const report=await createCatalog({provider,sources}).health("hongguo",{deep:true});
   assert.equal(report.playback.ok,false);
   assert.doesNotMatch(JSON.stringify(report),/SECRET|private/);
   assert.equal(sources.health.snapshot("hongguo").stages.stream.lastFailure,"请求超时");
+});
+
+test("红果手动深检遇到坏样本继续换剧，重复测单片不足以触发来源异常",async t=>{
+  const sources=await fixture(t), calls=[];
+  let ids=["11"];
+  const provider={
+    home:async()=>({items:ids.map(id=>({id,title:"样本"+id}))}),
+    detail:async id=>({id,episodes:[{id:id+"01"}]}),
+    stream:async vid=>{
+      calls.push(vid);
+      if(vid==="1101")throw timeout;
+      return {channel:"official",total:42,chunk:async()=>Buffer.from("0000ftypisom0000")};
+    },
+  };
+  const catalog=createCatalog({provider,sources});
+  for(let i=0;i<3;i++)assert.equal((await catalog.health("hongguo",{deep:true})).playback.ok,false);
+  assert.deepEqual(sources.health.events(),[]);
+  ids=["11","12","13"];
+  const fresh=createCatalog({provider,sources});
+  assert.equal((await fresh.health("hongguo",{deep:true})).playback.ok,true);
+  assert.deepEqual(calls.slice(3),["1101","1201"]);
+  assert.deepEqual(sources.health.events(),[]);
 });
 
 test('A10 未配置站点口令的只读站点允许普通来源列表，拒绝查看管理统计、执行自检和访问时间线',async t=>{

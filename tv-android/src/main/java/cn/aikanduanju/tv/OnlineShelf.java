@@ -467,6 +467,7 @@ final class OnlineShelf {
     }
     private TextView pill(String key,String title,int x,int y,int w,int h,boolean selected,Runnable click,Arrow arrow){
         TextView b=ui.button(body,title,x,y,w,h,false,click);
+        RemoteSounds.menuItem(b);
         b.setSelected(selected);
         View.OnFocusChangeListener style=(v,f)->ui.pill(b,f,selected,INK,h/2);
         b.setOnFocusChangeListener(style);style.onFocusChange(b,false);
@@ -640,6 +641,7 @@ final class OnlineShelf {
         box.setOnFocusChangeListener((v,f)->{
             ui.focusCard(box,f);
             if(f&&select!=null)select.run();
+            host.prefetch(v,show,f);
         });
         wire(box,key,()->open(key,show),arrow);
     }
@@ -664,6 +666,7 @@ final class OnlineShelf {
             num.setTextColor(f?0xffab3625:col);title.setTextColor(f?BG:INK);
             if(genre!=null)genre.setTextColor(f?0xff454753:MUTED);
             if(f)select.run();
+            host.prefetch(v,show,f);
         });
         wire(box,id,()->open(id,show),arrow);
     }
@@ -726,6 +729,7 @@ final class OnlineShelf {
         visual.setOnFocusChangeListener((v,f)->{
             ui.outline(visual,f,11);
             if(f){feed().cursor=0;feature(0);}
+            host.prefetch(v,(Library.Show)v.getTag(),f);
         });
         wire(visual,"hero",()->host.openRecommendation((Library.Show)visual.getTag()),k->edges(k,"side",size==0?null:"p0","t0",down));
         if(chart){

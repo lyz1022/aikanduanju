@@ -20,7 +20,7 @@ function check(ok, message, code = "INVALID_RESPONSE") {
 const meta = {
   id: "huangtao",
   name: "黄桃短剧（原黄豆 · 18+）",
-  version: "1.3.1",
+  version: "1.3.2",
   type: "video",
   features: ["search", "categories"]
 };
@@ -261,15 +261,22 @@ function adapter(SITE, probing = false) {
         vod_play_url: numbers.map(n => "第" + n + "集$" + id + ":" + n).join("#")
       }] };
     },
-    async probe() {
+    async probeList() {
       const page = await listing("/ai-duanju/");
-      for (const item of page.list.slice(0, 3)) {
+      return page.list.map(item => ({ id: item.vod_id, title: item.vod_name }));
+    },
+    async probe(selected) {
+      const choices = selected ? [selected] : (await this.probeList()).slice(0, 3);
+      for (const { id: book, title } of choices) {
+        let requested = false;
         try {
-          const { name, numbers } = await series(item.vod_id);
+          const { name, numbers } = await series(book);
           if (!numbers.length) continue;
-          check(name === item.vod_name, "目录与详情剧名不符");
-          return await publicStream(item.vod_id, numbers[0]);
+          check(name === title, "目录与详情剧名不符");
+          requested = true;
+          return await publicStream(book, numbers[0]);
         } catch (error) {
+          if (selected && requested) return { streamError: error.code || "UPSTREAM" };
           if (error.code !== "NOT_FOUND") throw error;
         }
       }
@@ -293,7 +300,7 @@ function adapter(SITE, probing = false) {
 
 var spider = adapter(DEFAULT_SITE);
 spider.via = function (site, method, args) {
-  return adapter(site, method === "probe")[method](...args);
+  return adapter(site, method === "probe" || method === "probeList")[method](...args);
 };
 
 // 主站和永久发布页分开请求。即使主站 DNS 或固定映射失效，也能从另一个域名取得候选。

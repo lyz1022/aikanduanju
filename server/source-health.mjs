@@ -20,7 +20,18 @@ const routes = new Map([["official","官方高清"], ["web","官网兼容"], ["a
 const minute = () => Math.floor(Date.now() / 60000);
 const diskErrors = new Set(["EACCES","EDQUOT","EIO","ENOSPC","EPERM","EROFS"]);
 const timeouts = new Set(["TIMEOUT","ETIMEDOUT","ECONNABORTED","UND_ERR_CONNECT_TIMEOUT","UND_ERR_HEADERS_TIMEOUT"]);
-const networkErrors = new Set([...timeouts,"ECONNREFUSED","ECONNRESET","ENOTFOUND","EAI_AGAIN","ROUTE_LOOKUP",
+const routeReasons = new Map([
+  ["ROUTE_DNS","DNS 解析失败"], ["ROUTE_CONNECT","网络连接失败"], ["ROUTE_TLS","TLS 连接失败"],
+  ["ROUTE_CATALOG","目录读取失败"], ["ROUTE_PLAYBACK","播放接口失败"], ["ROUTE_MANIFEST","播放清单校验失败"],
+  ["ROUTE_CDN","视频分片域名未通过核验"], ["ROUTE_SEGMENT","视频首片校验失败"],
+]);
+const networkReasons = new Map([
+  ["ENOTFOUND","ROUTE_DNS"], ["EAI_AGAIN","ROUTE_DNS"],
+  ["ECONNREFUSED","ROUTE_CONNECT"], ["ECONNRESET","ROUTE_CONNECT"],
+  ["EHOSTUNREACH","ROUTE_CONNECT"], ["ENETUNREACH","ROUTE_CONNECT"],
+  ["CERT_HAS_EXPIRED","ROUTE_TLS"], ["ERR_TLS_CERT_ALTNAME_INVALID","ROUTE_TLS"],
+]);
+const networkErrors = new Set([...timeouts,...routeReasons.keys(),...networkReasons.keys(),"ROUTE_LOOKUP",
   "EPISODE_NETWORK","UPSTREAM","UPSTREAM_EMPTY","UPSTREAM_ERROR","HTTP_0","HTTP_403","HTTP_429",
   "RATE_LIMITED","CATALOG_UNAVAILABLE","INVALID_RESPONSE"]);
 const unavailable = new Set(["UPSTREAM_COOLDOWN","RESTRICTED","NOT_FOUND","MISSING_EPISODE","BUSY","PROTECTED","BAD_INPUT"]);
@@ -29,9 +40,15 @@ function upstream(error) {
 }
 
 // 仅保存固定故障码。第三方源的 message、URL、请求头、文件路径都不进入统计、日志和事件。
+const sourceReasons = new Map([
+  ...routeReasons, ["timeout","请求超时"], ["limited","上游限流"], ["denied","上游拒绝"],
+  ["catalog","目录读取失败"], ["stream","取流校验失败"],
+]);
+export function sourceFailureText(code) {
+  return sourceReasons.get(code) || "";
+}
 const reasons = new Map([
-  ["space","空间不足"], ["write","写入失败"], ["timeout","请求超时"], ["limited","上游限流"],
-  ["denied","上游拒绝"], ["poster","海报获取失败"], ["catalog","目录读取失败"], ["stream","取流校验失败"],
+  ...sourceReasons, ["space","空间不足"], ["write","写入失败"], ["poster","海报获取失败"],
   ["poster_size","海报文件或尺寸过大"], ["poster_format","海报格式不兼容或内容损坏"],
   ["poster_missing","官网未提供对应海报"], ["poster_network","海报服务器连接失败"],
 ]);
@@ -42,11 +59,34 @@ const posterReasons = new Map([
 function reason(error, phase) {
   const code = error?.code;
   if (phase === "disk") return code === "ENOSPC" || code === "EDQUOT" ? "space" : "write";
+  if ((phase === "stream" || phase === "catalog") && ["ROUTE_DNS","ROUTE_CONNECT","ROUTE_TLS"].includes(error?.routeCause))
+    return error.routeCause;
   if (timeouts.has(code)) return "timeout";
   if (code === "HTTP_429" || code === "RATE_LIMITED") return "limited";
   if (code === "HTTP_403") return "denied";
   if (phase === "poster" && posterReasons.has(code)) return posterReasons.get(code);
+  if (phase === "stream" || phase === "catalog") {
+    if (routeReasons.has(code)) return code;
+    if (networkReasons.has(code)) return networkReasons.get(code);
+  }
   return phase;
+}
+
+// 单次验线结果与阶段成功率分开。候选站有目录不能作为当前站恢复的依据。
+function describeRoute(report) {
+  const status = value => ["ok","failed"].includes(value) ? value : "unknown";
+  const cause = code => code === "ROUTE_SAMPLE" ? "可核验样本不足" : routeReasons.get(code) || null;
+  const stamp = value => Number.isSafeInteger(value) && value>0 && value<=8.64e15 ? value : null;
+  return {
+    active:report.active, current:status(report.current), candidate:status(report.candidate),
+    cause:cause(report.cause), candidateCause:cause(report.candidateCause), checkedAt:Date.now(),
+    ...(report.primary !== undefined && {
+      primary:status(report.primary), primaryCause:cause(report.primaryCause),
+      primaryCheckedAt:stamp(report.primaryCheckedAt), primaryNextCheckAt:stamp(report.primaryNextCheckAt),
+      primarySuccesses:[1,2].includes(report.primarySuccesses) ? report.primarySuccesses : 0,
+      lastSwitchAt:stamp(report.lastSwitchAt),
+    }),
+  };
 }
 
 function describe(stage, persisted) {
@@ -89,6 +129,8 @@ function prepare(db) {
     save:db.prepare("INSERT OR REPLACE INTO source_health_state VALUES(?,?,?,?,?,?,?,?,?,?)"),
     expire:db.prepare("DELETE FROM source_health_minutes WHERE minute<=?"),
     emit:db.prepare("INSERT INTO source_health_events(type,source,phase,incident,at) VALUES (?,?,?,?,?)"),
+    returned:db.prepare(`INSERT INTO source_health_events(type,source,phase,incident,at)
+      VALUES ('source.primary',?,'stream',?,?) ON CONFLICT(incident,type) DO NOTHING`),
     events:db.prepare("SELECT * FROM source_health_events WHERE seq>? ORDER BY seq LIMIT 500"),
   };
 }
@@ -183,6 +225,19 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
     notify(waiting,"source_health_wake_failed",pump=>pump());
   }
 
+  // 回切可能发生在来源一直可用时。单独登记，既不操作事故状态，也不增加取流统计。
+  function primaryReturn(source, at) {
+    const incident = "primary:"+source+":"+at;
+    try {
+      const row = sql.returned.run(source, incident, at);
+      if (!row.changes) return;
+      const event = {type:"source.primary", source, phase:"stream", incident, at, seq:row.lastInsertRowid};
+      notify(listeners,"source_health_delivery_failed",listener=>listener({...event}));
+    } catch {
+      log(JSON.stringify({event:"source_primary_record_failed"}));
+    }
+  }
+
   // 只在调度器遇到排队任务时约一次原队列复查。到时由尚有资格的第一个任务验证，
   // 无排队项不产生网络流量，也不把已暂停、取消、失败或完成的任务重新入队。
   function blocked(source, active) {
@@ -198,7 +253,7 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
     return true;
   }
 
-  function transition(source, phase, stage, ok) {
+  function transition(source, phase, stage, ok, count) {
     const gate = stage.breaker;
     if (!gate) return;
     const state = sources.get(source);
@@ -206,7 +261,8 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
     if (ok) reportOk(gate);
     else {
       if (open && Date.now() >= gate.openUntil) acquire(gate);
-      reportReject(gate, stage.lastFailure);
+      // 三部剧的证据在整轮核实后一次提交，期间不提前触发告警或暂停队列。
+      for (let i = 0; i < count; i++) reportReject(gate, stage.lastFailure);
     }
     if (open === !!gate.openUntil) {
       if (previous !== gate.openUntil) flush();
@@ -240,6 +296,7 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
       capabilities:{...capabilities[source]},
       stages:Object.fromEntries(phases.map(k=>[k, describe(state.stages[k], totals.get(k))])),
       route:state.route || null, switchReason:state.switchReason || null,
+      ...(capabilities[source].autoRoute && {routeCheck:state.routeCheck ? {...state.routeCheck} : null}),
       nextCheckAt:state.nextCheckAt || null, retryAt:state.stages.stream.breaker.openUntil || null,
     };
   }
@@ -249,7 +306,7 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
     if (closed || !stage || !phases.includes(phase)) return;
     const version = stage.version;
     let done = false;
-    function finish(ok, error, route, switched) {
+    function finish(ok, error, route, switched, count=1) {
       if (closed || done) return;
       done = true;
       const at = minute();
@@ -258,7 +315,7 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
         stage.minutes.set(at, {total:0, good:0});
       }
       const counts = stage.minutes.get(at);
-      counts.total++;
+      counts.total+=count;
       if (ok) counts.good++;
       dirty.add(source);
       if (!flushTimer) {
@@ -273,8 +330,9 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
         if (phase === "stream" && routes.has(route)) {
           const state = sources.get(source);
           const name = routes.get(route);
+          // 启动时也会优先复核上次成功的站点，此时主站可能尚未尝试。
           if (capabilities[source].autoRoute && switched)
-            state.switchReason = "原线路校验失败，" + (route === "primary" ? "主站" : "候选线路") + "验证通过";
+            state.switchReason = route === "primary" ? state.primaryReason || "主站验证通过" : "备用线路验证通过";
           if (source === "hongguo") {
             if (route !== "official") state.switchReason = "官方高清暂不可用，兼容通道验证通过";
             else if (state.route && state.route !== name) state.switchReason = "官方高清恢复，首块验证通过";
@@ -285,14 +343,14 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
         stage.lastFailureAt = Date.now();
         stage.lastFailure = reason(error, phase);
       }
-      transition(source,phase,stage,ok);
+      transition(source,phase,stage,ok,count);
     }
     return {
       success:(route, switched=false)=>finish(true,null,route,switched),
-      failure(error) {
+      failure(error, count=1) {
         // 单部下架、用户输入无效等不属于来源故障。
-        if (phase === "stream" && unavailable.has(error?.code)) return;
-        if (phase !== "catalog" || upstream(error)) finish(false,error);
+        if (error?.code === "ROUTE_SAMPLE" || (phase === "stream" && unavailable.has(error?.code))) return;
+        if (phase !== "catalog" || upstream(error)) finish(false,error,null,false,phase==="stream" && count===3 ? 3 : 1);
       },
     };
   }
@@ -314,13 +372,37 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
 
   return {
     snapshot, sample, episode, blocked,
+    routeCheck(source, report) {
+      const state = sources.get(source);
+      if (closed || !state || !capabilities[source].autoRoute || !["primary","backup"].includes(report?.active)) return;
+      state.routeCheck = describeRoute(report);
+      const {active,current,primary,primarySuccesses,lastSwitchAt} = state.routeCheck;
+      state.primaryReason = null;
+      if (active === "primary" && current === "ok" && primary === "ok" && lastSwitchAt) {
+        if (report.returned === "confirmed" && primarySuccesses===2) state.primaryReason = "主站连续两轮验证通过";
+        if (report.returned === "emergency" && primarySuccesses===1) state.primaryReason = "备用线路不可用，主站验证通过";
+        if (state.primaryReason) primaryReturn(source,lastSwitchAt);
+      }
+    },
+    incidentOpen(source) { return !closed && !!sources.get(source)?.incident; },
+    streamOpen(source) { return !closed && !!sources.get(source)?.stages.stream.breaker.openUntil; },
     scheduled(source, at) {
       const state = sources.get(source);
       if (state) state.nextCheckAt = Number.isSafeInteger(at) ? at : null;
     },
     onReady(pump) { waiting.add(pump); return ()=>waiting.delete(pump); },
     onEvent(listener) { listeners.add(listener); return ()=>listeners.delete(listener); },
-    events(after=0) { return sql.events.all(after).map(row=>({...row})); },
+    events(after=0, {withReason=false}={}) {
+      return sql.events.all(after).map(row=>{
+        // 补投时只附加仍属原事故的原因。已解除的旧记录不套用新一轮故障。
+        const state = sources.get(row.source);
+        const stage = state?.stages[row.phase];
+        if (withReason && row.type === "source.down" && row.incident && row.incident === state?.incident &&
+            stage?.breaker?.openUntil && sourceFailureText(stage.lastFailure))
+          return {...row, reason:stage.lastFailure};
+        return {...row};
+      });
+    },
     close() {
       flush();
       closed = true;

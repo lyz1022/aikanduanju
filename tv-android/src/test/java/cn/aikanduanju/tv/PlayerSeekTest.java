@@ -4,6 +4,37 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PlayerSeekTest {
+    @Test public void preparingTheImageDoesNotChangeTapOrHoldTiming(){
+        for(int direction:new int[]{-1,1}){
+            PlayerSeek seek=new PlayerSeek();
+            assertTrue(seek.start(30000,60000,direction,1000,true));
+            assertTrue(seek.prepareDelay(1000)>0);
+            assertTrue(seek.prepareDelay(1000)<seek.holdDelay(1000));
+            assertEquals(0,seek.prepareDelay(1200));
+            assertEquals(100,seek.holdDelay(1200));
+            assertEquals(1,seek.holdDelay(1299));
+            assertEquals(30000+direction*15000,seek.release(1299));
+            assertTrue(seek.start(30000,60000,direction,2000,false));
+            assertEquals(0,seek.holdDelay(2300));
+            assertEquals(0,seek.prepareDelay(2310));
+            assertEquals(30000,seek.preview(2300));
+            assertEquals(30000+direction*600,seek.release(2500));
+        }
+    }
+    @Test public void cancelledPreparationCannotBecomeTheNextGesture(){
+        PlayerSeek seek=new PlayerSeek();
+        assertTrue(seek.start(7000,30000,1,1200,true));
+        assertEquals(0,seek.prepareDelay(1430));
+        seek.cancel();
+        assertFalse(seek.pending());
+        assertEquals(-1,seek.release(1550));
+        assertTrue(seek.start(20000,45000,-1,1560,false));
+        assertEquals(PlayerSeek.PREPARE_MS,seek.prepareDelay(1560));
+        assertEquals(300,seek.holdDelay(1560));
+        assertEquals(20000,seek.preview(1860));
+        assertFalse(seek.resume);
+    }
+
     @Test public void tapOccursOnReleaseOnlyAndTheThresholdStartsFromTheOrigin() {
         PlayerSeek seek=new PlayerSeek();
         assertTrue(seek.start(30000,60000,1,1000,true));

@@ -2,7 +2,7 @@
 const meta = {
   id: "huangguo",
   name: "黄果 AI 短剧（18+）",
-  version: "1.4.1",
+  version: "1.4.2",
   type: "video",
   features: ["search", "categories"]
 };
@@ -230,19 +230,24 @@ function adapter(SITE, probing = false) {
         vod_play_url: numbers.map(n => "第" + n + "集$" + id + ":" + n).join("#")
       }] };
     },
-    async probe() {
+    async probeList() {
       const page = await category("ai-duanju", 1);
-      // 首条可能尚未上线。只在目录中的公开剧集取样，不测试受限分集。
-      for (const sample of page.list.slice(0, 3)) {
-        const book = sample.vod_id;
+      return page.list.map(item => ({ id: item.vod_id, title: item.vod_name }));
+    },
+    async probe(selected) {
+      const choices = selected ? [selected] : (await this.probeList()).slice(0, 3);
+      for (const { id: book, title } of choices) {
+        let requested = false;
         try {
           const { data, numbers } = await series(book);
           if (!numbers.length) continue;
-          if (data.title.trim() !== sample.vod_name)
+          if (data.title.trim() !== title)
             throw failure("INVALID_RESPONSE", "目录与详情剧名不符");
           const n = numbers[0];
+          requested = true;
           return publicStream(await publicApi("/api/videos/" + book + "/episodes/" + n + "/playback", true), book, n);
         } catch (err) {
+          if (selected && requested) return { streamError: err.code || "UPSTREAM" };
           if (err.code !== "NOT_FOUND") throw err;
         }
       }
@@ -266,7 +271,7 @@ function adapter(SITE, probing = false) {
 
 var spider = adapter(DEFAULT_SITE);
 spider.via = function (site, method, args) {
-  return adapter(site, method === "probe")[method](...args);
+  return adapter(site, method === "probe" || method === "probeList")[method](...args);
 };
 
 spider.officialRoutes = async function () {

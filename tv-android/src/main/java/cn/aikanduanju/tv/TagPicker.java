@@ -47,6 +47,7 @@ final class TagPicker {
         box.setClickable(true);box.setBackground(ui.dialogSurface());
         ui.label(box,title,30,17,345,39,22,INK,true);
         clear=ui.button(box,"清空",384,17,82,40,false,this::clearQuery);
+        RemoteSounds.menuItem(clear);
         clear.setOnKeyListener((v,k,e)->{
             if(k<KEYCODE_DPAD_UP||k>KEYCODE_DPAD_RIGHT)return false;
             if(e.getAction()==ACTION_DOWN){
@@ -56,6 +57,7 @@ final class TagPicker {
             return true;
         });
         lookup=ui.button(box,"",474,17,266,40,false,this::edit);
+        RemoteSounds.menuItem(lookup);
         lookup.setOnKeyListener((v,k,e)->{
             if(k<KEYCODE_DPAD_UP||k>KEYCODE_DPAD_RIGHT)return false;
             if(e.getAction()==ACTION_DOWN){
@@ -139,6 +141,7 @@ final class TagPicker {
         TextView t=ui.button(grid,forward?"下一页  ›":"‹  上一页",x,239,121,40,false,
             ()->select(pages.move(at,forward?1:-1,matches.size(),PAGE)));
         t.setFocusable(enabled);t.setEnabled(enabled);t.setAlpha(enabled?1f:.35f);
+        RemoteSounds.menuItem(t);
         t.setOnKeyListener((v,k,e)->{
             if(e.getAction()!=ACTION_DOWN)return false;
             if(page(k))return true;
@@ -181,6 +184,7 @@ final class TagPicker {
                 return true;
             });
             cells.add(t);
+            RemoteSounds.menuItem(t);
         }
         ui.label(grid,(at/PAGE+1)+" / "+pages+" 页    ·    共 "+size+" 项",6,239,390,40,15,MUTED,false);
         if(pages>1){

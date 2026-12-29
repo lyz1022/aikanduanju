@@ -1,13 +1,15 @@
 package cn.aikanduanju.tv;
 
 final class PlayerSeek {
-    static final int HOLD_MS=300;
+    static final int HOLD_MS=300, PREPARE_MS=80;
     private long pressedAt=-1,shownAt;
     long origin,duration;
     private boolean consumeBack;
     int direction;
     boolean resume;
     boolean pending(){return pressedAt>=0;}
+    long prepareDelay(long uptime){return Math.max(0,pressedAt+PREPARE_MS-uptime);}
+    long holdDelay(long uptime){return Math.max(0,pressedAt+HOLD_MS-uptime);}
     void cancel(){pressedAt=-1;}
     boolean start(long position,long length,int sign,long eventTime,boolean playing){
         if(pending()||position<0||length<=100||eventTime<0||Math.abs(sign)!=1)return false;

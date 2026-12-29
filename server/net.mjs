@@ -277,6 +277,15 @@ function requestOnce(parsed, { method, headers, body, signal, timeoutMs, allowPr
       reject(error);
       return;
     }
+    // 保留原错误码和退出时限。仅标记请求中断时尚未完成的网络步骤。
+    let phase;
+    req.once("socket", socket => {
+      if (!socket.connecting) return;
+      phase = net.isIP(host) ? "ROUTE_CONNECT" : "ROUTE_DNS";
+      socket.once("lookup", error => { if (!error) phase = "ROUTE_CONNECT"; });
+      socket.once("connect", () => { phase = parsed.protocol === "https:" ? "ROUTE_TLS" : null; });
+      if (parsed.protocol === "https:") socket.once("secureConnect", () => { phase = null; });
+    });
     const timer = setTimeout(() => req.destroy(timeoutError()), timeoutMs);
     timer.unref?.();
 
@@ -300,6 +309,8 @@ function requestOnce(parsed, { method, headers, body, signal, timeoutMs, allowPr
     });
     req.once("error", (error) => {
       cleanup();
+      if (phase && error.name !== "AbortError" && error.code !== "BAD_URL" && Object.isExtensible(error))
+        error.routeCause = phase;
       reject(error);
     });
 

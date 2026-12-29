@@ -124,6 +124,7 @@ final class HistoryPreview {
                 .setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder()
                     .setStartPositionMs(source.start).setEndPositionMs(source.end).build());
             if(source.hls)item.setMimeType(MimeTypes.APPLICATION_M3U8);
+            if(BuildConfig.DEBUG)Log.i("AikanPreview","clip startMs="+source.start+" endMs="+source.end);
             player.setMediaItem(item.build());
             player.prepare();
             player.play();

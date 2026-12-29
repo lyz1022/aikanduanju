@@ -1301,10 +1301,19 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       if (!offline) throw fail("NOT_FOUND", "离线媒体库未启用");
       const {req,q}=ctx;
       const uid=req.headers["x-auth-token"] ? requireUser(ctx).id : 0;
+      const view=q.get("view");
+      if(view==="storage"&&family?.enabled()&&(!uid||family.limited(uid)||!family.can(uid,access?'admin':'files')))
+        throw fail("PROTECTED","需要空间管理权限");
       const data=await offline.list(uid,
-        {view:q.get("view"),source:q.get("source"),seriesId:q.get("seriesId"),adult:q.get("adult")==="1",compact:q.get("compact")==="1"},
+        {view,source:q.get("source"),seriesId:q.get("seriesId"),adult:q.get("adult")==="1",compact:q.get("compact")==="1",
+          ...(view==="storage"&&req.localPermit&&{permit:(s,id)=>req.localPermit(s,id)&&!req.localShared(s,id)})},
         ratings().has);
-      return sendLibraryJson(ctx,family?family.readOnly(uid,data):data);
+      const result=family?family.readOnly(uid,data):data;
+      if(view==="storage"){
+        if(!data.storageCheck||!result.canManage)throw fail("PROTECTED","无法核对清理范围");
+        return sendLibraryJson(ctx,{storageCheck:true,items:result.items.filter(item=>!item.sharedReadOnly)});
+      }
+      return sendLibraryJson(ctx,result);
     }],
     // 查询定位只用分集身份，无播放进度、无持久化，也不把这些 ID 放在浏览器网址里。
     ["POST", /^\/api\/offline\/shelf$/, async ctx=>{

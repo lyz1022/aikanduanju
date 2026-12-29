@@ -365,7 +365,7 @@ export class SourceManager {
       const code = fs.readFileSync(entry.file, "utf8");
       if (entry.builtinHash && sha256(code) !== entry.builtinHash) throw fail("SOURCE_LOAD", "内置源更新副本校验失败");
       const Runtime = Object.hasOwn(officialSites, key) && entry.builtin && !entry.builtinHash ? OfficialRouteRuntime : SourceRuntime;
-      runtime = new Runtime({ code, meta: entry, file: entry.file, sourceHealth: this.health });
+      runtime = new Runtime({ code, meta: entry, file: entry.file, sourceHealth: this.health, dataDir: this.dataDir });
       if (this.checkRoutes) runtime.startChecks?.();
       this.runtimes.set(key, runtime);
     }

@@ -26,6 +26,7 @@ final class DetailDialog {
     private View[] options;
 
     DetailDialog(DetailView view){
+        view.dialogOpen=true;
         this.view=view;cursor=view.cursor;ui=view.ui;a=view.a;
         oldFocus=view.root.getDescendantFocusability();
         oldAccess=view.root.getImportantForAccessibility();
@@ -45,6 +46,8 @@ final class DetailDialog {
         view.root.setImportantForAccessibility(oldAccess);
         a.backAction(view.leave);
         view.refocus();
+        view.dialogOpen=false;
+        a.main.post(view::applySupplement);
     }
     private FrameLayout panel(int width,int height){
         cover.removeAllViews();

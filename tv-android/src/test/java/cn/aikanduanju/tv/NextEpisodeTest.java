@@ -82,6 +82,7 @@ public class NextEpisodeTest {
                 assertEquals(200,r.code());assertArrayEquals(bytes,r.body().bytes());
             }
             assertEquals("bytes=0-4095",server.takeRequest().getHeader("Range"));
+            assertTrue(n.consumed());
             assertEquals(1,hits.get());
             server.enqueue(new MockResponse().setBody("fresh"));
             try(Response r=use(station,n,PATH)){assertEquals("fresh",r.body().string());}
@@ -111,6 +112,7 @@ public class NextEpisodeTest {
                 try(Response r=use(station,n,PATH)){assertEquals("updated",r.body().string());}
                 server.takeRequest();server.takeRequest();
                 assertFalse(n.ready());assertEquals(0,hits.get());
+                assertFalse(n.consumed());
                 n.cancel();
             }
         }

@@ -93,6 +93,7 @@ final class LocalShelf {
         int index=tools.size();
         TextView t=button(parent,label,x,82,width,33,checked,()->{from=index;run.run();});
         tools.add(t);
+        RemoteSounds.menuItem(t);
         View.OnFocusChangeListener paint=t.getOnFocusChangeListener();
         t.setOnFocusChangeListener((v,f)->{
             paint.onFocusChange(v,f);
@@ -280,7 +281,9 @@ final class LocalShelf {
             bars.get(index%PAGE).bind(current);
         };
         update.run();
-        if(tile.hasFocus())host.hydrate(show,()->{if(tile.hasFocus()&&tile.isAttachedToWindow())update.run();});
+        if(!tile.hasFocus())return;
+        if(s.lastPlayed==0)host.prefetch(tile,show,true);
+        else host.hydrate(show,()->{if(tile.hasFocus()&&tile.isAttachedToWindow())update.run();});
     }
     private boolean canResume(Show show){
         Season s=show.latest();
@@ -333,7 +336,7 @@ final class LocalShelf {
         tile.setOnFocusChangeListener((v,f)->{
             ui.focusCard(frame,f);title.setTextColor(pinned?PINNED:f?INK:MUTED);
             if(f){from=-1;select(index);}
-            else press.cancel();
+            else {press.cancel();host.prefetch(tile,show,false);}
         });
         remoteKeys(tile,(v,k,e)->{
             if(k==KEYCODE_DPAD_CENTER||k==KEYCODE_ENTER||k==KEYCODE_NUMPAD_ENTER||k==KEYCODE_SPACE){
@@ -502,6 +505,7 @@ final class LocalShelf {
         lines.add(actions);marked[end]=2;
         for(int j=0;j<lines.size();j++)for(int i=0;i<lines.get(j).size();i++){
             final int r=j,c=i;
+            RemoteSounds.menuItem(lines.get(j).get(i));
             lines.get(j).get(i).setOnKeyListener((v,k,e)->{
                 if(e.getAction()!=ACTION_DOWN)return false;
                 if(k==KEYCODE_DPAD_LEFT||k==KEYCODE_DPAD_RIGHT){

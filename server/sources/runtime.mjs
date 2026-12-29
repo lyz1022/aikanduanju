@@ -619,6 +619,9 @@ export class SourceRuntime {
           },
         });
       } catch (error) {
+        // 沙箱内沿用原网络错误，精确阶段只留在对应的宿主调用上。
+        if (this.publicOnly && pending.method === "via" && !record.abortReason)
+          pending.routeCause = error.routeCause;
         sendError(record.abortReason || error);
       } finally {
         try { if (releaseGlobal) releaseGlobal(); } catch {}
@@ -660,6 +663,8 @@ export class SourceRuntime {
     if (message.error) {
       const error = new Error(String((message.error && message.error.message) || "源执行失败"));
       error.code = (message.error && message.error.code) || "SOURCE_ERROR";
+      if (pending.routeCause && ["HTTP_0","TIMEOUT","ROUTE_LOOKUP"].includes(error.code))
+        error.routeCause = pending.routeCause;
       this.pushLog("[" + pending.method + "] 失败 " + (Date.now() - pending.started) + "ms: " + error.message);
       pending.reject(error);
       return;
@@ -671,6 +676,7 @@ export class SourceRuntime {
     try { result = JSON.parse(json); } catch { pending.resolve(json); return; }
     const vod = Array.isArray(result) ? result[0] : result?.list?.[0];
     if (pending[sourceOrder] && vod && typeof vod === "object") vod[sourceOrder] = pending[sourceOrder];
+    if (pending.routeCause && result?.streamError) result.routeCause = pending.routeCause;
     pending.resolve(result);
   }
 

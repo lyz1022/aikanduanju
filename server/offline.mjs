@@ -397,11 +397,65 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       merged:movie?.pos>0?{...item.merged,pos:movie.pos,at:movie.at}:item.merged,remoteCover:item.cover,
       cover:taskId?'/api/offline/poster/'+taskId+'?v='+(item.posterVersion||updatedAt):''};
   }
-  async function index(uid,filter,{shelf=false,listing=false,known,factsOnly=false,adult=false,anchors,checkRating=false}={}){
+  // 书架只用于即时展示占用。按全部观看人的记录和合并凭据缩小核对范围，
+  // 入选的季仍逐文件查验，预览和确认继续分别使用实时文件身份。
+  function storageTargets(h,adult,known,permit){
+    const seen=new Map(),targets=new Set(),blocked=new Set();
+    for(const [k,rows] of h.rows){
+      let parts;
+      try{parts=JSON.parse(k);}catch{continue;}
+      if(!Array.isArray(parts)||parts.length!==3||JSON.stringify(parts)!==k)continue;
+      const [s,id,ep]=parts;
+      if(!h.owners(s)?.every(user=>rows.get(user)?.seen===1))continue;
+      const owner=ownerKey(s,id);
+      if(!seen.has(owner))seen.set(owner,new Set());
+      seen.get(owner).add(ep);
+    }
+    for(const t of downloads.shelfTasks()){
+      const {source:s,seriesId:id,merged}=t;
+      if(!s||!id)continue;
+      const k=ownerKey(s,id);
+      if(blocked.has(k))continue;
+      if(t.recovered||protectedSeason(s,id)||checking.has(k)||permit&&!permit(s,id)||
+        ['queued','running','merging','paused'].includes(t.status)||
+        !adult&&(isMature(t)||isMature(t.libraryData)||known?.(s+'|'+id))){
+        blocked.add(k);
+        targets.delete(k);
+        continue;
+      }
+      const ids=seen.get(k);
+      if(merged?.status==='done'&&merged.proof||ids&&t.episodes.some(e=>
+        e.status==='done'&&!e.inMerged&&!e.superseded&&ids.has(String(e.epId))))targets.add(k);
+    }
+    return targets;
+  }
+  function storageRows(items,adult,permit){
+    const rows=[];
+    for(const item of items){
+      const {source,seriesId,groupId,season,updatedAt,originalsVerified}=item;
+      if(item.external||item.recovered||item.keep||item.active||item.orderPending||item.orderWatch||
+         item.archiveProtection||item.sourceReport||['failed','pending'].includes(item.mediaState)||
+         item.facts?.displayTotal>item.facts?.playable+item.facts?.excluded||
+         (item.availability&&!['available','restored','unknown'].includes(item.availability))||
+         (!adult&&isMature(item))||(permit&&!permit(source,seriesId))||
+         item.episodes.some(e=>['missing','damaged','unavailable'].includes(e.status)))continue;
+      const episodes=[];
+      for(const e of item.episodes)if(e.status==='ready'&&(e.cleanable||originalsVerified))
+        episodes.push({id:e.id,number:e.number,bytes:e.bytes,cleanable:e.cleanable});
+      if(episodes.length)rows.push({source,seriesId,groupId,season,updatedAt,episodes,
+        ...(originalsVerified&&{originalsVerified:true})});
+    }
+    return {storageCheck:true,canManage:true,items:rows};
+  }
+  async function index(uid,filter,{shelf=false,listing=false,known,factsOnly=false,adult=false,anchors,checkRating=false,cleanup=false,permit}={}){
     await downloads.ready;
     await cleanupsReady;
     const merged=new Map(),proofs=new Map();
     const h=factsOnly?null:history(shelf?uid:undefined),map=new Map(),records=new Map(),dirs=new Set();
+    if(cleanup){
+      filter=storageTargets(h,adult,known,permit);
+      if(!filter.size)return {items:[]};
+    }
     const seenFiles=factsOnly?null:shelf?new Map():new Set();
     // 旧任务可能只含已下载的 299 条。订阅核验过的来源缺口需按原集号显示。
     const sourceGaps=new Map(),visibleChecks=new Map(),owners=new Map();
@@ -506,7 +560,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
         sourceGaps.set(k,state);
       }
       if(shelf){addShelfTask(item,t,seenFiles,merged);continue;}
-      if(t.metadata?.length&&!item.metadata){
+      if(!cleanup&&t.metadata?.length&&!item.metadata){
         const exists=await Promise.all(t.metadata.map(async m=>{
           try{return (await fs.lstat(m.path)).isFile()?path.basename(m.path):'';}catch{return '';}
         }));
@@ -610,7 +664,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
           audit.subscriptionEvidence(item,verified,tasksHere,conflicts));
         item.facts=seasonFacts(item,{report,mergedIds,mergedNumbers,observation,proof,
           observedAt:Math.max(verified?.lastCheckAt||0,cached?.checkedAt||0)});
-        if(listing&&s==='hongguo'&&item.episodes[0]?.number>1)await seasonLabels(item,tasksHere,conflicts,!!filter&&!shelf);
+        if(listing&&!cleanup&&s==='hongguo'&&item.episodes[0]?.number>1)await seasonLabels(item,tasksHere,conflicts,!!filter&&!shelf);
       }
       if(shelf)continue;
       // 仅允许清理完整合并、全部原片仍对应原始版本的季。文件名或排序变动均要求重新确认。
@@ -648,7 +702,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       }
       return out;
     }
-    if(!filter||listing){
+    if(!cleanup&&(!filter||listing)){
       appendExternal(map,h,uid,filter);
       for(const item of map.values()){
         if(item.external)item.episodes.sort((a,b)=>a.number-b.number);
@@ -714,9 +768,9 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     if(pinnedAt!==(previous||0))store(k,pinnedAt||null);
     return {ok:true,pinnedAt};
   }
-  async function list(uid,{view,source,seriesId,adult=false,compact=false,anchors=[]}={},known=knownMature){
+  async function list(uid,{view,source,seriesId,adult=false,compact=false,anchors=[],permit}={},known=knownMature){
     if(!canManage)throw fail('PROTECTED','离线管理需站点口令');
-    const shelf=view==='shelf', single=view==='season';
+    const shelf=view==='shelf', single=view==='season', cleanup=view==='storage';
     if(single&&(!source||!seriesId))bad('请指定来源和剧目');
     const filter=single?new Set([ownerKey(source,seriesId)]):null;
     let marks;
@@ -729,9 +783,10 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
         marks.set(ownerKey(mark.source,mark.seriesId),mark);
       }
     }
-    const result=await index(uid,filter,{shelf,listing:true,known,anchors:marks});
+    const result=await index(uid,filter,{shelf,listing:true,known,anchors:marks,cleanup,adult,permit});
     const {items}=result;
-    const schedules=await seasons.calendar({adult,uid,withTimes:single||!shelf},known);
+    if(cleanup&&!items.length)return storageRows(items,adult,permit);
+    const schedules=cleanup?{items:[]}:await seasons.calendar({adult,uid,withTimes:single||!shelf},known);
     const byGroup=new Map(schedules.items.map(r=>[r.groupId,r]));
     for(const item of items){
       const pinnedAt=uid&&cache.get(pinKey(uid,item));
@@ -747,7 +802,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       const protection=downloads.archiveProtection?.(item.source,item.seriesId);
       if(protection)item.archiveProtection=protection;
     }
-    const disk=single?null:await diskUsage(downloads.rootDir).catch(()=>null);
+    const disk=single||cleanup?null:await diskUsage(downloads.rootDir).catch(()=>null);
     const storage=disk?{free:disk.freeBytes,total:disk.totalBytes}:{};
     // 使用已有订阅状态，不在片库首页发起在线巡检或扫描分集文件。
     const prefs=db.prepare(`SELECT ${subscriptionActiveSQL} AS enabled,next_check,
@@ -764,7 +819,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
         if(typeof pref.availability==='string')item.availability=pref.availability;
         item.autoFill=!!pref.enabled && pref.fillMissing===1;
       }
-      if(!shelf&&canManage&&policy){
+      if(!shelf&&!cleanup&&canManage&&policy){
         item.policy=policy(uid,item.source,item.seriesId);
         item.autoFill=!!item.policy?.effective?.fillMissing;
         if(item.policy)item.policy.nextCheckAt=item.nextCheckAt||0;
@@ -780,6 +835,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
         item.facts?.waiting||item.facts?.retained||item.gaps||item.sourceReport))delete item.downloadedAt;
       item.triage=seasonStatus(item);
     }
+    if(cleanup)return storageRows(items,adult,permit);
     if(shelf)return {shelf:true,items,storage,settings:settings(),canManage};
     const tasks=new Map(result.tasks.map(t=>[t.id,t]));
     for(let n=0;n<items.length;n+=4)await Promise.all(items.slice(n,n+4).map(async item=>{
@@ -1304,7 +1360,16 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
       };
       return progressGuard?progressGuard(write):write();
     }
-    const {items,records}=await index(uid,s==='external'?null:new Set([k]));
+    // 书架已按可见范围给出要保留的季。先验权限，再只查这些季，避免重新遍历整库。
+    const scopedProtection=op==='protect'&&b.whole&&b.targets!==undefined;
+    if(scopedProtection){
+      if(!Array.isArray(b.targets)||!b.targets.length||!b.targets.every(t=>
+        typeof t?.source==='string'&&typeof t.seriesId==='string'))bad('请重新核对保护范围');
+      requireFiles(fileGuard,b.targets);
+    }
+    const wanted=scopedProtection?new Set([k,...b.targets.map(t=>ownerKey(t.source,t.seriesId))]):
+      s==='external'?null:new Set([k]);
+    const {items,records}=await index(uid,wanted);
     const item=items.find(t=>t.source===s&&t.seriesId===id);
     if(!item)bad('该季尚未入库');
     if(op==='seen'){
@@ -1347,10 +1412,11 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     if(op==='protect'){
       if(typeof b.keep!=='boolean')bad('请指定保护状态');
       // 同一系列允许手动跨平台并季。只处理本次明确列出的季，保留原始组号和隐藏季的状态。
-      let related=b.whole?(await index(uid)).items.filter(t=>!t.external&&!t.recovered&&t.groupId===item.groupId):[item];
-      if(b.whole&&b.targets!==undefined){
+      let related=b.whole?(scopedProtection?items:(await index(uid)).items)
+        .filter(t=>!t.external&&!t.recovered&&t.groupId===item.groupId):[item];
+      if(scopedProtection){
         const targets=b.targets;
-        if(!Array.isArray(targets)||!targets.length||targets.length>related.length)bad('请重新核对保护范围');
+        if(targets.length>related.length)bad('请重新核对保护范围');
         const available=new Map(related.map(t=>[ownerKey(t.source,t.seriesId),t]));
         if(!available.has(k))bad('请重新核对当前季');
         related=targets.map(target=>{

@@ -113,6 +113,7 @@ public final class MainActivity extends Activity {
     }
     boolean current(int request) { return !isDestroyed() && !isFinishing() && request==generation; }
     int request() { return generation; }
+    boolean canAutoStart(){return !stopped&&!covered&&hasWindowFocus();}
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int key=event.getKeyCode();
@@ -141,8 +142,18 @@ public final class MainActivity extends Activity {
         if (event.getAction()==KeyEvent.ACTION_DOWN && key>=KeyEvent.KEYCODE_DPAD_UP && key<=KeyEvent.KEYCODE_DPAD_RIGHT) {
             ui.markFocus(event.getEventTime());
         }
-        if(player==null&&selector==null&&!stopped&&beforeLayout(getCurrentFocus(),event))return true;
-        return super.dispatchKeyEvent(event);
+        View before=getCurrentFocus();
+        boolean horizontal=player==null&&selector==null&&!stopped&&event.getAction()==KeyEvent.ACTION_DOWN
+            &&(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT)
+            &&RemoteSounds.isMenuItem(before);
+        boolean handled=(player==null&&selector==null&&!stopped&&beforeLayout(before,event))
+            ||super.dispatchKeyEvent(event);
+        // Ignore blocked moves, poster navigation, text input and automatic focus restoration.
+        if(horizontal){
+            View after=getCurrentFocus();
+            if(before!=after&&RemoteSounds.isMenuItem(after))menuChanged();
+        }
+        return handled;
     }
     void dismissKeyboard(View field) {
         InputMethodManager keyboard=getSystemService(InputMethodManager.class);

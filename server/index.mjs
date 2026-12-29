@@ -59,10 +59,10 @@ const SOURCE_UPDATE_INTERVAL_HOURS = Number.isFinite(updateIntervalHours) && upd
 const updateStartDelaySeconds = Number(process.env.SOURCE_UPDATE_START_DELAY_SECONDS);
 const SOURCE_UPDATE_START_DELAY_SECONDS = Number.isFinite(updateStartDelaySeconds) && updateStartDelaySeconds >= 0 ? updateStartDelaySeconds : 15;
 
-// 播放通道监控：定时深探针 + 状态变化站内通知，默认开启、10 分钟一轮。
+// 播放通道监控：定时抽检和状态变化站内通知，默认每小时一轮。
 const PLAYBACK_MONITOR = process.env.PLAYBACK_MONITOR !== "0";
 const monitorMinutes = Number(process.env.PLAYBACK_MONITOR_INTERVAL_MINUTES);
-const PLAYBACK_MONITOR_INTERVAL_MINUTES = Number.isFinite(monitorMinutes) && monitorMinutes >= 1 ? monitorMinutes : 10;
+const PLAYBACK_MONITOR_INTERVAL_MINUTES = Number.isFinite(monitorMinutes) && monitorMinutes >= 1 ? monitorMinutes : 60;
 const alertThreshold = Number(process.env.PLAYBACK_ALERT_THRESHOLD);
 const PLAYBACK_ALERT_THRESHOLD = Number.isFinite(alertThreshold) && alertThreshold >= 1 ? Math.floor(alertThreshold) : 3;
 const ALERT_WEBHOOK_URL = ""; // 2.4 只写入站内通知。

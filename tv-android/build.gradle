@@ -10,8 +10,8 @@ android {
         minSdk 23
         targetSdk 36
         def candidate = providers.gradleProperty("upgradeFixture").isPresent()
-        versionCode (candidate ? 20400 : 20502)
-        versionName (candidate ? '2.4.0-rc' : '2.5.2')
+        versionCode (candidate ? 20400 : 20505)
+        versionName (candidate ? '2.4.0-rc' : '2.5.5')
     }
     buildTypes {
         debug { applicationIdSuffix (providers.gradleProperty('tvPreview').isPresent() ? '.dev.v14' : '.dev') }

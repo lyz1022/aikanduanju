@@ -213,8 +213,10 @@ final class Directory {
         }
         return new Library.Season(data,true);
     }
-    Library.Detail load(Station station,Library.Show show,Library.Season season)throws Exception{
-        JSONObject row=station.json("/api/tv/detail"+query(request(station,season.source).addQueryParameter("id",season.id)));
+    JSONObject seasonRow(Station station,Library.Season season)throws Exception{
+        return station.json("/api/tv/detail"+query(request(station,season.source).addQueryParameter("id",season.id)));
+    }
+    Library.Detail load(Library.Show show,Library.Season season,JSONObject row)throws Exception{
         Library.Detail detail=detail(season,row);
         JSONArray related=row.optJSONArray("seasons");
         String nextId=row.optString("nextSeasonId","");

@@ -9975,8 +9975,38 @@
     const lines = [health.capabilities?.check === 'header' ? '支持目录和首块校验' : '支持目录自检'];
     if (health.capabilities?.autoRoute) lines.push('支持自动选线');
     if (health.capabilities?.poster === 'signed') lines.push('海报仅核验签名地址');
-    lines.push('线路 ' + (health.route || '未知'), '切换原因 ' + (health.switchReason || '暂无'),
-      '下次检查 ' + when(health.nextCheckAt));
+    const route = health.routeCheck;
+    if (route) {
+      const active = route.active === 'primary' ? '主站' : '备用站';
+      summary.textContent = active + ' · ' + summary.textContent;
+      const cause = route.cause && (route.candidate === 'ok' ? '原线路 ' : '') + route.cause;
+      const current = route.current === 'ok' ? '目录可用' : route.current === 'failed' ? '目录不可用' : '目录待核实';
+      const candidate = route.candidate === 'ok' ? '已通过验证' : route.candidate === 'failed' ? '未通过验证' : '本轮未核实';
+      const switched = route.lastSwitchAt ? '上次切换 ' + when(route.lastSwitchAt) : '上次切换 暂无记录';
+      function routeCell(title, ...rows) {
+        const cell = document.createElement('div'), label = document.createElement('strong');
+        label.textContent = title;
+        cell.append(label);
+        for (const text of rows) if (text) cell.append(document.createElement('br'), text);
+        grid.appendChild(cell);
+      }
+      if (route.active === 'backup' && route.primary) {
+        // 主站复检单独展示，不能把复检失败渲染成正在使用的备用线路异常。
+        const passedOnce = route.primary === 'ok' && route.primarySuccesses === 1;
+        const status = passedOnce ? '已通过 1/2' : route.primary === 'ok' ? '已通过' : route.primary === 'failed' ? '未通过' : '待检查';
+        const sameCause = route.candidate === 'ok' && route.cause === route.primaryCause;
+        routeCell('当前线路 · ' + active, current, switched, !sameCause && cause,
+          route.candidate !== 'unknown' && '候选线路 ' + candidate, route.candidateCause);
+        routeCell('主站复检 · ' + status, passedOnce ? '下次通过后自动切回' : route.primaryCause,
+          route.primaryCheckedAt && '上次复检 ' + when(route.primaryCheckedAt),
+          route.primaryNextCheckAt && '下次复检 ' + when(route.primaryNextCheckAt));
+      } else {
+        routeCell('当前线路 · ' + active, current, switched, cause);
+        routeCell('候选线路', candidate, route.candidateCause);
+      }
+      lines.push('最近验线 ' + when(route.checkedAt));
+    } else lines.push('线路 ' + (health.route || '未知'));
+    lines.push('切换原因 ' + (health.switchReason || '暂无'), '下次检查 ' + when(health.nextCheckAt));
     if (health.retryAt) lines.push(health.retryAt > Date.now() ? '同源排队任务 ' + when(health.retryAt) + ' 后复查' : '取流待验证');
     note.textContent = lines.join(' · ');
     const metadata=row.querySelector('.srcinfo');

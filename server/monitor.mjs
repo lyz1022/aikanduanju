@@ -1,4 +1,4 @@
-import { fail } from "./errors.mjs";
+import { PROBE_INTERVAL_MS, ProbeRotation, retryDelay, probeHongguo } from "./stream-probes.mjs";
 
 // 播放通道监控：定时用「真实取流 + 首块 ftyp 校验」做深探针，状态翻转时告警。
 // 与 provider 的熔断器互补：熔断器按请求失败自愈（只在有人看的时候生效），
@@ -12,7 +12,7 @@ export function createMonitor({
   provider,
   catalog,
   sourceHealth,
-  intervalMs = 10 * 60 * 1000,
+  intervalMs = PROBE_INTERVAL_MS,
   threshold = 3,
   webhookUrl = "",
   version = "",
@@ -34,9 +34,9 @@ export function createMonitor({
     alerts: [],
     webhook: { configured: Boolean(webhookUrl), lastOkAt: 0, lastError: "" },
   };
-  let intervalTimer = null;
-  let initialTimer = null;
-  let running = null;
+  const rotation = new ProbeRotation();
+  let enabled = false, timer = null, running = null;
+  let generation = 0, retryRounds = 0;
 
   function snapshot() {
     return {
@@ -114,100 +114,82 @@ export function createMonitor({
     else if (next === "ok" && (prev === "down" || prev === "degraded")) pushAlert("recover", "红果播放通道已恢复（" + (state.channel || "web") + "）");
   }
 
-  // 探针剧集：首页第一条剧的第一集；30 分钟内复用，持续失败时丢弃重选（剧集可能下架）。
-  async function resolveProbe() {
-    if (state.probe && Date.now() - state.probe.at < PROBE_TTL) return state.probe;
-    const home = await catalog.home("hongguo", 1);
-    const first = home && home.items && home.items[0];
-    if (!first) throw fail("EMPTY", "红果首页为空，无法选择探针剧集");
-    const detail = await catalog.detail("hongguo", first.id);
-    const episodes = (detail.episodes && detail.episodes.length ? detail.episodes : [])
-      .concat(detail.lines && detail.lines[0] ? detail.lines[0].episodes || [] : []);
-    const episode = episodes[0];
-    if (!episode) throw fail("EMPTY", "探针剧集没有分集");
-    state.probe = { at: Date.now(), vid: String(episode.id), title: detail.title || first.title || "" };
-    return state.probe;
-  }
-
-  async function run() {
+  async function run(token) {
     const started = Date.now();
-    let sample;
+    const sample = sourceHealth?.sample("hongguo", "stream");
+    const recovering = sourceHealth?.streamOpen?.("hongguo") ?? (state.status === "down");
     state.checks += 1;
     state.lastCheckAt = started;
-    try {
-      const probe = await resolveProbe();
-      sample = sourceHealth?.sample("hongguo", "stream");
-      // fresh=true 绕过取址缓存，track=true 让失败计入熔断器与 /api/metrics。
-      const stream = await provider.stream(probe.vid, { fresh: true, track: true });
-      const chunk = await stream.chunk(0, 15);
-      const head = Buffer.from(chunk).subarray(4, 8).toString("ascii");
-      if (!(chunk.length >= 8 && head === "ftyp")) throw fail("UPSTREAM_EMPTY", "首块不是 ftyp（" + (head || "空") + "）");
-      state.lastMs = Date.now() - started;
+    const result = await probeHongguo({
+      rotation, recovering, active:() => token === generation,
+      cached:state.probe && started - state.probe.at < PROBE_TTL ? state.probe : null,
+      home:() => catalog.home("hongguo", 1),
+      detail:id => catalog.detail("hongguo", id, {metadataOnly:true}),
+      stream:vid => provider.stream(vid, {fresh:true, track:true}),
+    });
+    if (token !== generation) return snapshot();
+    state.lastMs = Date.now() - started;
+    if (result.ok) {
+      retryRounds = 0;
+      state.probe = result.probe;
       state.lastOkAt = Date.now();
       state.lastError = "";
       state.fails = 0;
       state.okChecks += 1;
-      // 官方通道（official，HEVC 多档）与官网明文通道（web）都算健康；
-      // 只有官方失败后回落明文 360P 时才是 degraded——画质降级但能播。
-      state.channel = stream.channel || "web";
-      sample?.success(stream.channel);
+      // 官方通道回落到兼容通道仍算可用。
+      state.channel = result.channel || "web";
+      sample?.success(result.channel);
       const degraded = state.channel !== "official";
       setStatus(
         degraded ? "degraded" : "ok",
         degraded ? "官方高清通道不可用，已回落到 360P 兼容通道" : ""
       );
       return snapshot();
-    } catch (error) {
-      sample?.failure(error);
-      const message = String((error && error.message) || error).slice(0, 300);
-      state.lastMs = Date.now() - started;
-      state.fails += 1;
-      state.lastError = message;
-      // 连续失败到阈值才判定 down；单次抖动只累加计数，不改状态。
-      if (state.fails >= threshold) {
-        if (state.fails === threshold) state.probe = null; // 可能是探针剧集下架，下轮重选
-        setStatus("down", message);
-      }
-      return snapshot();
     }
+    retryRounds++;
+    state.probe = null;
+    if (result.failures) {
+      sample?.failure(result.error, result.failures);
+      state.fails += result.failures;
+      state.lastError = recovering ? "取流复检未通过" : "三部不同短剧均未通过取流验证";
+      if (recovering || state.fails >= threshold) setStatus("down", state.lastError);
+    } else {
+      state.lastError = "可核验样本不足，稍后复检";
+    }
+    return snapshot();
   }
 
-  // 并发合并：手动触发与定时触发撞车时共用同一次探针。
+  function schedule(delay) {
+    sourceHealth?.scheduled("hongguo", Date.now() + delay);
+    timer = setTimeout(() => { checkNow().catch(() => {}); }, delay);
+    timer.unref?.();
+  }
+
+  // 手动和定时检测共享同一轮。只有本轮结束后才排下一次，停止后旧结果不得重新挂定时器。
   function checkNow() {
     if (running) return running;
-    running = run().finally(() => {
+    const token = generation;
+    clearTimeout(timer);
+    running = run(token).finally(() => {
+      if (token !== generation) return;
       running = null;
+      if (enabled) schedule(retryRounds ? retryDelay(retryRounds) : intervalMs);
     });
     return running;
   }
 
   function start({ initialDelayMs = 20000 } = {}) {
-    if (intervalTimer || initialTimer) return snapshot();
-    const initialAt = initialDelayMs > 0 ? Date.now()+initialDelayMs : Infinity;
-    let intervalAt = Date.now()+intervalMs;
-    sourceHealth?.scheduled("hongguo", Math.min(initialAt,intervalAt));
-    if (initialDelayMs > 0) {
-      initialTimer = setTimeout(() => {
-        initialTimer = null;
-        sourceHealth?.scheduled("hongguo", intervalAt);
-        checkNow().catch(() => {});
-      }, initialDelayMs);
-      if (initialTimer.unref) initialTimer.unref();
-    }
-    intervalTimer = setInterval(() => {
-      intervalAt = Date.now()+intervalMs;
-      sourceHealth?.scheduled("hongguo", initialTimer ? Math.min(initialAt,intervalAt) : intervalAt);
-      checkNow().catch(() => {});
-    }, intervalMs);
-    if (intervalTimer.unref) intervalTimer.unref();
+    if (enabled) return snapshot();
+    enabled = true;
+    if (!running) schedule(initialDelayMs > 0 ? Math.min(initialDelayMs, intervalMs) : intervalMs);
     return snapshot();
   }
 
   function stop() {
-    if (initialTimer) clearTimeout(initialTimer);
-    if (intervalTimer) clearInterval(intervalTimer);
-    initialTimer = null;
-    intervalTimer = null;
+    generation++;
+    enabled = false;
+    clearTimeout(timer);
+    timer = running = null;
     sourceHealth?.scheduled("hongguo", null);
   }
 

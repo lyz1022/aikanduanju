@@ -156,6 +156,7 @@ final class FavoriteShelf {
             final int n=i;
             TextView item=ui.button(hero,FavoriteCatalog.SCOPES[i],175+95*i,195,89,34,false,()->applyFilter(n,true));
             filters[i]=item;
+            RemoteSounds.menuItem(item);
             View.OnFocusChangeListener style=(v,f)->{
                 ui.pill(item,f,n==scope,MUTED,17);
             };

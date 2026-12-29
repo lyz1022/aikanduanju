@@ -3,7 +3,7 @@
 name: aikanduanju
 services:
   aikanduanju:
-    image: aikanduanju:2.5.2-local
+    image: aikanduanju:2.5.5-local
     build: .
     container_name: aikanduanju
     # 推荐从 2 核起步。在 .env 中可按需调整 CPU 时间配额，0 表示不额外限制。
@@ -42,8 +42,8 @@ services:
 
       # ---------- 播放通道监控 ----------
       PLAYBACK_MONITOR: "1"                     # 1=定时探针检测内置红果播放通道（0=关闭，前端不显示通道横幅）
-      PLAYBACK_MONITOR_INTERVAL_MINUTES: "10"   # 探针间隔（分钟，最小 1）
-      PLAYBACK_ALERT_THRESHOLD: "3"             # 连续失败多少次判定不可用并告警
+      PLAYBACK_MONITOR_INTERVAL_MINUTES: "60"   # 正常抽检间隔（分钟，最小 1）
+      PLAYBACK_ALERT_THRESHOLD: "3"             # 取流抽检告警阈值，默认一轮内三部不同剧均失败
       # 异常与追更提醒只写入站内消息中心。
 
       # ---------- 源自动更新 ----------

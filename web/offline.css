@@ -78,6 +78,51 @@ body:has(.of-dialog[open]){overflow:hidden}
 .of-episodes [aria-current=true]{color:var(--brand);background:var(--tint);font-weight:600}
 .of-episodes [aria-pressed=true]{color:white;background:var(--solid)}
 .of-storage-size{font-size:23px;display:block;color:var(--text-strong);font-weight:650}
+.of-storage-stats>div{display:grid;grid-template-rows:22px 34px;align-items:center}
+.of-clean-stat{grid-template-columns:auto auto;column-gap:8px;min-width:8em}
+.of-clean-stat .of-storage-size{grid-column:1/-1;font-variant-numeric:tabular-nums}
+.of-clean-stat .of-link{color:var(--brand);font-size:13px;font-weight:600;white-space:nowrap}
+.of-clean-stat .of-storage-preview{margin-block:-8px;padding-block:8px}
+.of-storage-note{display:flex;flex-wrap:wrap;gap:2px 12px}
+.of-storage-note span{white-space:nowrap}
+.of-storage .of-storage-entry,.of-storage-entry .of-actions{flex-wrap:nowrap}
+.of-storage-entry>.of-desc{flex:1 1 0;min-width:0}
+.of-storage-entry .of-thumb,.of-storage-entry .of-actions{flex:none}
+.of-storage-entry .of-desc strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.of-book-usage{display:flex;flex-wrap:wrap;gap:0 8px}
+.of-book-usage span{white-space:nowrap}
+.of-storage-entry .btn.of-storage-clean{color:var(--danger2-text)}
+.of-removal-options{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.of-removal-seasons{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.of-removal-option{display:flex;align-items:center;gap:10px;padding:10px 12px;min-height:48px;cursor:pointer}
+.of-removal-option+.of-removal-option{border-top:1px solid var(--line)}
+.of-removal-options>.of-removal-option{background:var(--panel2);border-bottom:1px solid var(--line);flex:none}
+.of-removal-options>.of-removal-option .of-desc{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
+.of-removal-option input{margin:0;width:18px;height:18px;flex:none;accent-color:var(--solid)}
+.of-removal-option:has(:checked){color:var(--brand);background:var(--tint)}
+.of-removal-option .of-desc,.of-removal-size,.of-removal-total{display:grid;gap:2px}
+.of-removal-size{flex:none;text-align:right;font-size:13px;white-space:nowrap}
+.of-removal-size .of-muted,.of-removal-total .of-muted{font-size:12px;line-height:1.35}
+.of-removal-option:has(:disabled){cursor:default;color:var(--muted);background:var(--panel2)}
+.of-removal-buttons{display:flex;align-items:center;gap:8px;background:var(--panel);padding-top:14px}
+.of-removal-total{margin-right:auto;white-space:nowrap;font-weight:600}
+.of-removal-total .of-muted{font-weight:400}
+/* 长系列只滚动分季列表，让全选和已选范围始终可见。矮屏保留整窗滚动。 */
+@media(min-height:540px){
+  .of-dialog[open]:has(.of-removal-options),.of-panel:has(>.of-removal-options){display:flex;flex-direction:column}
+  .of-panel:has(>.of-removal-options){min-height:0}
+  .of-removal-options:has(>.of-removal-option){min-height:126px}
+  .of-removal-options:not(:has(>.of-removal-option)){flex:none}
+}
+@media(max-width:360px){
+  .of-removal-buttons .btn{padding-inline:9px}
+  .of-removal-option{padding-inline:9px;gap:8px}
+}
+@media(max-width:500px){
+  .of-storage-entry,.of-storage-entry .of-actions{gap:6px}
+  .of-storage .of-storage-entry .btn{padding-inline:8px;min-height:40px}
+  .of-storage-entry .of-desc .of-muted{font-size:12px}
+}
 .of-bar{border-radius:4px;background:var(--panel2);height:7px;overflow:hidden;margin-block:10px}
 .of-bar span{display:block;height:100%;background:var(--solid)}
 .of-thumb{width:34px;aspect-ratio:3/4;object-fit:cover;flex:none;border-radius:4px}

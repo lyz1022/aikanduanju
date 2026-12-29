@@ -2,6 +2,7 @@
 // 收件人及可见范围在每次读取和打开时重新核实。网页只能提交阅读动作。
 import {createHash} from 'node:crypto';
 import {fail} from './errors.mjs';
+import {sourceFailureText} from './source-health.mjs';
 
 const access=new Map([
   ['reservation','watch'],['date','watch'],['released','watch'],['download','watch'],['filled','watch'],
@@ -23,6 +24,7 @@ function options(p){
 function fields(e){
   const row={};
   for(const k of ['source','seriesId','groupId','title','previousText','releaseText','taskId','reason','change','name']){
+    if(k==='reason'&&e.kind==='source'&&(e.recovered||e.primaryReturn||!sourceFailureText(e.reason)))continue;
     if(clean(e[k]))row[k]=clean(e[k]);
   }
   for(const k of ['count','season','nextCheckAt','at'])if(number(e[k]))row[k]=e[k];
@@ -39,6 +41,7 @@ function fields(e){
   }
   if(e.kind==='source'&&e.owner&&Array.isArray(e.subscriptions))row.subscriptionKeys=e.subscriptions.map(hash);
   if(e.recovered===true)row.recovered=true;
+  else if(e.kind==='source'&&e.primaryReturn===true)row.primaryReturn=true;
   if(e.metadataPending)row.metadataPending=true;
   return row;
 }
@@ -71,6 +74,7 @@ function storageText(e,view,resolved){
 }
 // 等级只从授权后的回执和本次复核结果推导。已读不代表故障解除，下载完成时正在补资料也不算失败。
 function priority(e,view,resolved){
+  if(e.primaryReturn)return {level:'info',category:'已切回主站'};
   if(e.kind==='storage'||e.kind==='source'){
     const category=e.kind==='source'?'来源异常':e.reason==='backup'?'备份异常':e.change==='stage'?'转码空间':'下载空间';
     if(resolved||e.recovered)return {level:'info',category:resolved?'已解除':'已恢复'};
@@ -90,7 +94,13 @@ function describe(e,view,resolved){
     case 'download':return season+(e.count?e.count+' 集':'全季')+'已下载'+(e.metadataPending?'，资料待补':'');
     case 'filled':return season+'已补回'+(e.numbers?.length?'第 '+e.numbers.join('、')+' 集':'缺集');
     case 'attention':return season+(e.reason==='metadata'?'资料待补':'分集下载未完成')+' · '+retry;
-    case 'source':return e.recovered?'来源已恢复':resolved?'此前来源暂不可用，现已恢复':'来源暂不可用，已限制连续请求';
+    case 'source':{
+      if(e.primaryReturn)return '主站验证通过，已从备用线路切回主站';
+      if(e.recovered)return '来源已恢复';
+      const cause=sourceFailureText(e.reason);
+      if(resolved)return '此前'+(cause||'来源暂不可用')+'，现已恢复';
+      return '来源暂不可用 · '+(cause||'已限制连续请求');
+    }
     case 'storage':return storageText(e,view,resolved);
     case 'files':return season+(!view.valid?'原确认事项已失效':e.reason==='poster'?'有更新的资料待确认':'分集顺序有变化，请核对文件名');
   }
@@ -146,8 +156,9 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     const object=[owner,data.source,data.seriesId,data.season];
     const channel=['attention','download','filled'].includes(kind)?'task':kind;
     const stream=hash([channel,...object,input.origin]);
-    const incident=['storage','source'].includes(kind)?[input.incident,!!data.recovered]:null;
-    const topicFor=state=>hash([kind,...object,state,data.reason,kind==='files'||kind==='filled'?version:null]);
+    const incident=['storage','source'].includes(kind)?[input.incident,data.primaryReturn?'primary':!!data.recovered]:null;
+    // 来源异常与恢复按同一事故关联。故障阶段可能改变，旧版也没有原因字段。
+    const topicFor=state=>hash([kind,...object,state,kind==='source'?null:data.reason,kind==='files'||kind==='filled'?version:null]);
     const topic=topicFor(incident);
     // 只存原故障的主题摘要。备份可能在同一轮连续改变失败原因，成功回执对应整轮。
     if(incident&&input.incident&&data.recovered&&data.reason!=='backup')
@@ -179,7 +190,7 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
       if(!cap||cap!=='watch'&&!(row.kind==='source'&&row.owner===actor.uid)&&!(actor.uid&&can(actor.uid,cap)===true))continue;
       if(row.adult&&!actor.adult)continue;
       const e={...JSON.parse(row.payload),kind:row.kind,owner:row.owner,adult:!!row.adult,sequence:row.seq};
-      const system=e.kind==='storage'||e.kind==='source';
+      const system=e.kind==='storage'||e.kind==='source'&&!e.primaryReturn;
       if(row.removed&&!(system&&e.recovered))continue;
       const view=resolve(actor,e);
       if(view?.allowed!==true||view.adult&&!actor.adult)continue;

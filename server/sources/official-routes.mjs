@@ -1,13 +1,18 @@
 // 只给随镜像发布的黄果和黄桃适配器使用。公布页只提供数据，不从远端加载代码或凭据。
 import { setTimeout as delay } from "node:timers/promises";
-import { SourceRuntime, readResponseLimited } from "./runtime.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { SourceRuntime } from "./runtime.mjs";
+import { transportCause, verifyManifest } from "./route-cdn.mjs";
+export { verifyManifest };
 import { safeFetch } from "../net.mjs";
+import { PROBE_INTERVAL_MS, ProbeRotation, retryDelay, unavailableSample } from "../stream-probes.mjs";
 
 export const officialSites = Object.freeze({
   huangguo: "https://d99c8.fsiczmhnrk.cc",
   huangtao: "https://aihuangdou.com",
 });
-const INTERVAL = 30 * 60_000;
 const COOLDOWN = 3 * 60_000;
 const networkFailure = new Set(["HTTP_0","TIMEOUT","ROUTE_LOOKUP","HTTP_500","HTTP_502","HTTP_503","HTTP_504"]);
 const methods = new Set(["home", "category", "search", "detail", "play"]);
@@ -23,44 +28,29 @@ export function validRoute(source, site) {
     /^https:\/\/(?:[a-z0-9]{3,32}\.[a-z0-9]{5,40}\.cc|[a-z0-9]{5,40}\.cloudfront\.net)$/.test(site);
 }
 
-export async function verifyManifest(raw, site, signal, request = safeFetch) {
-  const url = new URL(raw);
-  if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash ||
-      !(url.origin === site || /^[a-z0-9-]+\.bustvg\.cn$/.test(url.hostname)) ||
-      !/\.m3u8$/i.test(url.pathname)) return false;
-  const response = await request(url.href, {
-    signal, timeoutMs: 4500, redirect: "manual", allowPrivate: false,
-  });
-  if (response.status !== 200 || response.url !== url.href) {
-    response.discard();
-    return false;
-  }
-  const bytes = await readResponseLimited(response, { signal, maxBytes: 1024 * 1024, timeoutMs: 4500 });
-  const lines = bytes.toString("utf8").trim().split(/\r?\n/).map(l => l.trim());
-  if (lines[0] !== "#EXTM3U") return false;
-  const index = lines.findIndex(line => /^#EXTINF:/.test(line) && Number.parseFloat(line.slice(8)) > 0);
-  if (index < 0 || !lines[index + 1] || lines[index + 1].startsWith("#")) return false;
-  const part = new URL(lines[index + 1], url);
-  // 两个官方清单共用轮换分片节点。仅认可清单主机与分片主机的特定组合。
-  const rotatedSegment = (url.hostname === "yd-lphu-hls.bustvg.cn" || url.hostname === "yd-ymwq-hls.bustvg.cn") &&
-    /^tp[1-9]\.bnghgs\.cn$/.test(part.hostname);
-  const taoSegment = url.hostname === "yd-ymwq-hls.bustvg.cn" &&
-    (part.hostname === "tp1.xafakw.cn" || part.hostname === "tp2.xafakw.cn");
-  if (part.protocol !== "https:" || part.port || part.username || part.password || part.hash ||
-      !(part.origin === url.origin || rotatedSegment || taoSegment || /^tp\d+\.hfdqcn\.cn$/.test(part.hostname)) ||
-      !/\.ts$/i.test(part.pathname)) return false;
-  // 只读取首片开头，避免仅凭 200 的错误页面或不可达的媒体主机切换线路。
-  const sample = await request(part.href, {
-    signal, timeoutMs: 4500, redirect: "manual", allowPrivate: false,
-    headers: { range: "bytes=0-1023" },
-  });
-  if (sample.status !== 206 || sample.url !== part.href ||
-      !/^bytes 0-1023\/\d+$/.test(sample.headers.get("content-range") || "")) {
-    sample.discard();
-    return false;
-  }
-  const chunk = await readResponseLimited(sample, { signal, maxBytes: 1024, timeoutMs: 4500 });
-  return chunk.length === 1024 && !/^\s*</.test(chunk.toString("utf8", 0, 32));
+// 只保存站点来源，不保存签名地址、剧号、会话或授权。缓存只决定复检次序。
+function readRoute(file, source) {
+  if (!file) return;
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > 512 || stat.nlink !== 1) return;
+    const saved = JSON.parse(fs.readFileSync(fd, "utf8"));
+    if (saved?.source === source && saved.version === 1 && validRoute(source, saved.site) &&
+        Number.isSafeInteger(saved.at) && saved.at > 0 && saved.at <= Date.now()) return saved;
+  } catch { /* 冷启动或缓存不可用时继续用内置入口。 */ }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+function saveRoute(file, source, site, switchedAt) {
+  if (!file || !validRoute(source, site)) return;
+  const prior = readRoute(file,source);
+  if (prior?.site === site && (prior.switchedAt ?? null) === switchedAt) return;
+  const temp = file+"."+randomUUID()+".tmp";
+  fs.writeFileSync(temp, JSON.stringify({version:1,source,site,at:Date.now(),switchedAt}), {mode:0o600, flag:"wx", flush:true});
+  try { fs.renameSync(temp,file); }
+  catch(error) { fs.unlinkSync(temp); throw error; }
 }
 
 export class OfficialRouteRuntime extends SourceRuntime {
@@ -68,7 +58,18 @@ export class OfficialRouteRuntime extends SourceRuntime {
     super(options);
     this.sourceHealth = options.sourceHealth;
     this.site = officialSites[this.meta.id];
+    this.routeFile = options.dataDir && this.site ? path.join(options.dataDir, "verified-route-"+this.meta.id+".json") : null;
+    const prior = readRoute(this.routeFile,this.meta.id);
+    this.preferred = prior?.site !== this.site ? prior?.site : null;
+    this.lastSwitchAt = Number.isSafeInteger(prior?.switchedAt) && prior.switchedAt > 0 && prior.switchedAt <= prior.at
+      ? prior.switchedAt : null;
+    // 连续成功只能来自本次运行中的定时复检。重启不把缓存当成一次成功。
+    this.primaryState = {primary:"unknown", primaryCheckedAt:null, primaryCause:"", primarySuccesses:0};
+    this.primaryRotation = new ProbeRotation();
     this.nextCheck = 0;
+    this.rotation = new ProbeRotation();
+    this.failedChecks = 0;
+    this.probeRequest = safeFetch;
     this.publicOnly = true;
     this.abort = new AbortController();
   }
@@ -80,58 +81,122 @@ export class OfficialRouteRuntime extends SourceRuntime {
 
   schedule(delay) {
     clearTimeout(this.timer);
-    this.sourceHealth?.scheduled(this.meta.id, Date.now() + delay);
-    this.timer = setTimeout(() => { void this.checkRoutes(); }, delay);
+    const due = Date.now() + delay;
+    this.sourceHealth?.scheduled(this.meta.id, due);
+    this.timer = setTimeout(() => {
+      if (this.disposed) return;
+      const left = Math.max(due, this.nextCheck) - Date.now();
+      if (left > 0) return this.schedule(left);
+      void this.checkRoutes({scheduled:true});
+    }, delay);
     this.timer.unref();
   }
 
-  async probe(site, retry) {
+  async probe(site, retry, round = { failures: new Set() }) {
+    let items;
+    const report = {catalog:"unknown", cause:"ROUTE_SAMPLE"};
+    (round.sites ??= new Map()).set(site, report);
     try {
-      const response = await super.call("via", [site, "probe", []], 14_000);
-      const valid = await verifyManifest(response?.url, site, this.abort.signal);
-      if (!valid) this.pushLog("[线路] 播放清单或首片校验未通过");
-      return valid;
+      const list = await super.call("via", [site, "probeList", []], 6000);
+      if (!list?.length) {
+        report.cause = "ROUTE_CATALOG";
+        report.catalog = "failed";
+        return false;
+      }
+      report.catalog = "ok";
+      // 同一轮恢复复检只取一部。候选首页换了顺序时，仍按原剧号和剧名核实详情。
+      if (round.primaryOnly) items = this.primaryRotation.candidates(list).slice(0, 1);
+      else items = round.recoverySample ? [round.recoverySample] : this.rotation.candidates(list);
     } catch (error) {
+      report.catalog = "failed";
+      report.cause = transportCause(error, "ROUTE_CATALOG");
       if (networkFailure.has(error.code)) retry?.add(site);
       return false;
     }
+    const limit = round.recovering || round.hintOnly || round.failures.size >= 3 ? 1 : 3 - round.failures.size;
+    let attempts = 0;
+    for (const item of items) {
+      if (this.disposed || attempts >= limit) break;
+      (round.primaryOnly ? this.primaryRotation : this.rotation).mark(item.id);
+      let response;
+      try {
+        response = await super.call("via", [site, "probe", [item]], 10_000);
+      } catch (error) {
+        if (!attempts && networkFailure.has(error.code)) retry?.add(site);
+        if (!attempts && !unavailableSample(error)) report.cause = transportCause(error,"ROUTE_CATALOG");
+        continue;
+      }
+      if (this.disposed) break;
+      if (response?.streamError && unavailableSample({code:response.streamError})) continue;
+      attempts++;
+      retry?.delete(site);
+      if (round.recovering) round.recoverySample = item;
+      let cause = transportCause(response, response?.streamError ? "ROUTE_PLAYBACK" : "ROUTE_MANIFEST");
+      if (!response?.streamError && await verifyManifest(response?.url, site, this.abort.signal, this.probeRequest,
+          {source:this.meta.id, failed:code=>{ cause = code; }})) {
+        report.cause = "";
+        return true;
+      }
+      if (this.disposed) return false;
+      report.cause = cause;
+      round.streamCause = cause;
+      round.failures.add(item.id);
+      this.pushLog("[线路] 取流校验未通过 "+cause);
+    }
+    return false;
   }
 
   async waitForLookups() {
     await delay(12_000, undefined, { signal: this.abort.signal });
   }
 
-  async inspect() {
-    const current = this.site;
-    // 先独立核实，单个剧目异常、下架、权限限制都不应直接触发切换。
-    if (await this.probe(current)) {
-      this.pushLog("[线路] 当前线路验证通过 " + current);
+  async inspect(round) {
+    const current = this.site, primary = officialSites[this.meta.id];
+    const preferred = this.preferred;
+    const retry = new Set();
+    if (preferred) {
+      // 缓存只作一次优先尝试，旧站失效不能用掉当前站的三部样本。
+      const hint = {...round, failures:new Set(), hintOnly:true};
+      if (await this.probe(preferred, retry, hint)) {
+        if (this.disposed) return false;
+        this.site = preferred;
+        this.pushLog("[线路] 上次可用站点已重新验证");
+        return true;
+      }
+      if (this.disposed) return false;
+      if (round.recovering) round.recoverySample = hint.recoverySample;
+    }
+    if (await this.probe(current, null, round)) {
+      this.pushLog("[线路] 当前线路验证通过");
       return true;
     }
     if (this.disposed) return false;
-    const primary = officialSites[this.meta.id];
-    // 当前备用域名也可能过期。先回测内置主站，主站仍不可用再查发布页。
-    if (current !== primary && await this.probe(primary)) {
+    if (current !== primary && await this.probe(primary, null, round)) {
       if (this.disposed) return false;
       this.site = primary;
-      this.pushLog("[线路] 主站验证通过，自动切换 " + current + " → " + primary);
+      this.pushLog("[线路] 自动切换至已验证的主站");
       return true;
     }
-    const listed = await super.call("officialRoutes", [], 10_000);
-    if (!Array.isArray(listed)) return false;
+    if (this.disposed) return false;
+    let listed;
+    try { listed = await super.call("officialRoutes", [], 10_000); }
+    catch (error) {
+      if (this.meta.id !== "huangtao" || !retry.size || !networkFailure.has(error.code)) throw error;
+      listed = [];
+    }
+    if (!Array.isArray(listed)) listed = [];
     const candidates = [...new Set(listed.slice(0, 5))].filter(candidate =>
-      candidate !== current && candidate !== primary && validRoute(this.meta.id, candidate));
-    const retry = new Set();
+      candidate !== current && candidate !== primary && candidate !== preferred && validRoute(this.meta.id, candidate));
     const check = async (sites, transient) => {
       for (const candidate of sites) {
         if (this.disposed) return false;
-        if (!await this.probe(candidate, transient)) {
-          this.pushLog("[线路] 验证未通过 " + candidate);
+        if (!await this.probe(candidate, transient, round)) {
+          this.pushLog("[线路] 候选验证未通过 " + (round.sites.get(candidate)?.cause || "ROUTE_CATALOG"));
           continue;
         }
         if (this.disposed) return false;
         this.site = candidate;
-        this.pushLog("[线路] 验证通过，自动切换 " + current + " → " + candidate);
+        this.pushLog("[线路] 验证通过，自动切换至备用站");
         return true;
       }
       return false;
@@ -147,33 +212,131 @@ export class OfficialRouteRuntime extends SourceRuntime {
     return false;
   }
 
-  checkRoutes() {
+  // 定时复检主站只取一个样本，使用独立的轮换、失败样本与报告。
+  // 不动当前请求的站点、取流统计、来源告警或排队状态。
+  async recheckPrimary(main, round) {
+    const sites = new Map();
+    let ok = false, cause;
+    try {
+      ok = await this.probe(main, null, {sites, failures:new Set(), primaryOnly:true});
+      cause = sites.get(main)?.cause;
+    } catch (error) {
+      cause = transportCause(error, "ROUTE_CATALOG");
+    }
+    if (this.disposed) return;
+    const successes = ok ? this.primaryState.primarySuccesses + 1 : 0;
+    this.primaryState = {primary:ok ? "ok" : "failed", primaryCheckedAt:Date.now(),
+      primaryCause:ok ? "" : cause || "ROUTE_CATALOG", primarySuccesses:successes};
+    if (successes >= 2) {
+      this.site = main;
+      round.returned = "confirmed";
+      this.pushLog("[线路] 主站连续两轮验证通过，已切回主站");
+    }
+  }
+
+  async selectRoute(round, scheduled) {
+    const main = officialSites[this.meta.id];
+    const ok = await this.inspect(round).catch(() => false);
+    if (this.disposed) return false;
+    const result = round.sites.get(main);
+    if (result || (ok && this.site === main)) {
+      // 本轮选线已经查过主站。备用故障时只需主站通过一次，无需再等一小时。
+      const healthy = ok && this.site === main;
+      this.primaryState = {primary:healthy ? "ok" : "failed", primaryCheckedAt:Date.now(),
+        primaryCause:healthy ? "" : result?.cause || "ROUTE_CATALOG", primarySuccesses:healthy ? 1 : 0};
+      if (healthy && round.from !== main) round.returned = "emergency";
+    } else if (ok && scheduled && this.site !== main && Date.now() >= this.primaryNextCheckAt()) {
+      // 先让前台使用已经核实的备用站，不必等待可能超时的主站。
+      this.preferred = null;
+      round.ready?.();
+      await this.recheckPrimary(main, round);
+    }
+    return ok;
+  }
+
+  primaryNextCheckAt() {
+    const at = this.primaryState.primaryCheckedAt;
+    return at === null ? 0 : at + PROBE_INTERVAL_MS;
+  }
+
+  checkRoutes({scheduled=false} = {}) {
     if (this.checking) return this.checking;
     if (this.disposed) return Promise.resolve(false);
-    if (Date.now() < this.nextCheck) {
-      if (this.timer) this.schedule(this.nextCheck - Date.now() + 1000);
-      return Promise.resolve(false);
-    }
-    const previous = this.site, sample = this.sourceHealth?.sample(this.meta.id, "stream");
-    this.checking = this.inspect().catch(() => false).then(ok => {
-      this.failed = !ok;
+    if (Date.now() < this.nextCheck) return Promise.resolve(false);
+    const previous = this.site, id = this.meta.id;
+    const sample = this.sourceHealth?.sample(id, "stream");
+    const catalog = this.sourceHealth?.sample(id, "catalog");
+    const round = {from:this.preferred || previous, sites:new Map(), failures:new Set(),
+      recovering:this.sourceHealth?.streamOpen?.(id) ?? this.recovering};
+    if (this.preferred) this.selection = new Promise(resolve=>{round.ready = resolve;});
+    this.checking = this.selectRoute(round, scheduled).then(ok => {
+      this.failedChecks = ok ? 0 : this.failedChecks + 1;
+      this.recovering = !ok && (round.recovering || round.failures.size >= 3);
       if (!this.disposed) {
-        if (ok) sample?.success(this.site === officialSites[this.meta.id] ? "primary" : "backup", previous !== this.site);
-        else sample?.failure();
+        const current = round.sites.get(previous);
+        const others = [...round.sites.keys()].filter(site=>site!==previous);
+        const changed = ok && this.site !== round.from;
+        if (changed) this.lastSwitchAt = Date.now();
+        // 重启复用上次站点时，候选核验通过，但没有发生新的切换。
+        const selected = changed || this.site !== previous;
+        const route = this.site === officialSites[id] ? "primary" : "backup";
+        const last = round.sites.get(others.at(-1));
+        this.sourceHealth?.routeCheck?.(id, {
+          active:route, ...this.primaryState, returned:round.returned || null, lastSwitchAt:this.lastSwitchAt,
+          primaryNextCheckAt:route === "primary" ? null
+            : ok ? this.primaryNextCheckAt() || null : Date.now() + retryDelay(this.failedChecks),
+          current:ok ? "ok" : current?.catalog || "unknown",
+          candidate:selected ? "ok" : last ? "failed" : "unknown",
+          cause:current?.cause || "",
+          candidateCause:selected ? "" : last?.cause || "",
+        });
+        if (ok) {
+          try { saveRoute(this.routeFile,id,this.site,this.lastSwitchAt); }
+          catch { this.pushLog("[线路] 无法保存最近验证的站点"); }
+          sample?.success(route, changed);
+        } else if (round.failures.size >= 3) sample?.failure({code:round.streamCause},3);
+        else if (round.recovering && round.failures.size) sample?.failure({code:round.streamCause});
+        // 候选站即使列出了目录，也不代表前台当前站点可以访问。
+        if (ok || current?.catalog === "ok") catalog?.success();
+        else if (current?.catalog === "failed") catalog?.failure({code:current.cause});
+        // 在途请求可能刚刚触发了新告警。保留旧请求不能清除新告警的保护，
+        // 另起一轮复查，不能等到常规的一小时之后。
+        if (ok && this.sourceHealth?.incidentOpen?.(id)) this.failedChecks = 1;
       }
       if (!ok && !this.disposed) this.pushLog("[线路] 暂无通过验证的新线路，保留当前地址");
       return ok;
     }).finally(() => {
-      this.nextCheck = Date.now() + COOLDOWN;
+      round.ready?.();
+      this.selection = null;
+      this.preferred = null;
+      let delay = this.failedChecks ? retryDelay(this.failedChecks) : PROBE_INTERVAL_MS;
+      // 前台额外验线不能不断推迟已排定的主站复检。
+      const due = this.primaryNextCheckAt();
+      if (!this.failedChecks && this.site !== officialSites[id] && due) {
+        delay = Math.min(delay, Math.max(1, due - Date.now()));
+      }
+      // 定时复检最多间隔一小时，用户访问失败仍能在原有冷却期后触发换线。
+      this.nextCheck = Date.now() + Math.min(COOLDOWN, delay);
       this.checking = null;
-      if (this.timer && !this.disposed) this.schedule(this.failed ? COOLDOWN + 1000 : INTERVAL);
+      if (this.timer && !this.disposed) this.schedule(delay);
     });
     return this.checking;
   }
 
   async call(method, args = [], timeoutMs = 40000) {
     if (!methods.has(method)) return super.call(method, args, timeoutMs);
-    const start = Date.now(), previous = this.site;
+    const start = Date.now();
+    if (this.preferred) {
+      let timer;
+      try {
+        const pending = this.checkRoutes({scheduled:!!this.timer});
+        await Promise.race([this.selection || pending,new Promise(resolve=>{
+          timer=setTimeout(resolve,Math.min(8000,Math.floor(timeoutMs/2)));
+        })]);
+      } finally { clearTimeout(timer); }
+      timeoutMs = Math.max(1,timeoutMs - (Date.now()-start));
+    }
+    const previous = this.site, invoked = Date.now();
     const invoke = (origin, limit) => super.call("via", [origin, method, args], limit);
     try {
       return await invoke(previous, timeoutMs);
@@ -184,13 +347,13 @@ export class OfficialRouteRuntime extends SourceRuntime {
       if (this.site === previous) {
         const checking = this.checkRoutes();
         if (method === "play" && err.code !== "ROUTE_LOOKUP") throw err;
-        const budget = Math.min(18_000, timeoutMs - (Date.now() - start) - 2500);
+        const budget = Math.min(18_000, timeoutMs - (Date.now() - invoked) - 2500);
         if (budget <= 0) throw err;
         let timer;
         try { await Promise.race([checking, new Promise(resolve => { timer = setTimeout(resolve, budget); })]); }
         finally { clearTimeout(timer); }
       }
-      const left = timeoutMs - (Date.now() - start);
+      const left = timeoutMs - (Date.now() - invoked);
       if (previous === this.site || left < 1000 || (method === "play" && err.code !== "ROUTE_LOOKUP")) throw err;
       return invoke(this.site, left);
     }

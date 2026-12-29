@@ -20,7 +20,8 @@ final class LibraryView {
     private final Map<String,Library.Show> onlineRecent;
     private final WatchShelf watches;
     private Runnable dwell;
-    private Station backgroundRead;
+    private SeasonCatalog.Read backgroundRead;
+    private View catalogCandidate;
     private final TextView[] tabs=new TextView[TABS.length];
     private final List<View> headerItems=new ArrayList<>();
     private TextView memberButton,searchButton;
@@ -104,8 +105,31 @@ final class LibraryView {
     void cancelSummary(){
         if(dwell!=null)a.main.removeCallbacks(dwell);
         dwell=null;
-        if(backgroundRead!=null)backgroundRead.http.dispatcher().cancelAll();
+        catalogCandidate=null;
+        if(backgroundRead!=null)backgroundRead.cancel();
         backgroundRead=null;
+    }
+    // The next screen cancels shelf reads. Transfer just this selection before
+    // replacing the view so the in-flight request remains owned by the detail.
+    SeasonCatalog.Read takeSummary(Library.Season target){
+        SeasonCatalog.Read read=backgroundRead;
+        if(read==null||!read.matches(a.station,account,target))return null;
+        backgroundRead=null;
+        cancelSummary();
+        return read;
+    }
+    // Warm just the settled card. No playback tickets or changes to viewing state.
+    void prefetch(View card,Library.Show item,boolean focused){
+        if(!focused){if(catalogCandidate==card)cancelSummary();return;}
+        cancelSummary();
+        if(a.stopped||a.station==null||!a.station.television||a.directory!=account)return;
+        Library.Season s=item.latest();
+        if(s.mature||!account.online(s.source))return;
+        if(s.online){
+            if(localSeasons.containsKey(s.key()))return;
+        }else if(tab!=LOCAL||s.lastPlayed>0||s.ready<=0||!account.local(s.source))return;
+        catalogCandidate=card;
+        schedule(item,s,null);
     }
     // A settled selection may need the real episode number or a verified total.
     // Only refresh labels on that selection. Background reads never open a player.
@@ -121,31 +145,42 @@ final class LibraryView {
         boolean needsInfo=s.online&&((tab==FEATURED||tab==FAVORITES)&&s.poster.isEmpty()
             ||tab==FEATURED&&!s.validPosition()&&s.description.isEmpty());
         if(!missingNumber&&!needsTotal&&!s.completed()&&!needsInfo)return;
+        schedule(item,s,updated);
+    }
+    private void schedule(Library.Show item,Library.Season s,Runnable updated){
         int pageId=a.request();
         Station station=a.station;
         dwell=()->{
-            if(!a.current(pageId)||a.stopped||station!=a.station||a.directory!=account)return;
-            Station read=station.summary(3000);
-            backgroundRead=read;
-            Library.Season copy=s.copy();
-            a.io.execute(()->{
-                try{
-                    Library.Detail info=SeasonCatalog.load(read,account,item,copy,localSeasons);
-                    a.runOnUiThread(()->{
-                        if(backgroundRead!=read||!a.current(pageId)||a.stopped||a.station!=station
-                                ||account!=a.directory||s!=item.latest()||s.lastPlayed!=copy.lastPlayed)return;
-                        info.apply(s,station.user.isEmpty());
-                        watches.remember(s,info);
-                        updated.run();
-                    });
-                }catch(Station.Denied denied){
-                    a.runOnUiThread(()->{
-                        if(backgroundRead==read&&a.current(pageId)&&a.station==station)a.denied(station);
-                    });
-                }catch(Exception unavailable){ /* Optional labels stay absent until the next successful read. */ }
-            });
+            if(!a.current(pageId)||a.stopped||station!=a.station||a.directory!=account||s!=item.latest())return;
+            if(catalogCandidate!=null&&(!catalogCandidate.hasFocus()||!catalogCandidate.isShown()))return;
+            long stamp=s.lastPlayed;
+            try{
+                SeasonCatalog.Read read=new SeasonCatalog.Read(station,account,item,s,localSeasons,a.main::post);
+                backgroundRead=read;
+                read.start(a.io,(info,failure)->{
+                    if(backgroundRead!=read||!a.current(pageId)||a.stopped||a.station!=station||account!=a.directory)return;
+                    backgroundRead=null;
+                    if(failure instanceof Station.Denied denial){
+                        // A card the member cannot open may return 403 even while
+                        // the account is valid. Never sign out on speculative reads.
+                        if(updated!=null||denial.code==401)a.denied(station);
+                        return;
+                    }
+                    if(BuildConfig.DEBUG&&failure==null)android.util.Log.i("AikanCatalog",
+                        (updated==null?"prefetch":"summary")+" local="+read.localMs+" online="+read.onlineMs);
+                    if(updated==null||failure!=null||s!=item.latest()||s.lastPlayed!=stamp)return;
+                    info.apply(s,station.user.isEmpty());
+                    watches.remember(s,info);
+                    updated.run();
+                });
+                // Optional labels keep their old 3 s budget. Opening the card removes
+                // this timeout and leaves the regular online-only read deadline.
+                dwell=()->{if(backgroundRead==read)cancelSummary();};
+                a.main.postDelayed(dwell,3000);
+            }catch(Station.Denied denied){a.denied(station);}
+            catch(java.io.IOException invalid){ /* Incomplete card, keep its existing labels. */ }
         };
-        a.main.postDelayed(dwell,250);
+        a.main.postDelayed(dwell,updated==null?600:250);
     }
     int historySize(){return history().size();}
     void returnFromSettings(){
@@ -342,6 +377,7 @@ final class LibraryView {
         for(int i=0;i<bar.size();i++){
             final int index=i;
             View item=bar.get(i);
+            RemoteSounds.menuItem(item);
             item.setOnKeyListener((v,key,event)->{
                 if(event.getAction()!=ACTION_DOWN)return false;
                 if(key==KEYCODE_DPAD_LEFT||key==KEYCODE_DPAD_RIGHT){

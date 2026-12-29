@@ -141,6 +141,7 @@ final class SearchShelf {
             if(provider&&session.platforms().size()>1)name+="  ▾";
             TextView tab=pill(bar,name,i*width,0,width-4,36,()->change(target));
             tabs.add(tab);
+            RemoteSounds.menuItem(tab);
             if(chosen)currentTab=tab;
             tab.setSelected(chosen);
             View.OnFocusChangeListener style=(v,f)->{
@@ -174,6 +175,7 @@ final class SearchShelf {
         bar=ui.put(root,new FrameLayout(a),400,84,508,38);
         right=ui.put(root,new FrameLayout(a),400,127,508,384);
         scope=pill(root,"",52,84,294,38,this::chooseScope);
+        RemoteSounds.menuItem(scope);
         input=a.text(root,132,hint(),false,EditorInfo.IME_ACTION_SEARCH);
         FrameLayout.LayoutParams box=(FrameLayout.LayoutParams)input.getLayoutParams();
         box.leftMargin=ui.dx+ui.u(52);box.width=ui.u(294);box.height=ui.u(42);input.setLayoutParams(box);
@@ -655,7 +657,9 @@ final class SearchShelf {
             row.setOnFocusChangeListener((v,f)->{
                 style.onFocusChange(v,f);
                 if(f){page.index=n;counter.setText(count(page));}
+                if(!f||session.online())host.prefetch(v,show,f);
             });
+            if(session.online()&&row.hasFocus())host.prefetch(row,show,true);
             row.setOnClickListener(v->{
                 if(session.busy()||!v.isShown())return;
                 page.index=n;a.dismissKeyboard(input);cancel();host.open(show);

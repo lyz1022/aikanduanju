@@ -148,14 +148,16 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
     const last=inbox.position('source');
     let mark=Number(last||0);
     for(;;){
-      const events=health.events(mark);
+      const events=health.events(mark,{withReason:true});
       if(!events.length){if(last===undefined)inbox.checkpoint('source',mark);break;}
       inbox.atomic(()=>{
         for(const event of events){
           mark=event.seq;
           if(last===undefined)continue; // 初次只建基准，既有事故不补发
+          if(!['source.down','source.recovered','source.primary'].includes(event.type))continue;
           const data={kind:'source',source:event.source,incident:event.incident,sequence:mark,version:String(mark),
-            at:event.at,recovered:event.type==='source.recovered',adult:isMature({source:event.source},sources)};
+            at:event.at,reason:event.reason,recovered:event.type==='source.recovered',primaryReturn:event.type==='source.primary',
+            adult:isMature({source:event.source},sources)};
           inbox.record(data);
           for(const {owner} of db.prepare(`SELECT DISTINCT owner FROM subscriptions WHERE owner>0 AND source=? AND ${subscriptionActiveSQL}=1`).all(event.source))
             inbox.record({...data,owner,subscriptions:current.all(owner,event.source).map(r=>[r.vod_id,r.created_at])});

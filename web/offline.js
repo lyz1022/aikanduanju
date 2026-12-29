@@ -466,7 +466,7 @@
     }
     // 重复点击同一季时共用请求，只执行最后一次操作。换页、切换可见范围或刷新会作废旧响应。
     const loading=new WeakMap();
-    async function loadSeason(s,done) {
+    async function loadSeason(s,done,fromStorage=false) {
       const request=++version,viewer=deps.viewer?.();
       const current=()=>visible && request===version && viewer===deps.viewer?.() && lookup(seasonKey(s))===s;
       const hint=setTimeout(()=>{if(current())message('正在核对本季分集…');},600);
@@ -498,7 +498,8 @@
       }
       allSeasons[allSeasons.indexOf(s)]=full;
       rebuild();
-      if (!shelfBook(full)) return showList();
+      // 整部都已清空的剧在书架中隐藏，空间管理仍需能查看这一季的查缺结果。
+      if (!shelfBook(full) && !(fromStorage&&view?.kind==='storage'&&lookup(seasonKey(full))===full)) return showList();
       return done(full);
     }
     function poster(s, cls = 'of-poster', previous) {
@@ -1111,7 +1112,8 @@
             if(!dialog.open)currentPanel=view;
             return true;
           })) return;
-        } else if (!readOnly && !await refresh(!!stillHere(),action==='confirm'&&!originalView&&!view)) return;
+        } else if (!readOnly && !await refresh(!!stillHere(),
+          originalView?.kind==='storage'||action==='confirm'&&!originalView&&!view)) return;
         if (stillHere()) {
           if (archivePanel) feedback.textContent='';
           done(result);
@@ -2189,7 +2191,7 @@
       const session=page,adult=!hideAdult();
       window.openAikanVersions({deps,panel,message,bytes,button,el,note,adult,season,current:()=>currentPanel,
         valid:()=>visible&&session===page&&adult===!hideAdult()&&dialog.open,
-        onChange:text=>{closePanel();deps.toast(text);refresh();}});
+        onChange:text=>{closePanel();deps.toast(text);refresh(false,view?.kind==='storage');}});
     }
     function episodeNfo(season){
       const session=page,adult=!hideAdult();
@@ -2200,16 +2202,95 @@
       const session=page,adult=!hideAdult();
       window.openAikanRecycle({deps,panel,message,bytes,button,el,note,adult,current:()=>currentPanel,
         valid:()=>visible&&session===page&&adult===!hideAdult()&&dialog.open,
-        onChange:text=>{closePanel();deps.toast(text);refresh();}});
+        onChange:text=>{closePanel();deps.toast(text);refresh(false,view?.kind==='storage');}});
+    }
+    // 只把本次后台核实过的 ID 交给清理预览。候选不替换书架，也不能用于播放。
+    const storageChecked=new WeakSet();
+    function storageRemoval(book){
+      if(!canRemove()||view?.kind!=='storage')return;
+      const owner=deps.viewer?.(),adult=!hideAdult(),origin=view;
+      const seasons=book.seasons.filter(s=>!s.seasonFilesRemoved||available(s));
+      const reason=s=>s.sharedReadOnly?'其他账号也在使用':!writable(s)?'只读资料':
+        s.keep?'已设为保留':s.active?'下载或处理中':s.archiveProtection?'档案待核对':
+        s.orderPending||s.orderWatch?'分集顺序待核对':!seasonRemovable(s)?'没有可清理的本地文件':'';
+      const options=el('div','of-removal-options'),list=el('div','of-removal-seasons');
+      options.setAttribute('role','group');
+      options.setAttribute('aria-label','清理范围');
+      const status=el('span','of-removal-total');
+      status.setAttribute('role','status');
+      function choice(parent,title,detail,size,blocked){
+        const input=el('input');
+        input.type='checkbox';input.disabled=!!blocked;
+        parent.append(el('label','of-removal-option',input,summary(title,detail),
+          el('span','of-removal-size',bytes(size),blocked&&small(blocked))));
+        return input;
+      }
+      const checks=seasons.map(s=>{
+        const count=s.summary?s.ready:s.episodes.filter(ready).length;
+        const detail=[sourceTitle(s),count+' 集',s.merged&&'含合并视频'].filter(Boolean).join(' · ');
+        return choice(list,seasonName(s),detail,s.bytes,reason(s));
+      });
+      const blocked=checks.filter(input=>input.disabled).length;
+      const all=seasons.length>1&&choice(options,'全系列','共 '+seasons.length+' 季',total(seasons,s=>s.bytes),
+        blocked?'有 '+blocked+' 季不可清理':'');
+      options.append(list);
+      // 全系列只控制勾选。预览始终按列表顺序提交具体的季，不能按季号合并或推算范围。
+      const selectedSeasons=()=>seasons.filter((_,i)=>checks[i].checked);
+      const next=button('预览清理范围',()=>{
+        const chosen=selectedSeasons();
+        if(!chosen.length||!dialog.open||origin!==view||owner!==deps.viewer?.()||adult!==!hideAdult()||!canRemove()||
+           chosen.some(s=>lookup(seasonKey(s))!==s||reason(s)))return message('清理范围已变化，请重新选择。');
+        preview(chosen,false,null,true);
+      },'btn');
+      function update(){
+        const chosen=selectedSeasons();
+        if(all){
+          all.checked=chosen.length===seasons.length;
+          all.indeterminate=chosen.length>0&&!all.checked;
+        }
+        next.disabled=!chosen.length;
+        status.replaceChildren('已选 '+chosen.length+' 季',small('视频 '+bytes(total(chosen,s=>s.bytes))));
+      }
+      options.onchange=event=>{
+        if(event.target===all&&!all.disabled){
+          for(const input of checks)input.checked=all.checked;
+        }
+        update();
+      };
+      update();
+      panel('选择清理范围',el('h3','',book.title),
+        note((all?'可多选。':'')+'仅清理所选季的本地视频和媒体资料，保留订阅及观看历史。'),
+        options,el('div','of-removal-buttons',status,button('取消',closePanel,'btn ghost'),next));
+    }
+    function storageCandidates(response){
+      if(!response?.storageCheck||!Array.isArray(response.items))throw new Error('未取得核对结果');
+      const seasons=new Set(),items=[];
+      for(const row of response.items){
+        const key=seasonKey(row),s=lookup(key);
+        if(!s||!writable(s)||s.keep||s.active||s.archiveProtection||s.orderWatch||concern(s))continue;
+        if(row.groupId!==groupKey(s)||row.season!==s.season||row.updatedAt!==s.updatedAt)return null;
+        if(seasons.has(key)||!Array.isArray(row.episodes)||!row.episodes.length||
+          new Set(row.episodes.map(e=>e.id)).size!==row.episodes.length||
+          row.episodes.some(e=>!e.id||!Number.isSafeInteger(e.number)||e.number<1||
+            !Number.isSafeInteger(e.bytes)||e.bytes<1||typeof e.cleanable!=='boolean')){
+          throw new Error('未取得有效的核对结果');
+        }
+        seasons.add(key);
+        const item={...s,episodes:row.episodes,originalsVerified:row.originalsVerified===true};
+        storageChecked.add(item);
+        items.push(item);
+      }
+      return items;
     }
     function storage(report,restoring=false) {
       if(accountMode()&&!may('admin'))return showList();
-      if (data.shelf) return refresh(true).then(ok=>{if(ok)storage(report,restoring);});
       const used=total(data.items,s=>s.bytes);
       const sorted=[...books].sort((a,b)=>b.bytes-a.bytes);
       const occupied=el('div','of-meter');
       const palette=['#c13f30','#d9794d','#d3a36e','#c9b596','#aea191','#908376'];
-      for (const [i,b] of sorted.entries()){
+      const segments=sorted.slice(0,5);
+      if(sorted.length>5)segments.push({title:'其他剧目',bytes:total(sorted.slice(5),b=>b.bytes)});
+      for (const [i,b] of segments.entries()){
         if(!b.bytes)continue;
         const segment=el('i');
         segment.style.flex=String(b.bytes);
@@ -2218,21 +2299,19 @@
         occupied.append(segment);
       }
       const space=data.storage||{};
-      const verified=data.items.filter(s=>s.originalsVerified&&writable(s)&&!s.keep&&!s.active&&!concern(s));
-      const cleanable=data.items.filter(s=>writable(s)&&!s.active&&!s.keep&&!concern(s)&&s.episodes.some(e=>e.cleanable&&ready(e)));
-      const size=total(cleanable,s=>total(s.episodes,e=>e.cleanable&&ready(e)?e.bytes:0));
       const stat=(name,n)=>el('div','',small(name),el('span','of-storage-size',bytes(n)));
-
-      const list=el('div','',row(stat(hideAdult()?'可见视频占用':'视频占用',used),stat('已看可清理',size)),
-        occupied,note('硬盘可用 '+bytes(space.free)+' / '+bytes(space.total)));
+      const amount=el('span','of-storage-size'),merged=el('div'),previewAction=el('span');
+      amount.setAttribute('role','status');
+      const list=el('div','',el('div','of-row of-storage-stats',stat(hideAdult()?'可见视频占用':'视频占用',used),
+          canRemove()&&el('div','of-clean-stat',small('已看可清理'),previewAction,amount)),
+        occupied,el('p','of-note of-storage-note',data.shelf&&el('span','','占用按下载记录统计'),
+          el('span','','硬盘可用 '+bytes(space.free)+' / '+bytes(space.total))));
       if (data.canManage) {
         list.append(actions(may('admin')&&button([icon('settings'),'全局设置'],()=>preferences()),
           may('admin')&&button('扫描本地目录',()=>submit('scan',{},r=>storage(r.report))),
           may('admin')&&button('片库核验',auditLibrary),
           window.openAikanVersions&&may('admin')&&button('重复检测',()=>openVersions()),
-          window.openAikanRecycle&&button('回收区',openRecycle),
-          size>0&&button('预览清理 '+bytes(size),()=>preview(cleanable,true))));
-        if(verified.length)list.append(button([icon('layers'),'清理已合并原片 · '+verified.length+' 季'],()=>mergedCleanup(verified),'btn ghost of-full'));
+          window.openAikanRecycle&&button('回收区',openRecycle)),merged);
         if(may('admin'))list.append(el('div','of-library-tools',
           button([icon('layers'),'补齐本地档案'],()=>archiveAction('backfill')),
           button([icon('refresh-cw'),'重建媒体索引'],()=>archiveAction('rebuild'))));
@@ -2243,20 +2322,52 @@
         el('h3','','按占用空间排序'));
       for (const b of sorted) {
         const s=b.recent;
-        const item=button([poster(s,'of-thumb'),summary(b.title,bytes(b.bytes)+' · '+b.count+' 集可播'+(b.seasons.some(v=>v.merged?.file)?' · 已合并':''))],()=>details(s,'files'),'of-link of-desc');
-        list.append(el('div','of-row of-line',item,writable(s)&&button(b.keep?'管理保护':'设为保留',()=>{
+        const usage=el('span','of-book-usage',el('span','',bytes(b.bytes)),el('span','',b.count+' 集可播'),
+          b.seasons.some(v=>v.summary?v.merged:v.merged?.file)&&el('span','','已合并'));
+        const item=button([poster(s,'of-thumb'),summary(b.title,usage)],()=>details(s,'files'),'of-link of-desc');
+        const clean=canRemove()&&button('清理',()=>storageRemoval(b),'btn ghost of-storage-clean');
+        const protect=writable(s)&&button(b.keep?'管理保护':'设为保留',()=>{
           if (b.keep) return details(b.seasons.find(v=>v.keep),'files');
           submit('protect',{...keyBody(s),keep:true,whole:true,targets:protectionTargets(s)},()=>storage());
-        })));
+        });
+        list.append(el('div','of-row of-line of-storage-entry',item,(clean||protect)&&actions(clean,protect)));
       }
-      const removed=data.items.filter(s=>!available(s)||s.episodes.some(ep=>ep.status==='cleaned'));
+      const cleaned=s=>s.summary&&s.facts?.excluded!=null?s.facts.excluded:s.episodes.filter(ep=>ep.status==='cleaned').length;
+      const removed=data.items.filter(s=>!available(s)||cleaned(s)>0);
       if (removed.length) list.append(el('h3','of-note','已清理与待处理'));
-      for (const s of removed) list.append(line(caption(s),s.episodes.filter(ep=>ep.status==='cleaned').length+' 集已清理',
-        button('查缺补集',()=>details(s,'check'))));
+      for (const s of removed) list.append(line(caption(s),cleaned(s)+' 集已清理',
+        button('查缺补集',()=>s.summary?loadSeason(s,full=>details(full,'check'),true):details(s,'check'))));
       const initial=view?.kind!=='storage';
       enter({kind:'storage'},restoring);
       root.replaceChildren(el('section','of-storage',breadcrumb('空间管理'),el('h1','lh-title','空间管理'),list,pageFeedback));
       if(initial)window.scrollTo(0,0);
+      const origin=view,owner=deps.viewer?.(),adult=!hideAdult();
+      const current=()=>visible&&view===origin&&owner===deps.viewer?.()&&adult===!hideAdult()&&canRemove();
+      async function check(){
+        if(!current())return;
+        amount.textContent='核对中…';
+        try{
+          const useShelf=data.shelf;
+          const response=useShelf&&await deps.getJson('/api/offline',{view:'storage',adult:adult?'1':'0'},{timeoutMs:120000});
+          if(!current())return;
+          const candidates=useShelf?storageCandidates(response):
+            data.items.filter(s=>writable(s)&&!s.active&&!s.keep&&!concern(s));
+          if(!candidates){
+            amount.replaceChildren(button('刷新片库',()=>refresh(false,true),'of-link of-storage-retry','片库已变化，刷新片库'));
+            return;
+          }
+          const verified=candidates.filter(s=>s.originalsVerified);
+          const cleanable=candidates.filter(s=>s.episodes.some(e=>e.cleanable));
+          const size=total(cleanable,s=>total(s.episodes,e=>e.cleanable?e.bytes:0));
+          amount.textContent=bytes(size);
+          if(size)previewAction.append(button('预览清理',()=>current()&&preview(cleanable,true),'of-link of-storage-preview'));
+          if(verified.length)merged.replaceChildren(button([icon('layers'),'清理已合并原片 · '+verified.length+' 季'],
+            ()=>current()&&mergedCleanup(verified),'btn ghost of-full'));
+        }catch{
+          if(current())amount.replaceChildren(button('重新核对',check,'of-link of-storage-retry','清理空间核对失败，重新核对'));
+        }
+      }
+      check();
     }
     function removalError(error) {
       panel('无法核对清理范围',note(error.message||'未删除文件，请稍后再试。'),button('关闭',closePanel,'of-link of-full'));
@@ -2284,17 +2395,18 @@
     }
     function preview(seasons,watchedOnly,picking,whole=false,mergedOriginals=false) {
       if(!canRemove())return;
-      const batch=whole && editing && !view && data.shelf;
+      const batch=whole && (view?.kind==='storage'||editing&&!view&&data.shelf);
       const viewer=deps.viewer?.(),adult=!hideAdult();
       const allowed=()=>canRemove()&&viewer===deps.viewer?.()&&adult===!hideAdult();
-      if (!batch && seasons.some(s=>s.summary)) return message('请先核对本地文件');
+      const verifiedStorage=view?.kind==='storage'&&!whole&&(watchedOnly||mergedOriginals)&&seasons.every(s=>storageChecked.has(s));
+      if (!batch && !verifiedStorage && seasons.some(s=>s.summary)) return message('请先核对本地文件');
       if (lock) return message('上一项操作还在处理');
       if(whole && seasons.some(s=>!writable(s)||s.keep||s.active))return message('有保护、只读或使用中的季，请重新核对范围');
       // 精简书架只带续播锚点，不能据此列出待删分集。混合了已打开的完整季时也统一按季核对。
       const plans=batch ? seasons.filter(seasonRemovable).map(s=>({
         s,count:s.summary?s.ready:s.episodes.filter(ready).length,movie:!!s.merged
       })) : seasons.filter(s=>writable(s)&&!s.keep&&!s.active).map(s=>({
-        s,eps:s.episodes.filter(ep=>ready(ep)&&(!watchedOnly||ep.cleanable&&ready(ep))&&(!picking||picking.has(ep.id)))
+        s,eps:s.episodes.filter(ep=>(verifiedStorage||ready(ep))&&(!watchedOnly||ep.cleanable)&&(!picking||picking.has(ep.id)))
       })).filter(v=>v.eps.length||whole&&seasonRemovable(v.s));
       if (!plans.length) return message('没有可清理的分集');
       const groups=plans.map(({s,eps,count,movie})=>batch?
@@ -2321,10 +2433,13 @@
         const scope=[count&&count+' 集',merged&&merged+' 个合并长视频',media?.count&&media.count+' 份资料'].filter(Boolean).join('、')||
           media.folders+' 个空目录';
         const origin=view;
-        panel(result.recycle?'确认移入回收区':'确认清理范围',el('h3','',scope+' · 共 '+bytes(result.bytes+(media?.bytes||0))),
+        const storageSeries=whole&&view?.kind==='storage';
+        panel(result.recycle?'确认移入回收区':'确认清理范围',
+          storageSeries&&el('h3','',plans[0].s.seriesName||plans[0].s.title),
+          el(storageSeries?'p':'h3','',scope+' · 共 '+bytes(result.bytes+(media?.bytes||0))),
           ...plans.map(({s,eps,movie},i)=>{
             const checked=batch?verified[i].numbers.map(number=>({number})):eps;
-            return line(caption(s),[checked.length?'第 '+ranges(checked)+' 集':'',
+            return line(storageSeries?seasonName(s):caption(s),[checked.length?'第 '+ranges(checked)+' 集':'',
               whole&&(batch?movie:s.merged?.file)?'合并长视频':'',checked.length&&fileHint(s),
               whole&&!checked.length&&!(batch?movie:s.merged?.file)&&'本季视频已清理'].filter(Boolean).join('、'),small(sourceTitle(s)));
           }),
@@ -2340,7 +2455,8 @@
             return submit('confirm',{token:result.token},()=>{
               selected.clear(); editing=false;
               const updated=origin?.season&&lookup(seasonKey(origin.season));
-              if(shelfBook(updated))details(updated,'info',origin.start);else showList();
+              if(origin?.kind==='storage')storage();
+              else if(shelfBook(updated))details(updated,'info',origin.start);else showList();
             });
           },'btn ghost danger of-full'));
       },true);

@@ -2,7 +2,7 @@
 name: aikanduanju
 services:
   aikanduanju:
-    image: aikanduanju:2.5.2-local
+    image: aikanduanju:2.5.5-local
     build: .
     container_name: aikanduanju
     # 推荐从 2 核起步。在 .env 中可按需调整 CPU 时间配额，0 表示不额外限制。
@@ -34,7 +34,7 @@ services:
 
       # ---------- 播放通道监控 ----------
       PLAYBACK_MONITOR: "1"
-      PLAYBACK_MONITOR_INTERVAL_MINUTES: "10"
+      PLAYBACK_MONITOR_INTERVAL_MINUTES: "60"
       PLAYBACK_ALERT_THRESHOLD: "3"
       # 异常与追更提醒只写入站内消息中心。
 

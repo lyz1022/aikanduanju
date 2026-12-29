@@ -4,12 +4,16 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.SoundPool;
 import android.util.Log;
+import android.view.View;
 
 /** Short local key contact on menu changes. No audio focus or system volume changes. */
 final class RemoteSounds {
     private final SoundPool pool;
     private final int sound;
     private boolean ready;
+
+    static void menuItem(View view){view.setTag(R.id.tv_menu_item,Boolean.TRUE);}
+    static boolean isMenuItem(View view){return view!=null&&Boolean.TRUE.equals(view.getTag(R.id.tv_menu_item));}
 
     RemoteSounds(Context context){
         pool=new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(

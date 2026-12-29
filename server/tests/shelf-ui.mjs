@@ -76,6 +76,7 @@ async function check(browser,width) {
         records.requests.push([path,params?.view||'full',params?.seriesId||'']);
         const base={settings:{},storage:{},canManage:!records.readOnly};
         if(params?.view==='shelf')return {...base,shelf:true,items:structuredClone(shelf)};
+        if(params?.view==='storage')return {storageCheck:true,items:[]};
         if(params?.view==='season'){
           if(records.delay)await new Promise(resolve=>records.requestsPending.push(resolve));
           const verified=structuredClone(records.mismatch?another:full.find(s=>s.seriesId===params.seriesId));
@@ -211,7 +212,7 @@ async function check(browser,width) {
   await open();
   await button('空间管理').click();
   await page.locator('.of-storage').waitFor();
-  assert.equal((await records()).at(-1),'full');
+  assert.equal((await records()).at(-1),'storage');
   await button('片库核验').click();
   await button('开始核验').click();await button('暂停核验').click();await button('继续核验').click();
   await page.getByText('分季文件已核实',{exact:false}).first().waitFor();

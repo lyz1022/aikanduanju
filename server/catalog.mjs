@@ -6,6 +6,7 @@ import { suggestSeries } from "./library.mjs";
 import { createCovers } from "./covers.mjs";
 import { createHash } from "node:crypto";
 import { fail } from "./errors.mjs";
+import { ProbeRotation, probeHongguo } from "./stream-probes.mjs";
 import { detailFailure } from "./availability.mjs";
 import { transcodeAvailable, hevcTranscodeEnabled } from "./transcode.mjs";
 import { withTimeout, titleKey, titleScore } from "./util.mjs";
@@ -355,6 +356,7 @@ function createBuiltinSearch(provider) {
 
 export function createCatalog({ provider, sources, observeDirectory }) {
   const covers = createCovers(sources);
+  const manualProbes = new ProbeRotation();
   // 七猫的已审核脚本只在片单中转出官方完结标志，详情中只有总数。
   // 仅在同一作品 ID、总数一致时采用片单证据，绝不用相似的剧名推断。
   const completedCards = new Map();
@@ -1372,30 +1374,26 @@ export function createCatalog({ provider, sources, observeDirectory }) {
         const homeData = await withTimeout(home(entry.id, 1, { force: true }), 15000, "健康检查超时");
         let playback = null;
         if (deep && entry.type === "builtin" && homeData.items.length) {
-          const first = homeData.items[0];
-          let sample, channel;
+          const sample = sources.health?.sample(entry.id, "stream");
+          let active = true;
           try {
-            playback = await withTimeout((async () => {
-              const detail = await withTimeout(provider.detail(String(first.id)), 15000, "健康检查详情超时");
-              const episode = detail.episodes && detail.episodes[0];
-              if (!episode) return null;
-              sample = sources.health?.sample(entry.id, "stream");
-              const stream = await withTimeout(provider.stream(String(episode.id), { track: false }), 20000, "健康检查取流超时");
-              channel = stream.channel;
-              const chunk = await stream.chunk(0, Math.min(15, Math.max(0, stream.total - 1)));
-              const head = Buffer.from(chunk).subarray(4, 8).toString("ascii");
-              return {
-                ok: chunk.length >= 8 && head === "ftyp",
-                bytes: chunk.length,
-                total: stream.total,
-                head,
-              };
-            })(), 15000, "深度自检超时");
-            if (playback?.ok) sample?.success(channel);
-            else sample?.failure();
+            const result = await withTimeout(probeHongguo({
+              rotation:manualProbes, recovering:sources.health?.streamOpen?.(entry.id), active:() => active,
+              home:() => homeData, detail:id => provider.detail(id),
+              stream:vid => provider.stream(vid, {track:false}),
+            }), 15000, "深度自检超时");
+            if (result.ok) {
+              sample?.success(result.channel);
+              playback = {ok:true, bytes:result.bytes, total:result.total, head:"ftyp"};
+            } else {
+              if (result.failures) sample?.failure(result.error, result.failures);
+              playback = {ok:false, error:!result.failures ? "可核验样本不足" :
+                result.error?.code === "TIMEOUT" ? "请求超时" : "取流校验失败"};
+            }
           } catch (error) {
-            sample?.failure(error);
-            playback = { ok: false, error: error?.code === "TIMEOUT" ? "请求超时" : "取流校验失败" };
+            playback = {ok:false, error:error?.code === "TIMEOUT" ? "请求超时" : "取流校验失败"};
+          } finally {
+            active = false;
           }
         }
         return {

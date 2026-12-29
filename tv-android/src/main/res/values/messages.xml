@@ -1,6 +1,7 @@
 <resources>
     <string name="tv_timer_summary">"%1$s   ›"</string>
     <item type="id" name="tv_remote_keys"/>
+    <item type="id" name="tv_menu_item"/>
     <string name="tv_search_loading_page">正在加载第 %1$d 页…</string>
     <string name="tv_admission_count">首次入库 %1$d 项</string>
     <string name="tv_existing_episodes">现有 %1$d 集</string>

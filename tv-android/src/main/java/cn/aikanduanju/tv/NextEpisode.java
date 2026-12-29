@@ -27,6 +27,7 @@ final class NextEpisode {
     private Response response;
     private byte[] prefix;
     private boolean claimed;
+    private volatile boolean consumed;
 
     NextEpisode(Station station,Directory policy,Library.Season season,Library.Episode episode,long now,boolean original){
         this.station=station;this.policy=policy;this.season=season;this.episode=episode;
@@ -86,6 +87,7 @@ final class NextEpisode {
         });
     }
     synchronized boolean ready(){return response!=null&&!cancelled;}
+    boolean consumed(){return consumed;}
     void cancel(){
         Call call;
         Response pending;
@@ -133,6 +135,7 @@ final class NextEpisode {
                 if(cancelled||chain.call().isCanceled())throw new IOException("已取消换集");
                 stream=null;
                 transferred=true;
+                consumed=true;
             }
             used.run();
             return held.newBuilder().request(request).build();
