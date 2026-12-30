@@ -28,3 +28,7 @@ Aikan Duanju, 2026-12-21 through 2026-12-26. This derivative modified
 `hongguo.cjs` and `hongguo.series.patch.js` to retain rating information,
 check episode identifiers and numbering, and verify season listings and
 release schedules. See the top-level THIRD-PARTY-NOTICES.md for provenance.
+
+Aikan Duanju, 2026-12-30. The local hongguo.series.patch.js now checks
+the title, identity and reservation status of upcoming series before
+returning their titles for independent verification.

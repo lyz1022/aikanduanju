@@ -1,8 +1,8 @@
 services:
   aikanduanju:
-    # 首次启动从 GitHub 下载 2.5.5 源码并构建，需要联网
+    # 首次启动从 GitHub 下载 2.5.6 源码并构建，需要联网
     build:
-      context: "https://github.com/lyz1022/aikanduanju.git#v2.5.5"
+      context: "https://github.com/lyz1022/aikanduanju.git#v2.5.6"
     restart: unless-stopped
     cpus: 2.0                  # 建议双核，可改为 1、1.5、4 等，填 0 不额外限核
 

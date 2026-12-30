@@ -7,6 +7,9 @@ import { detailFailure } from "./availability.mjs";
 import { episodeNumber } from "./episode-gaps.mjs";
 import { displayRatings } from "./display-ratings.mjs";
 import { isMature } from "./recommend-pool.mjs";
+import { createPremiereNotices } from './hongguo-premiere-notices.mjs';
+import { createWishes } from './hongguo-wishes.mjs';
+import { nextInterval, premiereEvent, premiereId, premiereLookup, updatePremiere, verifiedPremiere } from './hongguo-premiere.mjs';
 import { isOfficialReservation, reservedSeason } from "./season-calendar.mjs";
 
 // owner=0 属于站点，个人订阅随账号删除。订阅不拥有媒体文件或下载队列。
@@ -168,7 +171,7 @@ export function seasonMismatch(detail, table, expected, diagnostic) {
   return "";
 }
 
-export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=()=>true, db, catalog, downloads, canDownload = true, now = Date.now, knownMature, sources }) {
+export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true, mayQueue=()=>true, db, catalog, downloads, canDownload = true, now = Date.now, knownMature, sources }) {
   const ratings=()=>displayRatings(downloads?.shelfTasks?.(),knownMature,sources);
   // 只有明确取消才产生排除。与原订阅增删在同一条 SQLite 语句内提交，跨父季、重启仍生效。
   // 旧账号删除触发器也会删除订阅，不能据此为已经注销的账号写入排除记录。
@@ -217,6 +220,12 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
   const checks = new Map(), locks = new Map(), cache = new Map(), merging = new Set();
   let timer, stopped = false;
   const scanning = new Set();
+  const notices=createPremiereNotices({db,now,send:onPremiere,allowed:mayObserve});
+  const lookup=premiereLookup(catalog,now);
+  const wishList=createWishes({db,now,authorize,allowed:mayObserve,stopped:()=>stopped,
+    catalog,lookup,ratings,commit:notices.commit});
+  const hasPremiere=(uid,id)=>premiereId(id)&&mayObserve(uid,'hongguo')&&
+    (!!JSON.parse(read.get(uid,'hongguo',id)?.state||'{}').premiere||wishList.hasCandidate(uid,id));
   downloads?.setMigrationGuard?.((source,id)=>locks.has(source+"|"+id)||merging.has(source+"|"+id));
   const migrationBlocked=(source,id)=>downloads?.migrationBlocked?.(source,id)===true;
   function requireNoMigration(source,id){if(migrationBlocked(source,id))throw fail("PROTECTED","档案迁移恢复待核，已保留原订阅状态");}
@@ -440,7 +449,9 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
       availability: s.availability || (s.gapLabel ? "partial" : "unknown"),
       ...((s.orderRecoveryPending || s.autoOrderAudit?.result==="recoveryPending" || downloads?.hasPendingOrder?.(source,id)) ? { orderPending:true } : {}),
       delistChecks: s.delistChecks || 0,
-      effectiveIntervalHours: s.availability === "delisted" ? DELIST_HOURS : prefs.intervalHours,
+      ...(s.premiere&&{premiere:s.premiere}),
+      ...(s.premieredAt&&{premieredAt:s.premieredAt}),
+      effectiveIntervalHours: s.premiere?nextInterval(s.premiere,now())/HOUR:s.availability === "delisted" ? DELIST_HOURS : prefs.intervalHours,
       total: s.total || 0, done: s.done || 0, failed: s.failed || 0, finished: s.finished === true,
       status: paused ? "paused" : checking ? "checking" : s.status || "waiting",
       ...(waitingSeasonTable && {waitingSeasonTable}),
@@ -477,12 +488,12 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
     changed(uid,source,id);
     return { ok: true };
   }
-  function add(uid, source, id, prefs, state) {
+  function add(uid, source, id, prefs, state, nextCheck=now()) {
     writable(uid,source,id);
     requireNoMigration(source,id);
     if(prefs.autoSeasons)state.grants={auto:randomUUID()};
     const result=insert.run(uid, source, id, randomUUID(), legacyEnabled(prefs,state), JSON.stringify(prefs),
-      JSON.stringify(state), now(), now());
+      JSON.stringify(state), nextCheck, now());
     if(result.changes)changed(uid,source,id);
     return result;
   }
@@ -508,6 +519,44 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
     const previous = read.get(uid, source, id);
     const oldPrefs = previous && JSON.parse(previous.options);
     const prefs = optionsFor(source, body, oldPrefs);
+    const before=previous&&JSON.parse(previous.state);
+    if(body.premiere===true||before?.premiere){
+      if(source!=='hongguo'||!premiereId(id)||previous&&!before.premiere||
+         prefs.includeSeasons||body.confirmedSeasons||body.previewId||prefs.delivery==='manual'||
+         body.template&&body.template!=='custom')
+        throw fail('BAD_INPUT','请在红果首播预约中选择自动下载或仅提醒');
+      if(prefs.delivery==='auto'&&!mayQueue(uid,source))throw fail('PROTECTED','当前账号没有下载权限');
+      if(!previous){
+        const d=await lookup(id);
+        currentSave();
+        requireNoMigration(source,id);
+        if(stopped||has(uid,source,id))throw fail('BUSY','订阅状态已变化，请刷新');
+        if(!verifiedPremiere(d,id))throw fail('BAD_INPUT','尚未核实首播预约，若已上线请重新打开详情');
+        wishList.confirm(uid,body.wishKey,d);
+        const at=now(),releaseText=d.premiere.releaseText||'';
+        const state={title:d.title,cover:d.cover||'',...(isMature(d)&&{adult:true}),known:[],
+          lastCheckAt:at,status:'waiting',message:releaseText||'等待红果公布首播日期',
+          premiere:{status:'upcoming',releaseText},premiereKey:randomUUID()};
+        const event=premiereEvent(uid,id,state,'reserved',at);
+        const added=notices.commit(event,()=>{
+          const saved=add(uid,source,id,prefs,state,at+nextInterval(state.premiere,at));
+          if(saved.changes)wishList.consume(uid,body.wishKey);
+          return saved;
+        });
+        if(!added.changes)expired();
+        return expose(read.get(uid,source,id));
+      }
+      if(body.wishKey!==undefined)throw fail('BAD_INPUT','已预约，不能重复匹配心愿');
+      if(!prefs.autoSeasons)delete before.grants;
+      else before.grants??={auto:randomUUID()};
+      cache.delete(previous.revision);
+      update.run(randomUUID(),legacyEnabled(prefs,before),JSON.stringify(prefs),JSON.stringify(before),
+        now(),uid,source,id);
+      changed(uid,source,id);
+      return check(uid,source,id);
+    }
+    if(body.wishKey!==undefined&&(source!=='hongguo'||previous))
+      throw fail('BAD_INPUT','请在新剧详情确认心愿');
     let confirmed, initial;
     if(body.previewId||body.template&&body.template!=='custom'){
       const approval=previews.get(body.previewId);
@@ -591,11 +640,14 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
         if (signal === "network") throw fail("EPISODE_NETWORK", "网络异常，无法取得分集");
         throw fail(error.code === "NOT_FOUND" ? "NOT_FOUND" : "UPSTREAM", reason(error));
       }
+      if(d.premiere)throw fail('BAD_INPUT','新剧尚未上线，请使用首播预约');
       currentEpisodes(d, source, id);
+      wishList.confirm(uid,body.wishKey,d);
       authorize(uid);
       currentSave();
       if (has(uid, source, id)) throw fail("BUSY", "该剧已订阅，请刷新列表");
       add(uid, source, id, prefs, applyBaseline({ title: d.title, cover: d.cover, ...(isMature(d)&&{adult:true}), ...(confirmed&&{confirmedSeasons:confirmed}) },d));
+      wishList.consume(uid,body.wishKey);
       return check(uid, source, id, d);
     }
     return check(uid, source, id,initial);
@@ -789,7 +841,7 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
     const allowed=()=>mayQueue(uid,source)&&allowsDelivery(prefs)&&parentAllows()&&shouldRun();
     const autoOrderAllowed=()=>allowed() && siblingsSafe();
     const period = prefs.intervalHours * HOUR;
-    let calendarSample;
+    let calendarSample,notice;
     function record(status, message, delay = period, retryMode) {
       if (stopped || !mayObserve(uid,source)) return;
       state.status = status;
@@ -797,8 +849,30 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
       if(status!=='downloadPaused')delete state.pauseReason;
       state.message = message;
       if (status !== "downloading") cache.delete(revision);
-      const written=persist.run(JSON.stringify(state), now() + delay, uid, source, id, revision);
+      const written=notices.commit(notice,()=>persist.run(JSON.stringify(state), now()+delay,uid,source,id,revision));
+      notice=null;
       if(written.changes&&calendarSample){followLog.observe(calendarSample);calendarSample=null;}
+    }
+    function inspectPremiere(d,failure){
+      const at=now();
+      const result=updatePremiere(state,id,d,d&&seasonTable(d),at,failure);
+      if(d&&isMature(d))state.adult=true;
+      if(result.action)notice=premiereEvent(uid,id,state,result.action,at,
+        result.action==='released'?{releaseText:result.releaseText}:{});
+      if(state.premiere){
+        record('waiting',result.message,nextInterval(state.premiere,at));
+        return false;
+      }
+      // 必须先提交首播转换，再沿用原版补集、重试、顺序保护和跨账号去重。
+      if(!shouldRun())return false;
+      state.total=d.episodes.length;
+      if(allowed()){
+        state.premiereClaim=true;
+        // 停服期间首季和续季可能一起上线。首季是唯一已确认的起点，子季仍按原规则反查。
+        if(prefs.autoSeasons&&!d.noSeasonTable)state.seasons=[id];
+      }
+      record('waiting','已核实首播目录',POLL);
+      return shouldRun();
     }
     // 可用性独立于任务状态。仅详情接口能判断来源状态，下载、磁盘和合并异常不能作为下架证据。
     function absent(signal, verifiedCount = 0) {
@@ -861,16 +935,28 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
             revoke();record("waiting","最新父季表未确认上线，暂缓下载");return;
           }
         }
-        d = initial || (!fresh&&warm && warm.until > now() ? warm.detail : await catalog.detail(source, id, {
+        d = state.premiere ? await lookup(id,automatic) : initial || (!fresh&&warm && warm.until > now() ? warm.detail : await catalog.detail(source, id, {
           subscriptionMerge:prefs.mergeOnFinish,metadataOnly:automatic||!!seriesIntent,...((fresh||state.deferredFollow)&&{freshSeason:true})
         }));
       } catch (error) {
         if (error?.code === "BUSY") throw error;
-        if (shouldRun()) absent(detailFailure(error));
+        if (shouldRun()){
+          if(state.premiere)inspectPremiere(null,detailFailure(error)||'missing');
+          else absent(detailFailure(error));
+        }
         return;
       }
       if (!shouldRun()) return;
-      const ids = currentEpisodes(d, source, id);
+      let ids;
+      if(state.premiere){
+        if(!d)return inspectPremiere(null,'missing');
+        if(!d.premiere&&d.source===source&&d.id===id){
+          try{ids=currentEpisodes(d,source,id);}
+          catch{return inspectPremiere(null,'conflict');}
+        }
+        if(!inspectPremiere(d))return;
+      }
+      ids??=currentEpisodes(d,source,id);
       if (isMature(d))state.adult=true;
       if (!ids.length) {
         if (d.numberConflict || d.directoryPending) return absent("conflict");
@@ -1204,6 +1290,10 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
         if (!shouldRun()) return;
         if(grantedNew)state.grantedNew=[...new Set([...grantedNew,...fresh])];
         if(seriesIntent)seriesIntent.queued=true;
+        if(state.premieredAt&&!state.premiereQueuedAt){
+          state.premiereQueuedAt=now();
+          notice=premiereEvent(uid,id,state,'queued',state.premiereQueuedAt);
+        }
         // 只有成功入队才消耗一次机会。再次失败后按检查间隔重试，不重开短重试。
         for (const ep of retry) attempts.set(ep, { count: Math.min(attempts.get(ep).count + 1, RETRY_DELAYS.length) });
       }
@@ -1510,7 +1600,9 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
   }
   // 新增子季按插入顺序逐一检查，下载并发仍由下载器控制。普通订阅独立调度。
   async function scan() {
-    await Promise.all([scanGroup(0), scanGroup(1)]);
+    if(stopped||!canDownload)return;
+    notices.flush();
+    await Promise.all([scanGroup(0),scanGroup(1),wishList.scan()]);
   }
   // 手动重试原任务后重新观察本季，不清空已消耗的自动重试次数，也不恢复暂停的订阅。
   function retryStarted(source, id) {
@@ -1571,7 +1663,7 @@ export function createSubscriptions({ followLog, mayObserve=()=>true, mayQueue=(
       });
     }finally{clearing=null;}
   }
-  const busy=()=>!!(checks.size||locks.size||merging.size||scanning.size||clearing||
+  const busy=()=>!!(wishList.busy()||checks.size||locks.size||merging.size||scanning.size||clearing||
     [...batches.values()].some(batch=>batch.result.running));
-  return { busy,withMemberClear,list, save, preview, policy, releasePolicy, dispatch,setLibraryPolicy:fn=>{libraryPolicy=fn;}, check, checkSeries, seriesStatus, remove, has, seasonExcluded, start, stop, scan, retryStarted, notifyRelease };
+  return { busy,withMemberClear,list,hasPremiere,wishes:wishList.list,wish:wishList.change, save, preview, policy, releasePolicy, dispatch,setLibraryPolicy:fn=>{libraryPolicy=fn;}, check, checkSeries, seriesStatus, remove, has, seasonExcluded, start, stop, scan, retryStarted, notifyRelease };
 }

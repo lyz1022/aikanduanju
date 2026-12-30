@@ -79,14 +79,18 @@ window.createAikanManagement=function(io) {
       switcher.prepend(io.makeIcon('bell'));tools.append(switcher);
       ctrl('btnDlLibrary','settings','下载与媒体库');
     }else{
+      const wishes=$('subsWishes');wishes.prepend(io.makeIcon('heart'));tools.append(wishes);
       const switcher=$('subsDownloads');switcher.prepend(io.makeIcon('download'));tools.append(switcher);
     }
     ctrl(tasks?'btnDlRefresh':'subsRefresh','refresh-cw','刷新');
     ctrl(tasks?'btnDlClose':'subsClose','x','关闭');
     box.querySelector('.modal-actions').remove();tools.classList.add('modal-actions');
     box.querySelector('.sub-header')?.remove();
-    const filter=elem('div','am-bar'),tabs=elem('div','am-tabs'),find=elem('label','am-search');
+    const filter=elem('form','am-bar'),tabs=elem('div','am-tabs'),find=elem('label','am-search');
     const input=elem('input','');input.type='search';input.placeholder=tasks?'搜索任务':'搜索订阅';
+    filter.setAttribute('role','search');filter.setAttribute('aria-label',tasks?'检索下载记录':'检索订阅记录');
+    filter.autocomplete='off';filter.onsubmit=e=>e.preventDefault();
+    input.name=tasks?'taskSearch':'subscriptionSearch';input.inputMode=input.enterKeyHint='search';
     input.autocomplete='off';input.setAttribute('aria-label',input.placeholder);
     find.append(io.makeIcon('search'),input);
     const list=$(tasks?'dlList':'subsList');
@@ -109,7 +113,7 @@ window.createAikanManagement=function(io) {
         if(panel?.data&&!panel.busy)io.renderSubscriptions(panel);
       }
     };
-    for(const label of tasks?['全部','进行中','待处理','已完成','已隐藏']:['全部','已启用','等待更新','需处理','已暂停']){
+    for(const label of tasks?['全部','进行中','待处理','已完成','已隐藏']:['全部','已启用','待上线','等待更新','需处理','已暂停']){
       if(tasks&&label==='已隐藏'&&globalThis.aikanFamily?.can('tasks')===false)continue;
       const t=button(label,()=>{
         if(mode.tab===label)return;
@@ -117,6 +121,7 @@ window.createAikanManagement=function(io) {
         if(!tasks){foldedGroups.clear();openOthers.clear();}
         mode.tab=label;mark(mode);refresh(external);
       },'am-tab');
+      if(label==='待上线'){mode.premiereTab=t;t.classList.add('hidden');}
       t.dataset.filter=label;tabs.append(t);
     }
     input.oninput=()=>{mode.series=null;refresh(false);};
@@ -374,6 +379,7 @@ window.createAikanManagement=function(io) {
   }
   // 订阅的 failed 来自上次检查；排队重试时按当前任务计算，保留需人工处理的状态。
   function subscriptionView(panel,item){
+    if(item.premiere)return {...item,triage:subTriage(item)};
     // 与下载记录使用同一海报接口。只替换展示对象，原封面保留作加载失败时的备选。
     const poster=panel.queue?.posters?.get(key(item));
     if(poster&&poster!==item.cover)item={...item,cover:poster,remoteCover:item.remoteCover||item.cover};
@@ -469,6 +475,9 @@ window.createAikanManagement=function(io) {
   }
   function subscriptions(panel){
     const m=state.subs,byGroup=new Map(),groups=panel.displayGroups=new Map(panel.queue?.groups);
+    const hasPremieres=Array.isArray(panel.data.wishes)||panel.data.items.some(item=>item.premiere);
+    m.premiereTab.classList.toggle('hidden',!hasPremieres);
+    if(!hasPremieres&&m.tab==='待上线')clear(m);
     // syncPosterRows 只复用真实订阅行：移除展示用摘要，保留每季原有海报及身份。
     for(const block of m.list.querySelectorAll('.am-subgroup'))
       block.replaceWith(...block.querySelectorAll('.sub-row[data-row-key]'));
@@ -481,6 +490,7 @@ window.createAikanManagement=function(io) {
     }
     for(const source of panel.data.items){
       const item=subscriptionView(panel,source);
+      if(item.premiere)groups.delete(key(item));
       const lib=groups.get(key(item));
       const id=lib?JSON.stringify(['group',item.source,lib.groupId]):key(item);
       if(!byGroup.has(id))byGroup.set(id,{id,items:[],lib});
@@ -490,12 +500,14 @@ window.createAikanManagement=function(io) {
     panel.view=[...byGroup.values()].filter(g=>{
       if(!g.items.some(t=>matches(t,m))&&!norm(g.lib?.seriesName).includes(norm(m.find.value)))return false;
       if(focus)return g.items.some(focus);
+      if(m.tab==='待上线')return g.items.some(item=>item.premiere);
       const active=g.items.some(t=>t.enabled);
       return m.tab==='全部'||m.tab==='已启用'&&active||m.tab==='已暂停'&&!active;
     }).sort((a,b)=>Number(needs(b))-Number(needs(a)));
     for(const g of panel.view)g.items.sort((a,b)=>groups.get(key(a)).season-groups.get(key(b)).season);
     const items=panel.view.flatMap(g=>g.items);
     m.summary.textContent=panel.view.length+' 部短剧　'+(focus?items.filter(focus).length:items.length)+' 季';
+    if(m.tab==='待上线')m.summary.textContent=items.length+' 部已预约';
     return {...panel.data,items};
   }
   function groupRows(panel,list){
@@ -539,7 +551,7 @@ window.createAikanManagement=function(io) {
       },'btn ghost mini am-toggle');
       change.dataset.group=g.id;change.dataset.subAction='expand';change.setAttribute('aria-expanded',String(expanded));
       change.setAttribute('aria-controls',contentId);change.append(io.makeIcon('chevron-down'));
-      const item0=g.items[0],canGroup=multi || (item0.seasonSupported && (expanded || item0.autoSeasons || item0.includeSeasons));
+      const item0=g.items[0],canGroup=multi || (!item0.premiere && item0.seasonSupported && (expanded || item0.autoSeasons || item0.includeSeasons));
       const anchor=g.items.find(s=>s.enabled&&s.autoSeasons)||g.items.find(s=>s.enabled)||item0;
       const scan=canGroup?button('检查全系列',()=>io.subAction(panel,anchor,'series'),'btn ghost mini am-series-check'):null;
       if(scan){
@@ -554,7 +566,7 @@ window.createAikanManagement=function(io) {
         row.classList.toggle('am-subchild',multi);
         row.classList.toggle('am-expanded',expanded);
         const status=row.querySelector('.sub-status'),info=row.querySelector('.sub-info'),acts=row.querySelector('.sub-actions');
-        if(waiting(item)||special(item)||item.triage.reason==='retained')
+        if(!item.premiere&&(waiting(item)||special(item)||item.triage.reason==='retained'))
           status.textContent=seasonLabel(item,multi?null:lib?.season||item.seasonNumber);
         const seasonName=lib?'第 '+lib.season+' 季'+(item.seasonPending?'（待核实）':'')+' · ':'';
         if(seasonName)info.prepend(elem('span','am-season-prefix',seasonName));
@@ -562,7 +574,7 @@ window.createAikanManagement=function(io) {
         row.insertBefore(status,acts);
         const details=elem('div','am-sub-details');
         const secondary=elem('div','sub-actions am-sub-secondary');
-        const note=seasonNote(item);
+        const note=item.premiere?'':seasonNote(item);
         if(note)details.append(elem('div','sub-message am-season-note',note));
         for(const node of row.querySelectorAll('.sub-message,.sub-times')){
           if(note&&node.classList.contains('sub-message'))node.prepend('上次检查记录 · ');
@@ -595,11 +607,18 @@ window.createAikanManagement=function(io) {
           child.dataset.subAction='season-detail';child.setAttribute('aria-controls',details.id);
           updateSeason();acts.append(child);
         }else {
+          if(item.premiere){
+            const check=secondary.querySelector('[data-sub-action="check"]');
+            check.classList.add('am-series-check');
+            check.title='立即检查';check.setAttribute('aria-label','立即检查');
+            check.replaceChildren(io.makeIcon('refresh-cw'),elem('span','','立即检查'));
+            acts.append(check);
+          }
           if(scan)acts.append(scan);
           acts.append(change);
         }
         acts.classList.add('am-sub-primary');
-        if(expanded){
+        if(expanded&&!item.premiere){
           const dest=(label,action,fn)=>{const b=button(label,fn);b.dataset.subAction=action;secondary.append(b);};
           const {reason,target}=item.triage;
           if(globalThis.aikanFamily?.can('taskView')!==false&&(target==='downloads'||reason==='retry'||item.status==='downloadPaused'))dest('查看下载任务','downloads',()=>{

@@ -320,6 +320,7 @@ window.createViewing=function({$,api,postJson,viewer,adult,sourceLabel}){
     function shows(){
       const input=n('input','input'),result=n('div'),header=n('div','vw-trend-head');
       input.type='search';input.placeholder='搜索看过的剧名';input.autocomplete='off';
+      input.name='viewingSearch';input.inputMode=input.enterKeyHint='search';
       input.setAttribute('aria-label',input.placeholder);
       const titles=rows(data);
       header.append(n('h3','','常看剧'),input);body.append(header,result);

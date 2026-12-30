@@ -260,6 +260,19 @@ function sm3(value) { return Buffer.from(sm3Fallback(value)); }
 const HG_DIRECTORY_PATH = '/reading/bookapi/directory/all_items/v/';
 const HG_DIRECTORY_HOSTS = ['api5-normal-sinfonlinea.fqnovel.com', 'api5-normal-sinfonlineb.fqnovel.com'];
 
+// 预约作品与同名预告短视频都可能返回空数组。仅保留同号、明确预约类型和预约状态的标题，
+// 交由上层与官方榜单/分享页独立核对。内部 schedule_publish_time 不等同于公开预计日期。
+function hgReservationTitle(id, payload) {
+    const book = payload.book_info;
+    if (book?.book_id !== id || typeof book.book_name !== 'string' ||
+        book.genre !== '267' || book.genre_type !== '2770' || book.serial_count !== '0' ||
+        book.first_chapter_item_id !== '' || book.last_chapter_item_id !== '' ||
+        ![undefined, false, 0, '0'].includes(payload.has_more)) return '';
+    let reservation;
+    try { reservation = JSON.parse(book.reservation_breach_status); } catch { return ''; }
+    return [2, 3].includes(reservation?.normal) && reservation.count === 0 ? book.book_name.trim() : '';
+}
+
 async function appSeriesDirectory(rawId, withMetadata = false) {
     const id = str(rawId).replace(/^hongguo:/, '');
     if (!/^[1-9]\d{9,29}$/.test(id)) throw new Error('INVALID_SERIES_ID');
@@ -272,6 +285,10 @@ async function appSeriesDirectory(rawId, withMetadata = false) {
             if (Number(data.code) !== 0) throw new Error('DIRECTORY_REJECTED: ' + (data.message || data.code));
             const rows = data && data.data && data.data.item_data_list;
             if (!Array.isArray(rows)) throw new Error('DIRECTORY_EMPTY');
+            if (withMetadata && !rows.length && data.code === 0) {
+                const reservationTitle = hgReservationTitle(id, data.data);
+                if (reservationTitle) return { bookId: id, reservationTitle, rowCount: 0 };
+            }
             const seen = new Set();
             const duplicates = new Set();
             const entries = [];
@@ -292,6 +309,7 @@ async function appSeriesDirectory(rawId, withMetadata = false) {
                 const book = data.data.book_info || {};
                 return { entries: entries.filter(e => !duplicates.has(e.id)), rowCount: rows.length,
                     bookId: str(book.book_id), count: Number(book.drama_chapter_number) || 0,
+                    bookTitle: book.book_id === id && typeof book.book_name === 'string' ? book.book_name.trim() : '',
                     chapterCount: book.chapter_number, finalCount: book.final_chapter_number, serialCount: book.serial_count,
                     hasMore: ![undefined, false, 0, '0'].includes(data.data.has_more) };
             }

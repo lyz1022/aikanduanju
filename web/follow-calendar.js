@@ -59,6 +59,12 @@
       const summary=current||{source:it.source,id:it.id,title:it.title,cover:it.cover,remoteCover:it.remoteCover,tags:it.tags,
         adult:it.adult,epCount:it.epCount,season:it.localSchedule?it.localSeason:it.season};
       summary.subscribed=row.subscribed;summary.followed=row.followed;
+      if(it.premiereStatus&&it.kind==='undated'){
+        targets.add(key(it));
+        summary.premiereStatus=it.premiereStatus;
+        summary.title=it.title||summary.title;
+        summary.cover=it.cover||summary.cover;
+      }
       if(row.local&&!row.targetId){
         if(it.cover?.startsWith('/api/offline/poster/')){
           row.remoteCover=it.remoteCover||current?.remoteCover||current?.cover;
@@ -140,8 +146,10 @@
         if(extra.some(Boolean))line.append(extra.filter(Boolean).join(' · '));
         info.append(line);
       }
-      const context=[sourceLabel(item.source),count(item.season)?'第 '+item.season+' 季':'',n?'已收录 '+n+' 集':'',
-        item.subscribed?'已订阅':item.followed?'追剧':''].filter(Boolean);
+      const premiere=item.premiereStatus;
+      const label={upcoming:'已预约',paused:'预约已暂停',review:'预约待核实',canceled:'已取消上线'}[premiere];
+      const context=[sourceLabel(item.source),premiere?'新剧首播':count(item.season)?'第 '+item.season+' 季':'',
+        n&&!label?'已收录 '+n+' 集':'',label||(item.subscribed?'已订阅':item.followed?'追剧':'')].filter(Boolean);
       const meta=node('span','fc-meta',...context.map(part=>node('span','',part)));
       // 预约指向的季还未发布。可打开本地详情只说明同系列在库，不代表本季能播放。
       const localLabel=!all&&(item.otherSeason||item.localSchedule)
@@ -150,7 +158,7 @@
       info.append(meta);
       const cover=makeCover(item.cover,title,item.source,target,item.tags,item.remoteCover);
       cover.alt='';
-      const link=button('fc-open',(item.local?localLabel:item.targetId?'查看新季':'打开')+'《'+title+'》',()=>{
+      const link=button('fc-open',(item.local?localLabel:label?'查看预约':item.targetId?'查看新季':'打开')+'《'+title+'》',()=>{
         if(!active(v)||!visible(item)||!visible({...item,id:target}))return;
         if(item.local===true)return openLocal(all?item.localEntry:{...item,id:target});
         open(target,item.source);

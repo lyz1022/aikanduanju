@@ -4,6 +4,7 @@ import {calendarChange,keepChange,trackReleases,weakerDate} from './release-chan
 import {seasonTag} from './library.mjs';
 import {seasonTable} from './subscriptions.mjs';
 import {isOfficialReservation} from './season-calendar.mjs';
+import {premiereId} from './hongguo-premiere.mjs';
 import {isMature} from './recommend-pool.mjs';
 const k=(source,id)=>JSON.stringify([source,id]);
 const cnDate=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
@@ -124,7 +125,7 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
   function list({uid,subscriptionUid,follows,subscriptions,local,owned=new Set(),permit,rated,adult}){
     const catalog=new Map(),items=[],plans=new Map(),seen=new Set();
     const today=now(),todayCN=cnDate(today);
-    const premiered=new Set();
+    const premiered=new Set(),premieres=new Map();
     const known=(source,id)=>owned.has(k(source,id))||premiered.has(k(source,id));
     function add(item){
       const {source,id}=item;
@@ -141,6 +142,17 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
       entry.epCount=Math.max(entry.epCount||0,row.total||row.epCount||0);
       catalog.set(key,entry);
       if(kind==='subscription'&&count(row.done))premiered.add(key);
+      // 新剧首播以自己的剧号作入口，不需要已播母季或本地视频。首播标识只取自当前订阅。
+      if(kind==='subscription'&&source==='hongguo'&&premiereId(id)){
+        const released=count(row.premieredAt)&&row.premieredAt<=today;
+        const pending=['upcoming','review','canceled'].includes(row.premiere?.status);
+        if(released||pending){
+          if(title)entry.title=title;
+          if(cover)entry.cover=cover;
+          if(released)premiered.add(key);
+          premieres.set(key,row);
+        }
+      }
       const snapshot=read.get(kind,owner,source,id);
       if(!snapshot||kind==='follow'&&snapshot.started!==row.at)return;
       const info=parse(snapshot.info);
@@ -170,14 +182,43 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
     }
     for(const f of follows)collect(f,'follow',uid);
     for(const r of subscriptions)collect(r,'subscription',subscriptionUid);
+    // 本地附表可能比首播订阅先检查到上线。不能再用旧预告盖掉已上线的同一剧号。
+    if(premieres.size)for(const book of local||[]){
+      if(book.source!=='hongguo'||!permit(book.source))continue;
+      for(const row of book.upcoming||[]){
+        const slot=k(book.source,row.id);
+        if(premieres.has(slot)&&row.available)premiered.add(slot);
+      }
+    }
+    const used=new Set();
     for(const [key,entry]of catalog){
       const {events=[],...base}=entry;
-      const local=owned.has(key);
-      add({...base,kind:'undated',local});
+      const local=owned.has(key),subscription=premieres.get(key);
+      const first=subscription?.premiere,at=subscription?.premieredAt;
+      const released=count(at)&&at<=today;
+      const remote=plans.get(key)?.row;
+      const pending=first&&!known(base.source,base.id)&&!remote?.available;
+      const status=pending&&(first.status==='upcoming'&&subscription.enabled===false?'paused':first.status);
+      add({...base,kind:'undated',local,...(status&&{premiereStatus:status,epCount:undefined})});
       for(const event of events)add({...base,kind:'detected',local,...event});
+      if(!subscription)continue;
+      // 日历仍可同时收到旧季表对同一剧号的预告。正式可播优先，不能在同一天重复显示。
+      if(released){
+        used.add(key);
+        add({...base,local,kind:'released',premiereStatus:'released',dateBasis:'firstPlayable',date:cnDate(at)});
+      }else if(pending){
+        used.add(key);
+        if(status!=='upcoming'||!adult&&remote?.adult)continue;
+        const row={releaseText:calendar.parseDate(first.releaseText)?first.releaseText:'上线时间未公布',
+          change:first.change,previousText:first.previousText,comparedAt:first.comparedAt??first.changedAt,
+          stale:first.stale===true};
+        const [current]=calendar.agenda([{upcoming:[row]}],today);
+        add({...base,local:false,kind:'expected',premiereStatus:status,epCount:undefined,
+          date:current.date||undefined,releaseText:row.releaseText,stale:current.review,
+          ...(current.date&&!current.stamp.year&&{yearUnspecified:true}),...calendarChange(row,current,today)});
+      }
     }
     // 既有附表只展示已授权本地剧、当前仍在追剧或订阅的季。已知月份不补造日号。
-    const used=new Set();
     function plan(book,row){
       if(!book||!count(row.season))return;
       const mature=!!(row.adult||row.id&&rated({source:book.source,id:row.id}).adult);

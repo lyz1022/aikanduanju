@@ -2,7 +2,7 @@
 // 接收范围由服务端核实。当前视图只持有本次返回的可见消息，访客仅在本机保存事件编号与偏好。
 window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,closeMenus,icon}){
   const $=id=>document.getElementById(id);
-  const kinds={reservation:'新预约',date:'日期变化',released:'正式上线',download:'下载完成',filled:'缺集补回',
+  const kinds={premiere:'新剧预约',reservation:'新季预约',date:'日期变化',released:'正式上线',download:'下载完成',filled:'缺集补回',
     attention:'待处理',source:'来源状态',storage:'空间与备份',files:'文件变更'};
   const dialog=$('inboxDialog'),body=dialog.querySelector('.inbox-body'),feed=$('inboxFeed'),list=$('inboxList');
   const query=$('inboxQuery'),kind=$('inboxKind'),unread=$('inboxUnread'),all=$('inboxAll'),readAll=$('inboxReadAll');

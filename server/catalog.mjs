@@ -1,5 +1,6 @@
 import { isMature } from "./recommend-pool.mjs";
 import TitleSearch from "../web/title-search.js";
+import { firstTitleKey } from "./hongguo-reminder.mjs";
 import { checkNumberedLine, episodeNumber, markGaps, verifyNumbers } from "./episode-gaps.mjs";
 import { verifyArchivedOrder } from "./episode-numbers.mjs";
 import { suggestSeries } from "./library.mjs";
@@ -672,7 +673,7 @@ export function createCatalog({ provider, sources, observeDirectory }) {
   }
 
   // 页面使用未经过后台宽松过滤的候选。只向当前源查询，不将用户状态写进任何缓存。
-  async function searchTitles(sourceId, keyword, page = 1, flags, continueExtra = false) {
+  async function searchTitles(sourceId, keyword, page = 1, flags, continueExtra = false, includePremieres = true) {
     const entry = entryOf(sourceId), query = TitleSearch.compile(keyword);
     const result = {source:entry.id, page, items:[], hasMore:false, total:0, fallback:false};
     if (!query.key) return result;
@@ -692,7 +693,17 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     const canExpand = extra && extra !== primary && extra.length <= 80;
     // 翻页只接受布尔标记，候选查询始终由原词推导。
     let term = page > 1 && continueExtra && canExpand ? extra : primary;
-    let payload = await searchPage(entry, term, page);
+    // 只有网页首屏搜索和心愿查找附带预约，独立于正式目录的游标、推荐池及后台自动换源。
+    const upcoming = includePremieres && page===1 && query.season<=1 && entry.id==="hongguo" &&
+      entry.type==="builtin" && entry.builtin && typeof provider.premiereListings==="function"
+      ? withTimeout(provider.premiereListings(keyword),4200,"查询红果预约超时").catch(()=>({items:[],partial:true})) : null;
+    let payload, searchError;
+    try { payload=await searchPage(entry,term,page); }
+    catch(error) {
+      if(!upcoming)throw error;
+      searchError=error;
+      payload={items:[],page,hasMore:false};
+    }
     const collect = data => {
       for (const item of data.items) {
         // App 返回的 tname 实际来自 video_desc，不能作结构化标签。
@@ -701,7 +712,7 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     };
     collect(payload);
     const hasTitle = () => [...rows.values()].some(row => row.match.kind === "main");
-    if (page === 1 && !hasTitle() && canExpand) {
+    if (!searchError && page === 1 && !hasTitle() && canExpand) {
       const more = await withTimeout(searchPage(entry, extra, 1), 4200, "补充检索超时").catch(() => null);
       if (more) {
         collect(more);
@@ -718,6 +729,32 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     const raw = payload.items, current = Number(payload.page) || page;
     const key = "title:" + entry.id + ":" + term;
     const more = nextSearchPage(payload, current, raw, key);
+    if (upcoming) {
+      const board=await upcoming;
+      if(board.partial)result.partial=true;
+      const released=item=>item.playable===true || item.totalEpisodes>0 || /[1-9]\d*\s*集/u.test(item.remarks);
+      for (const row of board.items) {
+        if (row.playable!==false || row.premiere?.status!=="upcoming")continue;
+        const current=rows.get(row.id);
+        // 有正式集数的同号结果优先。仅有剧名的同号卡，须经目录与分享页共同核实才能补上待播状态。
+        if(current && (released(current) || row.premiere.origin!=="reminder" ||
+          firstTitleKey(current.title)!==firstTitleKey(row.title)))continue;
+        const item={...normVod(row),premiere:{...row.premiere},season:1};
+        if(current?.adult)item.adult=true;
+        const match=TitleSearch.match(query,item);
+        if(match?.kind!=="main")continue;
+        // 精确同名时首播排在已播版本前面，仍分开显示各自的剧号和订阅状态。
+        if(firstTitleKey(item.title)===query.key)match.score=1001;
+        rows.set(item.id,{...item,match});
+        // 只有指向这条已核实预约且没有正片集数的预告才合并，不按剧名删除其他结果。
+        if(payload.channel==="app")for(const preview of row.previews||[]) {
+          const old=rows.get(preview);
+          if(old && !released(old) && /预告|敬请期待/u.test(old.title))rows.delete(preview);
+        }
+      }
+      if(searchError && !rows.size)throw searchError;
+      if(searchError)result.note="红果常规搜索暂不可用，仅显示匹配的预约剧目";
+    }
     result.items = [...rows.values()].map(item => ({...item,...flags?.(entry.id, item.id)})).sort(TitleSearch.compare);
     result.total = result.items.filter(i => i.match.kind === "main").length;
     // 明确有后页时允许越过被过滤的空页。没有分页证据时不循环拉取推荐池。
@@ -726,7 +763,8 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     result.continueExtra = term !== primary;
     result.explicitPages = explicit;
     result.channel = payload.channel || "";
-    if (payload.fallback) result.note = "平台搜索暂不可用，仅检索已缓存的推荐片单";
+    if (payload.fallback) result.note = result.items.some(item=>item.premiere)
+      ? "平台搜索暂不可用，仅检索已缓存的推荐片单和预约剧目" : "平台搜索暂不可用，仅检索已缓存的推荐片单";
     if (entry.id === "huolong") {
       result.verification = payload.verification;
       result.note = "仅显示已逐集核验免费、免登录下载的作品";
@@ -904,7 +942,7 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     }finally{commit?.(confirmed?item:null);}
   }
 
-  async function readDetail(entry, id, { subscriptionMerge = false, metadataOnly = false, verifyIdentity = false, freshSeason = false } = {},confirm) {
+  async function readDetail(entry, id, { subscriptionMerge = false, metadataOnly = false, verifyIdentity = false, freshSeason = false, premiereLookup = false } = {},confirm) {
     if (freshSeason && (entry.id !== "hongguo" || entry.type !== "builtin" || !entry.builtin))
       throw fail("NOT_FOUND", "红果分季来源不可用");
     if (entry.type === "builtin") {
@@ -917,7 +955,8 @@ export function createCatalog({ provider, sources, observeDirectory }) {
       const seasonsTask = evidence.then(result=>result.rows);
       let data;
       try {
-        data = await withTimeout(provider.detail(String(id), { seasonsTask, freshSeason }), 30000, "详情加载超时");
+        data = await withTimeout(provider.detail(String(id), { seasonsTask, freshSeason,
+          ...(entry.id==="hongguo" && entry.builtin && premiereLookup===true && {premiereLookup:true}) }), 30000, "详情加载超时");
       } catch (error) {
         // 上游对无效 id 会抛 axios 的英文 "Request failed with status code 404"，
         // 原样冒泡会变成 502 + 英文；这里统一成 404 NOT_FOUND，和 /api/play 的判定一致。
@@ -930,6 +969,19 @@ export function createCatalog({ provider, sources, observeDirectory }) {
         throw error;
       }
       if ((freshSeason || verifyIdentity) && String(data.id) !== String(id)) throw fail("BAD_INPUT", "来源返回的剧号不匹配");
+      if (data.premiere) {
+        const {rows,valid,noSeasonTable}=await evidence;
+        if (entry.id!=="hongguo" || !entry.builtin || data.id!==String(id) ||
+            data.premiere.status!=="upcoming" || data.playable!==false ||
+            !Array.isArray(data.episodes) || data.episodes.length || valid===false ||
+            rows?.length && (rows.length!==1 || !rows[0].current || rows[0].season!==1 ||
+              rows[0].playable || rows[0].episodes!==0)) throw fail("EPISODE_CONFLICT");
+        // 预约可无正式季表，不将其记为成功的分集核验，也不预热播放。
+        return {source:entry.id,id:data.id,title:data.title,cover:data.cover,desc:data.description||"",
+          remarks:data.badge||"待上线",tags:normTags(data.tags),...(isMature(data)&&{adult:true}),
+          premiere:data.premiere,playable:false,lines:[],episodes:[],seasons:rows||[],
+          seasonLookupOk:rows!==null,...(noSeasonTable&&{noSeasonTable:true}),builtin:true,finished:false};
+      }
       if(String(data.id)===String(id))confirm?.();
       const episodes = (data.episodes || []).map((ep, index) => ({
         id: String(ep.id),

@@ -1,6 +1,13 @@
 // 旧程序只读 enabled。它不能解释的派发条件在旧版中必须冻结，升级后按原设置继续。
-export const subscriptionActiveSQL="CASE WHEN enabled=1 THEN 1 WHEN json_valid(state) THEN coalesce(json_extract(state,'$.dispatch24'),0) ELSE 0 END";
+export const subscriptionActiveSQL="CASE WHEN enabled=1 THEN 1 WHEN json_valid(state) THEN coalesce(json_extract(state,'$.premiereActive'),json_extract(state,'$.dispatch24'),0) ELSE 0 END";
 export function legacyEnabled(prefs,state){
+  // 旧版即使支持 dispatch24 也不能把尚未核实的首播预约视为下载授权。
+  if(state.premiere){
+    delete state.dispatch24;
+    state.premiereActive=Number(prefs.enabled);
+    return 0;
+  }
+  delete state.premiereActive;
   const special=(prefs.delivery||'auto')!=='auto'||state.grantedNew||state.grant&&!state.childManaged;
   if(prefs.enabled&&special)state.dispatch24=1;
   else delete state.dispatch24;

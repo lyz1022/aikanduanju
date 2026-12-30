@@ -120,7 +120,7 @@ const mayObserve=(uid,source)=>!isArchivedSource(source)&&(uid===0||family.can(u
 const mayQueue=(uid,source)=>mayObserve(uid,source)&&(uid===0||family.can(uid,'download'));
 const subscriptionUid=uid=>access.primary(uid)?0:uid;
 const followLog=createFollowCalendar({db});
-const subscriptions = createSubscriptions({ followLog, mayQueue, mayObserve, db, catalog, downloads, canDownload: true,
+const subscriptions = createSubscriptions({ onPremiere:event=>noticeCenter?.premiere(event), followLog, mayQueue, mayObserve, db, catalog, downloads, canDownload: true,
   sources, knownMature:key=>recommend.hasMatureKey(key) });
 let backups;
 const checkpoint=async()=>backups?backups.checkpoint():{skipped:true};

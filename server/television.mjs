@@ -253,7 +253,7 @@ export function createTelevision(deps){
       const term=(q.get('q')||'').trim();
       if(!term||term.length>80||q.getAll('extra').length>1||q.has('extra')&&!['0','1'].includes(q.get('extra')))bad();
       // 第四参仅供网页标注订阅和下载，电视的分级及平台授权由下方 card 逐条核实。
-      result=await catalog.searchTitles(s,term,page,undefined,q.get('extra')==='1');
+      result=await catalog.searchTitles(s,term,page,undefined,q.get('extra')==='1',false);
       if(result.continueExtra===true)extra={continueExtra:true};
     }else if(mode==='category'){
       const tid=q.get('tid');

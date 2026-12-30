@@ -181,6 +181,13 @@ window.createDiscovery = function (app) {
   function suggest(){
     dismiss();
     if (state.mode==='offline'||document.documentElement.dataset.management) return;
+    if(app.isSeriesLink?.(input.value.trim())){
+      if(app.canOpenShare()){
+        popup.append(choose('核对红果剧目','search',submit));
+        popup.hidden=false;
+      }
+      return;
+    }
     const q=norm(input.value), s=scope(), data=read(s), seen=new Set(), terms=[];
     for(const title of s?data[s.mode]:[]){
       const key=norm(title);
@@ -203,7 +210,8 @@ window.createDiscovery = function (app) {
       const details=()=>{dismissSearch();app.openDetail(it.id,src);};
       if(q){
         const b=choose(title,'search',details);b.dataset.suggestionKind='detail';
-        if(historyTerms.has(key))distinguish(b,'详情',title);
+        if(src==='hongguo'&&it.premiere?.status==='upcoming')distinguish(b,'待上线',title);
+        else if(historyTerms.has(key))distinguish(b,'详情',title);
         popup.append(b);
       }else addHistory(title,s,details,false,'detail');
     }

@@ -10,6 +10,8 @@ import axios from "axios";
 import { fail } from "./errors.mjs";
 import { playableDirectory, standaloneTotal } from "./episode-numbers.mjs";
 import { detailFailure } from "./availability.mjs";
+import { createPremiereIndex, searchPremiereHints } from "./hongguo-premiere-index.mjs";
+import { firstTitleKey } from "./hongguo-reminder.mjs";
 import { createCardMetaStore, mergeCardMetadata, normalizeCoverUrl } from "./card-meta.mjs";
 import { createOfficial, dataDir } from "./official.mjs";
 import { createDeviceStore } from "./device.mjs";
@@ -380,6 +382,11 @@ const VENDOR_EXPORTS = [
 
 export function loadVendor() {
   const source = fs.readFileSync(VENDOR_FILE, "utf8");
+  // 上游在生成 list 时只取了每格第一条 video_data，随后丢失独立预约卡和预告关联剧号。
+  // 只给首屏已有结果附加解析字段，不改变请求、游标、正式卡片及上游源文件。
+  const searchFields="list, hasMore: Boolean(tab.has_more),";
+  const mapped=source.replace(searchFields,searchFields+
+    "\n        premiereHints: tabType===11 && page===1 && Array.isArray(tab.data) ? searchPremiereHints(tab.data.flatMap(appSearchCells)) : [],");
   const patchSource = VENDOR_PATCHES.map((file) => fs.readFileSync(file, "utf8")).join("\n");
   const context = vm.createContext({
     require: (name) => {
@@ -392,6 +399,7 @@ export function loadVendor() {
     URLSearchParams,
     log: () => {},
     sm3Fallback,
+    searchPremiereHints,
     setResult: (value) => value,
     // proxy:false 是关键：宿主机配了 HTTP(S)_PROXY 时 axios 默认会走代理，
     // 上游是字节系 CDN，经代理只会拿到 403 / 空正文，表现成「播放源不可用」。
@@ -403,7 +411,7 @@ export function loadVendor() {
     }),
   });
   vm.runInContext(
-    source + "\n" + patchSource + "\n" + VENDOR_RUNTIME_PATCH + "\nthis.api = {" + VENDOR_EXPORTS.join(", ") + "};",
+    mapped + "\n" + patchSource + "\n" + VENDOR_RUNTIME_PATCH + "\nthis.api = {" + VENDOR_EXPORTS.join(", ") + "};",
     context,
     { timeout: 5000 }
   );
@@ -466,7 +474,15 @@ function useAppIdentity(identity) {
   api.APP_DEVICE.iid = String(identity.iid);
 }
 
-async function appSearch(keyword, page) {
+// 官网有结果时也需独立查找预约。官网回退到 App 时共用这一页，不发起第二个同词请求。
+const pendingSearches=new Map();
+function appSearch(keyword,page) {
+  const key=page+"|"+keyword;
+  if(!pendingSearches.has(key))
+    pendingSearches.set(key,fetchAppSearch(keyword,page).finally(()=>pendingSearches.delete(key)));
+  return pendingSearches.get(key);
+}
+async function fetchAppSearch(keyword, page) {
   useAppIdentity(await devices.get({ maxAgeMs: APP_IDENTITY_MAX_AGE }));
   try {
     return await api.appSearchPage(keyword, 11, page, 20);
@@ -633,12 +649,20 @@ async function appSeriesDirectory(rawId, fresh = false) {
   const cached = directoryCache.get(id);
   if (!fresh && cached && Date.now() - cached.at < DETAIL_TTL) return cached.ids;
   const ids = await api.appSeriesDirectory(id, true);
+  // 预约不进入十分钟的正式分集缓存，下一次查询仍须先确认是否已有正片。
+  if (ids?.reservationTitle) return ids;
   directoryCache.set(id, { at: Date.now(), ids });
   while (directoryCache.size > 300) directoryCache.delete(directoryCache.keys().next().value);
   return ids;
 }
 
 const SITE = "https://hongguoduanju.com";
+const premiereIndex = createPremiereIndex(page => api.routerData(
+  SITE + "/rank/subscribe-drama" + (page === 1 ? "" : "?page=" + page)
+), {
+  searchHints: async keyword=>(await appSearch(keyword,1)).premiereHints || [],
+  readDirectory: id=>appSeriesDirectory(id,true),
+});
 // 只用同一条片单内的官方字段，不能用上传时间、更新时间或本机首次看到的时间代替。
 function listingCard(raw) {
   const row=api.itemToCard(raw),series=raw?.video_data??raw;
@@ -885,6 +909,7 @@ export const provider = {
   },
   // 官方季表（多季选择）：失败由调用方按「无季信息」处理，不影响详情主流程。
   seriesSeasons,
+  premiereListings: premiereIndex.list,
 
   // 迁移只查两份独立鲜活的官方metadata。不得复用常规详情、缓存或轮换设备身份。
   // 总预算也传给vendor，超时后分页不能继续发出新请求。
@@ -903,7 +928,7 @@ export const provider = {
     finally{clearTimeout(timer);}
   },
 
-  async detail(id, { seasonsTask, freshSeason = false } = {}) {
+  async detail(id, { seasonsTask, freshSeason = false, premiereLookup = false } = {}) {
     const sid = String(id == null ? "" : id).replace(/^hongguo:/, "");
     if (!/^[1-9]\d{9,29}$/.test(sid)) throw fail("BAD_INPUT", "剧集 id 无效");
     const buildEpisodes = (ids) =>
@@ -933,6 +958,8 @@ export const provider = {
         seriesResult.value?.loaderData?.detail_page?.seriesDetail) ||
       null;
     const actual = series?.video_data || series;
+    if (premiereLookup && actual && actual.series_id!==sid)
+      throw fail("BAD_INPUT","来源返回的剧号不匹配");
     const publication=publicationFields(seriesResult.value?.loaderData?.detail_page,sid);
     const websiteCard = series ? { ...card(api.itemToCard(series)), id: sid,
       ...(publication?.score && {score:publication.score}),
@@ -943,6 +970,10 @@ export const provider = {
     if (websiteCard) cardMeta.remember(websiteCard);
     // 第一优先：App 浏览态完整目录（普通签名，不依赖播放设备；返回完整纯数字 id）。
     if (Array.isArray(directory?.entries) || directory?.length) {
+      // 首播转正常订阅只能以当前官方剧号和剧名为证。禁止拿同 ID 的旧缓存卡片代替本次核对。
+      if (premiereLookup && (directory.bookId!==sid || !directory.bookTitle ||
+          (websiteCard?.title && firstTitleKey(directory.bookTitle)!==firstTitleKey(websiteCard.title))))
+        throw fail("UPSTREAM_ERROR","红果当前剧名与目录未核实");
       const seasons = await seasonsTask;
       const advertised = seasons?.find(row => row.current)?.episodes;
       // 只认上游成功返回的无季表结果。超时、负缓存和过滤后为空的异常季表不能充当单剧证明。
@@ -959,10 +990,11 @@ export const provider = {
       const meta = { ...flags, directoryTotal: count };
       const episodes = checkEpisodes(buildEpisodes(directoryIds));
       if (!meta.provisional && !meta.directoryPending) await rememberWebEpisodes(sid, episodes);
-      if (websiteCard) return withCardMeta({ ...websiteCard, ...meta, id: sid, episodes });
+      if (websiteCard) return withCardMeta({ ...websiteCard, ...meta, id: sid, episodes,
+        ...(premiereLookup && {title:directory.bookTitle}) });
       return withCardMeta({
         id: sid,
-        title: "",
+        title: premiereLookup?directory.bookTitle:"",
         cover: "",
         description: "",
         ...meta, badge: `全${count || episodes.length}集`, completionBadge: "",
@@ -978,6 +1010,7 @@ export const provider = {
       const appDetail = await appSeriesDetail(sid, freshSeason);
       if (appDetail && Array.isArray(appDetail.episodes) && appDetail.episodes.length) {
         if (appDetail.series_id !== sid) throw fail("EPISODE_CONFLICT");
+        if (premiereLookup && !appDetail.title?.trim()) throw fail("EPISODE_CONFLICT");
         const episodes = appDetail.episodes.map(ep => ({
           id: ep.id, title: ep.title, number: ep.number,
         }));
@@ -1003,6 +1036,13 @@ export const provider = {
     const signals = [directoryError, appError, seriesResult.reason].filter(Boolean).map(detailFailure);
     if (Array.isArray(series?.vid_list) && series.vid_list.length &&
         !signals.includes("network") && !signals.includes("restricted")) throw fail("EPISODE_CONFLICT");
+    // 两条正式目录均未取得正片，且首选目录核实了预约实体。权限、网络与剧号异常不可转成待播。
+    if (!series && directory?.reservationTitle && directory.bookId===sid && directory.rowCount===0 &&
+        signals.every(signal=>signal==="missing"||signal==="unavailable")) {
+      const pending=await premiereIndex.find(sid,directory.reservationTitle,
+        {lookup:premiereLookup===true,fresh:freshSeason});
+      if (pending) return pending;
+    }
     // 只记录分类与关联 ID；目录/详情接口的原始异常可能带签名 URL，不能拼进响应或日志。
     const detailMessage = String(
       (directoryError && directoryError.message) || (appError && appError.message) || ""
@@ -1282,6 +1322,7 @@ export const provider = {
     }
     cleared.series = seriesCache.size;
     seriesCache.clear();
+    premiereIndex.clear();
     cleared.official = typeof official.clearCache === "function" ? official.clearCache() : 0;
     cleared.recommend = recommendPool ? recommendPool.length : 0;
     recommendPool = null;

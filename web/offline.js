@@ -731,9 +731,13 @@
         if (!localSearch(search)) {
           const input=el('input');
           input.type='search';input.placeholder=window.innerWidth<355?'本地':'搜本地剧名';input.value=query;
+          input.name='localSearch';input.autocomplete='off';input.inputMode=input.enterKeyHint='search';
           input.setAttribute('aria-label','搜索本地观看');
           input.oninput=()=>search(input.value);
-          tools.insertBefore(input,library);
+          const filter=el('form','',input);
+          filter.setAttribute('role','search');filter.setAttribute('aria-label','本地片库');
+          filter.autocomplete='off';filter.onsubmit=e=>e.preventDefault();
+          tools.insertBefore(filter,library);
         }
         const num=books.filter(b=>b.issue).length;
         if(num)controls.append(chip([icon('triangle-alert'),'需处理 '+num+' 部'],()=>{

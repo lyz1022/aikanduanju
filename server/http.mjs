@@ -441,7 +441,12 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
   async function withLocalFacts(ctx,rows,owner) {
     if(!offline?.seasonSummaries||!rows?.length||!token)return rows;
     const uid=owner??(ctx.req.headers["x-auth-token"]?requireUser(ctx).id:0);
-    return offline.seasonSummaries(uid,rows,ctx.q.get("adult")==="1",ratings().has);
+    const regular=rows.filter(row=>!row.premiere);
+    if(!regular.length)return rows;
+    const result=await offline.seasonSummaries(uid,regular,ctx.q.get("adult")==="1",ratings().has);
+    if(regular.length===rows.length)return result;
+    let next=0;
+    return rows.map(row=>row.premiere?row:result[next++]);
   }
   function checkDelivery(uid,body){
     if(family?.enabled()&&!(access&&uid===0)&&!family.can(uid,'download')&&!['notify','manual'].includes(body?.delivery))
@@ -1234,7 +1239,11 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       const {json,q}=ctx;
       const id = (q.get("id") || "").trim();
       if (!id) throw fail("BAD_INPUT", "缺少 id");
-      const detail = await catalog.detail(q.get("source") || undefined, id);
+      const source=q.get("source")||undefined;
+      const uid=ctx.req.headers["x-auth-token"]?currentUser(ctx)?.id:0;
+      const pending=source==='hongguo' && uid!=null && (!access||family.can(uid,'subscribe')) &&
+        subscriptions?.hasPremiere?.(access?.primary(uid)?0:uid,id);
+      const detail=await catalog.detail(source,id,pending?{premiereLookup:true}:undefined);
       const view=ratings().project(detail);
       if(downloads?.orderStatus?.(detail))view.orderPending=true;
       if(offline?.orderChanged?.(detail.source,detail.id))view.orderChanged=true;
@@ -1261,8 +1270,17 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       return sendLibraryJson(ctx, {
         scope: uid ? "personal" : "site", writable: !!token,
         items: await withLocalFacts(ctx,rows,uid),
+        ...(token && subscriptions.wishes && (!ctx.req.permit||ctx.req.permit('hongguo')) &&
+          sources.get('hongguo')?.builtin && {wishes:subscriptions.wishes(uid,{hideAdult:ctx.q.get('adult')!=='1'})}),
         seriesCheck: token ? subscriptions.seriesStatus?.(uid,{hideAdult:ctx.q.get("adult")==="0",permit:ctx.req.permit}) || null : null,
       });
+    }],
+    ["POST", /^\/api\/subscriptions\/wishes$/, async ctx => {
+      const uid=subscriptionOwner(ctx);
+      const body=parseJsonBody(await readBody(ctx.req));
+      if(!token||!subscriptions.wish||!sources.get('hongguo')?.builtin||body?.source!=='hongguo')
+        throw fail('PROTECTED','仅支持已启用的红果来源');
+      return sendLibraryJson(ctx,await subscriptions.wish(uid,body,{hideAdult:ctx.q.get('adult')!=='1'}));
     }],
     ["POST", /^\/api\/subscriptions\/preview$/, async ctx => {
       const uid=subscriptionOwner(ctx);
@@ -1279,7 +1297,7 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       if (!subscriptions.has(uid, body.source, body.id) && !sources.get(body.source))
         throw fail("NOT_FOUND", "来源未启用");
       const item=await subscriptions.save(uid, body);
-      if(access&&item?.id===body.id)family.claimLocal(requireUser(ctx).id,body.source,body.id);
+      if(access&&item?.id===body.id&&!item.premiere&&(!item.premieredAt||item.delivery==='auto'))family.claimLocal(requireUser(ctx).id,body.source,body.id);
       return ctx.json(200,{item});
     }],
     ["POST", /^\/api\/subscriptions\/check$/, async ctx => {

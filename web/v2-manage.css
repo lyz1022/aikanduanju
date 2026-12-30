@@ -164,6 +164,12 @@ html[data-management]{overflow:hidden}
 .am-page #dlList .dlbadge.retry-wait{color:var(--muted)}
 #subscriptionsModal .am-tabs{flex-wrap:wrap}
 #subscriptionsModal .am-tab{min-height:44px;min-width:44px}
+#subscriptionsModal .am-tabs:has([data-filter="待上线"]:not(.hidden)){
+  flex-wrap:nowrap;overflow-x:auto;min-width:0;overscroll-behavior-inline:contain}
+#subscriptionsModal .am-tabs:has([data-filter="待上线"]:not(.hidden)) .am-tab{flex-shrink:0}
+@media(max-width:370px){
+  #subscriptionsModal .am-tabs:has([data-filter="待上线"]:not(.hidden)) .am-tab{font-size:12px;padding-inline:2px}
+}
 @media(max-width:870px){
   .am-page .am-tools.modal-actions,.am-tabs{gap:2px}.am-tab{padding-inline:9px}
   .am-page #dlList .dlrow,.am-page #subsList .sub-row{column-gap:10px}

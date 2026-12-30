@@ -8,13 +8,13 @@
 >
 > **[GitHub 镜像仓库](https://github.com/lyz1022/aikanduanju/pkgs/container/aikanduanju)**　`ghcr.io/lyz1022/aikanduanju:latest`　免登录，自动匹配 AMD64 / ARM64。
 >
-> **[下载 Android TV 安装包](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)**　Android 6.0 起，ARMv7 / ARM64 通用。先启动 Docker，再用电视连接。[连接电视](#电视连接与账号管理) · [遥控器指南](tv-android/README.md)
+> **[下载 Android TV 2.5.5](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)**　Android 6.0 起，ARMv7 / ARM64 通用。先启动 Docker，再用电视连接。[连接电视](#电视连接与账号管理) · [遥控器指南](tv-android/README.md)
 >
 > **首次登录**　管理员账号 `admin`　·　初始密码 `adminadmin`　·　[登录、改密和创建家庭账号](#首次登录与家庭账号)
 >
 > 仅适用于全新安装。请先在可信网络中修改密码。已有数据卷使用原账号和密码。
 >
-> **[2.5.5 更新记录](CHANGELOG.md)**　电视端新增快进预览，本地已有的集可以先播。Docker 支持按季多选清理，减少单部剧播放失败引起的误报。已安装用户请先[更新服务端](#以后如何更新)。
+> **[Docker 2.5.6 更新记录](CHANGELOG.md)**　网页新增红果首播预约、心愿单、播放时钟和全屏方向锁。[更新 Docker](#以后如何更新) 即可，电视端沿用 2.5.5，无需重装。
 
 [开发初衷](#开发初衷) · [项目用途](#项目用途) · [电视端](#电视端) · [功能详解](#功能详解) · [使用亮点](#使用亮点) · [常见问题与处理办法](#常见问题与处理办法) · [部署条件](#部署条件) · [如何部署](#如何部署) · [参考项目](#参考项目)
 
@@ -119,7 +119,7 @@
 
 ## 功能详解
 
-[按使用场景查操作步骤](docs/2026-12-27-功能操作指南.md) · [查看 2.5.5 版本记录](CHANGELOG.md)
+[按使用场景查操作步骤](docs/2026-12-27-功能操作指南.md) · [查看 Docker 2.5.6 版本记录](CHANGELOG.md)
 
 从找剧、订阅到播放和维护，下面按使用顺序介绍 Docker 版的 12 项功能。截图可点开放大。
 
@@ -128,6 +128,14 @@
 - **按平台逛。** 首页提供今日精选、频道、榜单和题材。不同来源提供的栏目不同，可以从感兴趣的分类继续翻页。
 - **按剧名找。** 切到「全部源」可同时搜索已启用且账号获准访问的平台。支持多个关键词和明确的季号，搜索结果把「相似剧名」「相关题材」分开，还能按平台筛选。某个来源暂时没有响应时，其他已返回的结果仍可查看。
 - **直接在线看。** 红果短剧、河马剧场、七猫短剧、西饭短剧、百度好看短剧、腾讯火龙漫剧等均支持站内在线播放。选集、调倍速、切换画质和自动连播都在同一个播放器里完成。只想在线看时，无需订阅或保存整季视频。
+
+**新剧还没开播，也可以先预约。** 在网页搜索框输入红果剧名。遇到同名的新旧两部剧，先认准「待上线」标记和预计日期，再点进详情选择「预约订阅」。只想收到站内消息就选「仅提醒」。想让 NAS 从首播开始保存，就选「自动下载并追更」。
+
+| 找到标有「待上线」的新剧 | 进入详情预约 | 选择上线后如何处理 |
+| :---: | :---: | :---: |
+| ![搜索云起长安，待上线的新剧与已下载的同名剧分开展示](docs/images/premiere-search.png) | ![待上线剧目详情显示预计日期和预约订阅按钮](docs/images/premiere-detail.png) | ![预约时选择自动下载并追更，设置画质和上线后检查频率](docs/images/premiere-form.png) |
+
+**还搜不到？先记到心愿单。** 进入「订阅管理 → 心愿单」填写剧名。系统每天查找一次，也可以手动点「立即检查」。有候选时会在站内提醒，由你核对作品并确认订阅。加入心愿单不会直接下载。电视端搜索继续只显示已上线的剧目。
 
 ### 02　榜单推荐与个人偏好
 
@@ -146,6 +154,8 @@
 - **先处理重要消息。**「重要」里用红色标出系统异常，用橙色标出待处理事项。已读的提醒如果问题还在，也可以回到这里查看。
 
 ### 04　订阅一部剧，要下载哪些集由你决定
+
+**预约第一季和追下一季分别设置。** 尚未首播的红果作品在「订阅管理 → 待上线」里编辑、暂停、恢复或取消。系统根据排期调整检查频率，核实作品、首季归属和可播分集后再按你的选择处理。已经开播的剧，想继续追以后发布的季，可以开启「自动下载今后新季」。[查看预约、心愿单与追季步骤](docs/2026-12-27-功能操作指南.md)
 
 在剧目详情中点「订阅」，或从本地分季页点「订阅本季」。选择模板后先预览涉及的季、集和空间，再确认应用。
 
@@ -222,6 +232,12 @@
 | ![本地季详情、选集、查缺补集和文件管理](docs/images/season.png) | ![720p 主版本和 1080p 候选版本](docs/images/versions.png) | ![48 集里有两集出现时长差异](docs/images/compare.png) |
 
 ### 08　网页播放与跨设备续看
+
+**全屏追剧也能看时间。** 轻点播放画面唤起控制栏，右上角显示设备本地的 24 小时时钟。暂停、选集或切换画质时也能查看。
+
+**躺着看，转身时不想让画面跟着转？** 在支持的触屏浏览器中进入网页全屏，转到想看的方向，约 4 秒内点「锁定横屏」或「锁定竖屏」。想恢复自动旋转，唤起控制栏点「解除锁定」。退出全屏会自动解锁。
+
+![网页播放器右上角显示设备时间，转到横屏后出现锁定横屏按钮](docs/images/web-rotation-lock.png)
 
 - **在线和本地。** 在线选集会标出已下载的分集，准确匹配时优先播放本地原片，也可切回在线。支持切换清晰度、画面比例和自动连播，本地可按季设置跳过片头片尾的秒数。
 - **手机。** 上下滑切集，左右滑动预览进度，松手再跳转。长按临时切到两倍速，松手恢复。常用倍速可在 0.75、1、1.25、1.5、2、3 倍之间选择。
@@ -453,6 +469,18 @@ NAS 或电脑按[部署教程](#如何部署)运行 Docker。Android 6.0 及以�
 - **落盘失败。** 检查下载卷剩余空间、挂载位置和容器的写入权限。修复后先重试一集，确认能正常保存、播放，再重试其余失败分集。
 - **仍未解决。** 反馈时附上应用版本、部署方式、发生时间、自检结果和脱敏后的错误信息。请遮住账号、令牌、私人地址和带签名的播放链接。
 
+### 首播预约到预计日期了，为什么还没开始下载？
+
+先在「订阅管理 → 待上线」检查预约是否启用，以及「上线后」是否选择了「自动下载并追更」。选择「仅提醒」只会收到站内消息。预计日期用来安排检查，仍需核实剧号、首季信息及可播分集。若平台换了剧号，请重新打开新作品核对并手动确认。同名剧和预告不会替你触发下载。
+
+### 为什么网页能找到待上线的剧，电视上却搜不到？
+
+首播预约和心愿单在网页管理，电视端搜索只列出已上线的剧。确认开播后用获授权的电视账号再搜索。已经使用电视端 2.5.5 的家庭无需重新安装。
+
+### 网页播放器没有显示方向锁，怎么办？
+
+请先进入网页全屏，再实际转动手机或平板。改变窗口大小、画幅或打开选集面板不会触发提示。错过提示可再次横竖切换。若系统接管了全屏播放，或浏览器不支持方向锁定，请使用设备的系统旋转锁。
+
 ### 订阅了却没有自动下载，应该查哪里？
 
 在「订阅管理」检查订阅是否启用、处理方式是否为「按设置下载」，再核对「自动追更」「自动补集」和检查频率。成员账号需要同时拥有下载和个人订阅权限。最后查看站内消息、磁盘余量和任务失败原因。
@@ -535,7 +563,7 @@ NAS 或电脑按[部署教程](#如何部署)运行 Docker。Android 6.0 及以�
 
 ### 以后如何更新
 
-Docker 服务和电视客户端分别更新。使用电视时先更新 Docker，再从[电视端下载入口](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)获取最新 APK。同包名、同签名的旧版可覆盖安装。
+**这次只需更新 Docker。** 网页功能会随服务端更新。Android TV 继续使用 2.5.5（20505），已安装的用户不用重装。首次安装电视端可从[固定下载入口](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)获取原签名包。
 
 更新前先备份数据和视频。在原 Compose 项目中拉取最新镜像并重新部署，保留项目名、数据卷和挂载目录。默认的 `latest` 跟随最新正式版，无需更换配置链接。只重启容器不会下载新镜像。
 
@@ -599,8 +627,8 @@ volumes:
 以下前三种方式可在[配置生成器](https://lyz1022.github.io/aikanduanju/)中选择。
 
 - **终端导入。** 有 SSH 或终端时，点击「复制部署命令」，在 Docker 主机上粘贴运行。命令会识别架构、下载并校验镜像，然后导入并启动。
-- **手动导入。** 2.5.5 的 [AMD64 镜像](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.5/aikanduanju-2.5.5-linux-amd64.tar)、[ARM64 镜像](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.5/aikanduanju-2.5.5-linux-arm64.tar)和[本地镜像配置](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.5/compose.yaml)配套使用。导入对应的 `.tar` 文件，无需解压。[校验值](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.5/SHA256SUMS.txt)
-- **在线构建。** 支持从 Git 仓库构建镜像的主机可选「在线构建」。[在线构建配置](https://lyz1022.github.io/aikanduanju/compose-online.yaml)固定到 2.5.5 的源码，首次启动需联网构建。
+- **手动导入。** 2.5.6 的 [AMD64 镜像](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.6/aikanduanju-2.5.6-linux-amd64.tar)、[ARM64 镜像](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.6/aikanduanju-2.5.6-linux-arm64.tar)和[本地镜像配置](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.6/compose.yaml)配套使用。导入对应的 `.tar` 文件，无需解压。[校验值](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.6/SHA256SUMS.txt)
+- **在线构建。** 支持从 Git 仓库构建镜像的主机可选「在线构建」。[在线构建配置](https://lyz1022.github.io/aikanduanju/compose-online.yaml)固定到 2.5.6 的源码，首次启动需联网构建。
 - **本地源码构建。** 在[最新正式版](https://github.com/lyz1022/aikanduanju/releases/latest)下载源代码，解压后在根目录执行 `docker compose up -d --build`。源码根目录的 `compose.yaml` 默认访问端口为 `8787`，生成器配置默认使用 `18787`。
 
 </details>
@@ -622,7 +650,7 @@ volumes:
 <summary>使用终端更新、锁定版本或切换已有项目</summary>
 
 - **使用终端更新。** 在保存生成器配置的目录运行 `docker compose -p aikanduanju pull`，再运行 `docker compose -p aikanduanju up -d`。如果项目名不同，请替换为原项目名。
-- **希望锁定版本。** 在「可选设置 → 镜像版本」填 `2.5.5`，或将镜像改成 `ghcr.io/lyz1022/aikanduanju:2.5.5`。清空版本输入即可恢复跟随 `latest`。
+- **希望锁定版本。** 在「可选设置 → 镜像版本」填 `2.5.6`，或将镜像改成 `ghcr.io/lyz1022/aikanduanju:2.5.6`。清空版本输入即可恢复跟随 `latest`。
 - **已经通过本地镜像安装。** 保留原有配置，只把 `image` 改为 `ghcr.io/lyz1022/aikanduanju:latest`，将 `pull_policy: never` 改为 `pull_policy: always`。曾使用在线构建的项目还需移除对应的 `build` 配置。请在原项目中重新部署。
 
 [配置生成器](https://lyz1022.github.io/aikanduanju/) · [固定 Compose 文件](https://lyz1022.github.io/aikanduanju/compose.yaml) · [查看镜像版本](https://github.com/lyz1022/aikanduanju/pkgs/container/aikanduanju) · [最新正式版说明](https://github.com/lyz1022/aikanduanju/releases/latest)

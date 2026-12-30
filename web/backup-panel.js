@@ -15,6 +15,7 @@
       session=null;
       clearTimeout(expiry);
       password.value=code.value=note.textContent='';
+      password.disabled=true;
       agree.checked=false;
     }
     function close(){
@@ -163,6 +164,7 @@
     function busy(flag){
       reading=flag;
       for(const b of section.querySelectorAll('button:not(#backupOpen),input,select'))b.disabled=flag;
+      $('backupProof').disabled=flag||gate.hidden;
     }
     function close(){
       entry?.close();
@@ -256,7 +258,7 @@
       toggle.setAttribute('aria-expanded','true');
       toggle.textContent='收起';
       if(family())read();
-      else{gate.hidden=false;$('backupProof').focus();}
+      else{gate.hidden=false;$('backupProof').disabled=false;$('backupProof').focus();}
     }
     gate.addEventListener('submit',e=>{
       e.preventDefault();

@@ -9,7 +9,7 @@ const definitions=[
     ['avatars','个人头像',['profile_avatars'],'保留密码、登录状态、账号类型和权限'],
     ['favorites','我的收藏',['favorites','favorites_display']],
     ['playlists','片单和片单内容',['playlists','playlist_items']],
-    ['watchlist','订阅、追剧与日历',['follows','follows_display','follow_seasons','subscriptions','follow_calendar_log'],
+    ['watchlist','订阅、追剧与日历',['follows','follows_display','follow_seasons','subscriptions','follow_calendar_log','hongguo_wishes'],
       '恢复追更设置和提醒。重新开放后，已启用的订阅会按恢复后的规则运行']
   ]],
   ['settings','配置数据',[
@@ -53,7 +53,7 @@ export function selectionCounts(items,audit,files,live,entries){
   return items.map(id=>{
     const {tables}=leaves.get(id);
     // 分级附表和追剧快照不能把一条收藏或同一条订阅计两次。
-    const records=id==='watchlist'?['follows','subscriptions']:tables.slice(0,1);
+    const records=id==='watchlist'?['follows','subscriptions','hongguo_wishes']:tables.slice(0,1);
     const n=(report,paths)=>records.length?records.reduce((n,k)=>n+(report.tables[k]?.n||0),0):
       paths.filter(f=>mediaItem(f.path||f)===id).length;
     return {id,count:n(audit,files),current:n(live,entries)};
@@ -71,6 +71,8 @@ export function selectedAudit(items,saved,live,blockers=[]){
     if(!checks.every(same))blockers.push('账号、权限、片库归属或取消追季记录已变化，请核对所选内容');
   }
   for(const name of chosen){
+    // 旧备份没有独立心愿表，不能把缺表解释为用户清空心愿。
+    if(name==='hongguo_wishes'&&!saved.tables[name])continue;
     if(!!saved.tables[name]!==!!tables[name])blockers.push('所选项目的数据结构有变化，不能套用旧记录');
     else if(tables[name])tables[name]=saved.tables[name];
   }
@@ -85,7 +87,8 @@ export function writeSelected(candidate,backup,items,expected){
     dest=new DatabaseSync(candidate);
     dest.exec('PRAGMA trusted_schema=OFF;PRAGMA journal_mode=DELETE;BEGIN IMMEDIATE');
     const query="SELECT sql FROM sqlite_schema WHERE type='table' AND name=?";
-    const keys=selectedTables(selectedItems(items)).filter(name=>expected.tables[name]);
+    const keys=selectedTables(selectedItems(items)).filter(name=>expected.tables[name]&&
+      (name!=='hongguo_wishes'||saved.prepare(query).get(name)));
     for(const key of keys){
       const sql=dest.prepare(query).get(key)?.sql;
       need(sql&&sql===saved.prepare(query).get(key)?.sql,'所选项目的数据表不兼容');

@@ -6,7 +6,7 @@ import {sourceFailureText} from './source-health.mjs';
 
 const access=new Map([
   ['reservation','watch'],['date','watch'],['released','watch'],['download','watch'],['filled','watch'],
-  ['attention','tasks'],['source','admin'],['storage','admin'],['files','files']
+  ['premiere','subscribe'],['attention','tasks'],['source','admin'],['storage','admin'],['files','files']
 ]);
 const invalid=()=>{throw fail('BAD_INPUT','消息参数无效');};
 const number=n=>Number.isSafeInteger(n)&&n>0;
@@ -28,6 +28,7 @@ function fields(e){
     if(clean(e[k]))row[k]=clean(e[k]);
   }
   for(const k of ['count','season','nextCheckAt','at'])if(number(e[k]))row[k]=e[k];
+  if(e.kind==='premiere'&&/^[0-9a-f]{64}$/.test(e.premiereRef))row.premiereRef=e.premiereRef;
   if(e.kind==='storage'){
     for(const k of ['freeBytes','requiredBytes','index'])if(Number.isSafeInteger(e[k])&&e[k]>=0)row[k]=e[k];
     if(e.epId)row.episodeKey=hash(e.epId);
@@ -75,6 +76,8 @@ function storageText(e,view,resolved){
 // 等级只从授权后的回执和本次复核结果推导。已读不代表故障解除，下载完成时正在补资料也不算失败。
 function priority(e,view,resolved){
   if(e.primaryReturn)return {level:'info',category:'已切回主站'};
+  if(e.kind==='premiere'&&['review','canceled'].includes(e.reason))
+    return {level:'warning',category:e.reason==='review'?'预约待核实':'已取消上线'};
   if(e.kind==='storage'||e.kind==='source'){
     const category=e.kind==='source'?'来源异常':e.reason==='backup'?'备份异常':e.change==='stage'?'转码空间':'下载空间';
     if(resolved||e.recovered)return {level:'info',category:resolved?'已解除':'已恢复'};
@@ -88,6 +91,18 @@ function describe(e,view,resolved){
   const season=e.season?'第 '+e.season+' 季 · ':'';
   const retry=view.interval?'仍会按订阅间隔复查':'请查看处理说明';
   switch(e.kind){
+    case 'premiere':
+      switch(e.reason){
+        case 'candidate':return '发现可能匹配的红果新剧，请到心愿单确认';
+        case 'reserved':return '已预约新剧首播 · '+(e.releaseText||'日期尚未公布');
+        case 'released':return '新剧已上线 · 可查看分集';
+        case 'queued':return '新剧已加入下载队列';
+        case 'review':return '剧目信息待核实，请查看预约';
+        case 'canceled':return '平台已取消上线，请查看预约';
+        case 'date':return e.previousText?(dates[e.change]||dates.changed)+' · '+e.previousText+' → '+(e.releaseText||'待确认'):
+          '已补充首播日期 · '+(e.releaseText||'待确认');
+      }
+      return '新剧预约';
     case 'reservation':return season+'新增预约 · '+(e.releaseText||'日期尚未公布');
     case 'date':return season+(dates[e.change]||dates.changed)+' · '+(e.previousText||'未定')+' → '+(e.releaseText||'待确认');
     case 'released':return season+'已上线 · '+(view.auto?'按订阅规则追季':'可查看分集');
@@ -152,8 +167,10 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     if(!access.has(kind)||!number(sequence)||typeof version!=='string'||!version||owner!==null&&(!number(owner)||!user.get(owner)))invalid();
     const data=fields(input);
     if(kind==='files')data.versionKey=hash(version);
-    if(!['source','storage'].includes(kind)&&(!data.source||!data.seriesId))invalid();
-    const object=[owner,data.source,data.seriesId,data.season];
+    if(kind==='premiere'&&(data.source!=='hongguo'||!data.premiereRef))invalid();
+    const subject=kind==='premiere'&&data.reason==='candidate'?data.premiereRef:data.seriesId;
+    if(!['source','storage'].includes(kind)&&(!data.source||!subject))invalid();
+    const object=[owner,data.source,subject,data.season];
     const channel=['attention','download','filled'].includes(kind)?'task':kind;
     const stream=hash([channel,...object,input.origin]);
     const incident=['storage','source'].includes(kind)?[input.incident,data.primaryReturn?'primary':!!data.recovered]:null;

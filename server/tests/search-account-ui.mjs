@@ -56,6 +56,7 @@ async function check(width){
      const json={'/health':{ok:true,tokenRequired:false,managementEnabled:true},
        '/api/sources':{active:'hongguo',sources:[{id:'hongguo',name:'红果短剧',builtin:true}]},
        '/api/home':{items:[{id:'h',title:'测试主页'}],classes:[],hasMore:false},
+       '/api/subscriptions':{items:[],writable:true,wishes:[{key:id,title:'私人心愿'+id,enabled:true,candidates:[]}]},
        '/api/me/history':{items:histories[id]},'/api/downloads/local':{items:[],active:false}}[pathname]||{};
      return route.fulfill({json});
    }
@@ -70,6 +71,9 @@ async function check(width){
    assert.deepEqual(await p.evaluate(()=>window.__hg.histLoad()),[]);
    boot.resolve();await user('A');await dismissed();
    await p.locator('#grid .card').first().waitFor();
+   await p.click('#navSubs');await p.click('#subsWishes');
+   assert.equal(await p.locator('.wish-head strong').innerText(),'私人心愿A');
+   await p.click('#subWishClose');await p.click('#subsClose');
    await pick('A');
    // Account logout may wait on a slow server while a search popup is reopened and active.
    await p.evaluate(()=>window.__hg.logout());await logoutRequest.promise;
@@ -80,7 +84,13 @@ async function check(width){
    await p.evaluate(()=>window.__hg.openAuth('token'));
    await p.fill('#authToken','bob');await p.locator('#btnAuthOk').click();
    await user('B');await dismissed();await pick('B');
+   await q.blur();await p.click('#navSubs');await p.click('#subsWishes');
+   assert.equal(await p.locator('.wish-head strong').innerText(),'私人心愿B');
+   await p.fill('#subWishInput','未提交的私人心愿');
    await p.evaluate(()=>window.__hg.logout());await user(null);await dismissed();await pick('guest');
+   assert.equal(await p.isVisible('#subWishDialog'),false);
+   assert.equal(await p.inputValue('#subWishInput'),'');
+   assert.equal(await p.locator('#subWishList').textContent(),'');
    await p.reload();await p.locator('#grid .card').first().waitFor();await user(null);await pick('guest');
    const stored=await p.evaluate(()=>Object.fromEntries(Object.keys(localStorage).filter(k=>k.startsWith('hg_watch_v1')).map(k=>[k,JSON.parse(localStorage.getItem(k))])));
    assert.deepEqual(stored,{'hg_watch_v1':histories.legacy,'hg_watch_v1:guest':histories.guest,'hg_watch_v1:uA':histories.A,'hg_watch_v1:uB':histories.B});

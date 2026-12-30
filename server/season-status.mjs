@@ -12,6 +12,11 @@ export function seasonStatus(row) {
     return {kind:'paused',reason:'paused',label:row.downloadPaused||status==='downloadPaused'?'下载已暂停':'已暂停'};
   if(row.active||['downloading','checking'].includes(status))
     return {kind:'active',reason:'running',label:status==='checking'?'检查中':'下载中'};
+  if(row.premiere){
+    const {status,stale}=row.premiere;
+    if(status==='review'||status==='canceled')return action('premiere',status==='review'?'首播待核实':'平台已取消','check');
+    return {kind:'premiere',reason:'premiere',label:stale?'排期待复核':'待上线',target:'check'};
+  }
   if(row.retryMode==='short')return wait('retry','等待自动重试');
   if(status==='failed'||row.failed>0)return action('failed',row.retryMode==='periodic'?'重试未成功':'下载异常','downloads');
   if(row.mediaState==='pending')return wait('metadata','资料待补');

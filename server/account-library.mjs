@@ -15,13 +15,26 @@ export function createAccountLibrary({db,access,downloads}){
   `);
   const subscriptions=!!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='subscriptions' AND type='table'").get();
   // 自动追季也经过订阅表。既有订阅轮询只更新状态，不会让已移出的剧重新出现。
-  if(subscriptions)db.exec(`
-    CREATE TRIGGER IF NOT EXISTS account_library_sub AFTER INSERT ON subscriptions
-    WHEN NEW.owner=0 OR EXISTS(SELECT 1 FROM users WHERE id=NEW.owner) BEGIN
-      INSERT INTO account_library(uid,source,series)
+  if(subscriptions){
+    // 预约阶段不建立本地归属。首播核实后，只有仍获下载授权的自动订阅才能认领。
+    const old=db.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='account_library_sub'").get();
+    const claim=`INSERT INTO account_library(uid,source,series)
       VALUES(CASE WHEN NEW.owner=0 THEN (SELECT uid FROM family_primary WHERE id=1) ELSE NEW.owner END,NEW.source,NEW.vod_id)
-      ON CONFLICT(uid,source,series) DO UPDATE SET visible=1;
-    END;`);
+      ON CONFLICT(uid,source,series) DO UPDATE SET visible=1;`;
+    db.exec(`SAVEPOINT library_premiere;
+      ${old&&!old.sql.includes('$.premiere')?'DROP TRIGGER account_library_sub;':''}
+      CREATE TRIGGER IF NOT EXISTS account_library_sub AFTER INSERT ON subscriptions
+      WHEN (NEW.owner=0 OR EXISTS(SELECT 1 FROM users WHERE id=NEW.owner)) AND
+        json_extract(NEW.state,'$.premiere') IS NULL AND
+        (json_extract(NEW.state,'$.premieredAt') IS NULL OR json_extract(NEW.state,'$.premiereClaim')=1)
+        BEGIN ${claim} END;
+      CREATE TRIGGER IF NOT EXISTS account_library_premiere AFTER UPDATE OF state ON subscriptions
+      WHEN json_extract(OLD.state,'$.premiere') IS NOT NULL AND json_extract(NEW.state,'$.premiere') IS NULL AND
+        json_extract(NEW.state,'$.premieredAt')>0 AND json_extract(NEW.state,'$.premiereClaim')=1 AND
+        (NEW.owner=0 OR EXISTS(SELECT 1 FROM users WHERE id=NEW.owner))
+        BEGIN ${claim} END;
+      RELEASE library_premiere;`);
+  }
   const put=db.prepare('INSERT INTO account_library(uid,source,series) VALUES(?,?,?) ON CONFLICT(uid,source,series) DO UPDATE SET visible=1');
   const byUser=db.prepare('SELECT source,series FROM account_library WHERE uid=? AND visible=1');
   const owners=db.prepare('SELECT uid FROM account_library WHERE source=? AND series=?');
@@ -37,7 +50,8 @@ export function createAccountLibrary({db,access,downloads}){
       for(const t of downloads?.shelfTasks?.()||[])if(t.source&&t.seriesId)put.run(primary,t.source,t.seriesId);
       if(subscriptions)db.prepare(`INSERT OR IGNORE INTO account_library(uid,source,series)
          SELECT CASE WHEN owner=0 THEN ? ELSE owner END,source,vod_id FROM subscriptions
-         WHERE owner=0 OR EXISTS (SELECT 1 FROM users WHERE id=owner)`).run(primary);
+         WHERE (owner=0 OR EXISTS (SELECT 1 FROM users WHERE id=owner)) AND json_extract(state,'$.premiere') IS NULL
+         AND (json_extract(state,'$.premieredAt') IS NULL OR json_extract(state,'$.premiereClaim')=1)`).run(primary);
       db.prepare('INSERT INTO account_library_import VALUES(1,?)').run(primary);
       db.exec('RELEASE account_library_initial');ready=true;
     }catch(e){db.exec('ROLLBACK TO account_library_initial; RELEASE account_library_initial');throw e;}

@@ -102,3 +102,48 @@
 .sub-policy p{margin:4px 0}
 #subOptions .sub-selects>div{min-width:0}
 #subOptions .sub-selects select{min-height:42px}
+
+/* 未首播的剧只有预约，隐藏选集计数和普通追更入口。 */
+#detail.is-premiere :is(#dFollow,.detail-section-head .lh-side){display:none}
+#detail.is-premiere #dMeta,.card .crem.premiere-date{color:var(--brand)}
+#detail.is-premiere #dSubscribe{
+  order:-1;flex-direction:row;gap:8px;border-radius:10px;min-width:178px;
+  min-height:46px;padding:8px 16px;font-size:16px;font-weight:600;background:var(--solid);color:white}
+#detail.is-premiere #dSubscribe.on{background:var(--tint);color:var(--brand)}
+#subForm.premiere .sub-selects:first-child{grid-template-columns:1fr}
+#subFromWish{margin:0 0 12px}
+#subWishDialog{
+  width:min(520px,calc(100% - 24px));max-height:min(76dvh,690px);padding:20px;box-sizing:border-box;
+  background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:18px;overscroll-behavior:contain}
+#subWishDialog[open]{display:flex;flex-direction:column}
+#subWishDialog::backdrop{background:#0007}
+#subWishDialog h3{margin:0;color:var(--text-strong);font-size:20px}
+#subWishClose{border:0;min-height:40px;width:40px;padding:0}
+#subWishHelp{margin:8px 0 14px;font-size:13px;line-height:1.6;color:var(--muted)}
+#subWishForm,.wish-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#subWishForm input{
+  flex:1;min-width:0;padding:0 10px;min-height:44px;border-radius:9px;
+  border:1px solid var(--line);color:var(--text-strong);background:var(--bg);font-size:16px}
+#subWishForm .btn{min-height:44px;padding:0 12px;white-space:nowrap}
+#subWishMsg{margin:8px 0 0}
+#subWishMsg:empty{display:none}
+#subWishList{min-height:0;overflow:auto;overscroll-behavior:contain;margin-top:14px}
+#subWishList .sub-empty{padding:22px 0}
+.wish-row{padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.wish-head .sub-status{flex:none}
+.wish-row .sub-actions{gap:6px}
+.wish-row .sub-actions .btn{flex:none;min-height:40px}
+#subWishList .wish-match{
+  width:100%;display:flex;align-items:center;justify-content:flex-start;gap:10px;text-align:left;
+  background:var(--panel2);border:0;border-radius:10px;margin:8px 0;padding:8px;white-space:normal}
+.wish-match .histcover{flex:none;width:36px;height:48px;object-fit:cover;border-radius:5px}
+.wish-match>span{flex:1;min-width:0;display:grid}
+.wish-match .icon{flex:none;color:var(--muted)}
+@media(max-width:680px){
+  #detail.is-premiere #dActions{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #detail.is-premiere #dSubscribe{width:100%;grid-column:1/-1;min-height:44px;margin-bottom:3px}
+  #subWishDialog{padding:14px;max-height:88dvh}
+}
+@media(max-height:430px){
+  #subWishDialog[open]{display:block;max-height:94dvh}
+}

@@ -112,6 +112,11 @@ const p=await context.newPage();
 const visible=(page,selector)=>page.locator(selector).first().waitFor({state:'visible'});
 const signIn=async(page,username,password)=>{
   await page.fill('#akUsername',username);await page.fill('#akPassword',password);
+  assert(await page.evaluate(()=>{
+    const user=document.querySelector('#akUsername'),pass=document.querySelector('#akPassword');
+    return user.autocomplete==='username'&&pass.autocomplete==='current-password'&&
+      user.form&&user.form===pass.form&&pass.form!==document.querySelector('#q').form;
+  }),'登录凭据保持在同一独立表单');
   await page.click('#akSignInSubmit');
 };
 const success=async(page,title)=>{
@@ -121,6 +126,11 @@ const success=async(page,title)=>{
   assert.doesNotMatch(text,/旧版未归属|其他私有记录|短暂试播/);
   if(title==='另一部故事')assert.doesNotMatch(text,/访客留存/);
   assert.equal(await page.locator('#akSignIn').count(),0);
+  assert.deepEqual(await page.evaluate(()=>{
+    const search=document.querySelector('#q');
+    return [search.form?.getAttribute('role'),search.autocomplete,
+      Array.from(document.querySelectorAll('input[type=password]:enabled')).map(e=>e.id)];
+  }),['search','off',[]],'首页搜索必须与所有后台口令隔离');
 };
 const menu=async page=>{
   const target=page.locator('#btnMobileMenu');

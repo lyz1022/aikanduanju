@@ -5,9 +5,11 @@ import {subscriptionActiveSQL} from './season-policy.mjs';
 import {createInbox,evidenceKey} from './inbox.mjs';
 import {displayRatings} from './display-ratings.mjs';
 import {isMature} from './recommend-pool.mjs';
+import {premiereId} from './hongguo-premiere.mjs';
 import {existingParent} from './storage-budget.mjs';
 
 const schedule=new Set(['reservation','date','released']);
+const premiereActions=new Set(['reserved','date','released','queued','canceled','review','candidate']);
 const key=(source,id)=>JSON.stringify([source,id]);
 const playable=t=>t.merged?.status==='done'||t.episodes?.some(ep=>ep.status==='done'&&!ep.inMerged&&!ep.superseded&&ep.file&&ep.bytes>0);
 const usable=(t,e)=>t.source===e.source&&(!e.groupId||t.library?.groupId===e.groupId);
@@ -18,6 +20,7 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
   // 只映射策略读取。已读、偏好、权限及个人事故仍绑定实际登录账号。
   const policyOwner=uid=>access?.primary(uid)?0:uid;
   const current=db.prepare(`SELECT vod_id,created_at,state FROM subscriptions WHERE owner=? AND source=? AND ${subscriptionActiveSQL}=1`);
+  const byPremiere=db.prepare("SELECT revision,created_at,state FROM subscriptions WHERE owner=? AND source='hongguo' AND vod_id=?");
   const paused=new Map();
   const activeVolumes='space:active';
   const calendarRows=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='offline_season_calendar'").get()
@@ -38,8 +41,40 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
       actor.byKey.get(k).push(t);
     }
   }
+  function reservation(owner,id){
+    if(!premiereId(id))return;
+    const row=byPremiere.get(owner,id);
+    if(!row)return;
+    try{
+      const state=JSON.parse(row.state);
+      if(typeof state?.premiereKey==='string'&&state.premiereKey)
+        return {state,revision:state.premiereRevision??row.revision,ref:evidenceKey([row.created_at,state.premiereKey])};
+    }catch{/* 无法复核的旧记录不能作为通知依据 */}
+  }
+  // 首播时可以还没有片库或母季。改设置不影响旧消息，取消后重订不继承上一次的回执。
+  function resolvePremiere(actor,e){
+    const owner=policyOwner(actor.uid);
+    if(!actor.uid||owner!==(e.owner??0)||e.source!=='hongguo'||!premiereActions.has(e.reason))return;
+    snapshot(actor);
+    if(e.reason==='candidate'){
+      actor.wishes??=new Map((subscriptions?.wishes?.(owner)||[]).map(w=>[evidenceKey(w.key),w]));
+      const wish=actor.wishes.get(e.premiereRef);
+      if(!wish?.enabled||!wish.candidates?.some(c=>premiereId(c.id)&&allowed(actor.uid,{...c,source:e.source})&&
+          (actor.adult||!actor.marked.rated(c,e.source).adult)))return;
+      return {allowed:true,valid:true,title:wish.title,adult:isMature(wish,sources),target:{kind:'subscriptions',wishes:true}};
+    }
+    actor.premieres??=new Map();
+    if(!actor.premieres.has(e.seriesId))actor.premieres.set(e.seriesId,reservation(owner,e.seriesId));
+    const record=actor.premieres.get(e.seriesId);
+    if(!record||record.ref!==e.premiereRef)return;
+    const {state}=record,status=state.premiere?.status;
+    if(['review','canceled'].includes(e.reason)&&status!==e.reason)return;
+    const target=['review','canceled'].includes(status)?{kind:'subscriptions'}:{kind:'detail',source:e.source,id:e.seriesId};
+    return {allowed:true,valid:true,adult:isMature(state,sources)||actor.marked.rated(e).adult===true,title:state.title,target};
+  }
   function resolve(actor,e){
     if(!allowed(actor.uid,e))return;
+    if(e.kind==='premiere')return resolvePremiere(actor,e);
     if(e.kind==='storage'){
       const info={allowed:true,valid:true,target:{kind:e.reason==='backup'?'backups':'storage'}};
       // 存储状态属于全站。剧名、季、集只在管理员本人的片库内按当前权限解析。
@@ -142,6 +177,30 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
       inbox.record({...change,source:event.source,groupId:event.groupId,parentIds:event.parentIds,origin:'calendar',
         version:event.version,sequence,at:event.checkedAt,nextCheckAt:event.nextCheckAt});
     }
+  }
+  function premiere(event){
+    const {source,owner,id,action,at,revision,change,previousText,releaseText}=event;
+    if(source!=='hongguo'||!Number.isSafeInteger(owner)||owner<0||!premiereActions.has(action))return false;
+    let ref;
+    if(action==='candidate'){
+      if(id||typeof event.wishKey!=='string'||!event.wishKey)return false;
+      const wish=subscriptions?.wishes?.(owner)?.find(w=>w.key===event.wishKey);
+      if(!wish?.enabled||wish.revision!==revision||!wish.candidates?.length)return false;
+      ref=evidenceKey(event.wishKey);
+    }else{
+      const record=reservation(owner,id);
+      if(!record||record.revision!==revision||record.state.premiereKey!==event.premiereKey)return false;
+      ref=record.ref;
+    }
+    const once=['reserved','released','queued'].includes(action);
+    const version=once?ref:evidenceKey([ref,revision,previousText,releaseText]);
+    return inbox.atomic(()=>{
+      const sequence=Number(inbox.position('premiere')||0)+1;
+      const written=inbox.record({kind:'premiere',origin:'premiere',source,owner,seriesId:id,reason:action,
+        at,title:event.title,adult:isMature(event,sources),change,previousText,releaseText,premiereRef:ref,version,sequence});
+      if(written)inbox.checkpoint('premiere',sequence);
+      return written;
+    });
   }
   function ingestSources(){
     if(!health)return;
@@ -285,6 +344,6 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
     timer.unref?.();
   }
   function stop(){closed=true;off?.();clearInterval(timer);}
-  return {start,stop,calendar,inbox,flush,list:(uid,adult=false)=>inbox.list({uid,adult}),
+  return {start,stop,calendar,premiere,inbox,flush,list:(uid,adult=false)=>inbox.list({uid,adult}),
     action:(uid,body)=>inbox.action({uid,adult:body?.adult===true},body)};
 }
