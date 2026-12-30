@@ -4,11 +4,13 @@
 
 **支持平台**　红果短剧、河马剧场、七猫短剧、西饭短剧、百度好看短剧、腾讯火龙漫剧及部分18+平台。
 
-[**29 秒看功能**](https://lyz1022.github.io/aikanduanju/demo/)　·　[**19 秒看自动追剧**](https://lyz1022.github.io/aikanduanju/demo/#follow)　·　[**NAS 部署**](https://lyz1022.github.io/aikanduanju/?mode=nas)
+[**29 秒总览**](https://lyz1022.github.io/aikanduanju/demo/) · [**19 秒追更**](https://lyz1022.github.io/aikanduanju/demo/#follow) · [**NAS 部署**](https://lyz1022.github.io/aikanduanju/?mode=nas)
 
-[下载电视端 APK](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)（需连接 [Docker 服务](docs/电视端指南.md#电视连接与账号管理)）　·　[常见问题](docs/FAQ.md)　·　[更新记录](CHANGELOG.md)
+[下载电视端](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)（需连接 [Docker 服务](docs/电视端指南.md#电视连接与账号管理)）
 
 [![爱看短剧，手机与电视打开《与君朝朝赴明月》。点击观看有声操作演示](docs/demo/cover.jpg)](https://lyz1022.github.io/aikanduanju/demo/)
+
+[常见问题](docs/FAQ.md) · [功能图解](docs/功能图解.md) · [更新记录](CHANGELOG.md)
 
 <a name="开发初衷"></a>有些短剧后来被删减、打码，甚至整部下架。我们做爱看短剧，希望你能把有权保存的作品留在自己的 NAS，随时重温喜欢的那一版。
 
@@ -36,7 +38,7 @@
 
 <a name="电视端"></a><a name="跨端续播与独立记录"></a><a name="电视连接与账号管理"></a>**手机看到哪，电视接着看。** 电视端需连接已运行的 Docker 服务。 在网页「个人设置 → 电视账号」创建账号，分配平台权限，需要续播就勾选「同步观看记录」。[安卓电视或盒子](docs/电视端指南.md)填同一服务地址，选头像并输入六位数字密码。家人也可以独立记录。
 
-<a name="以后如何更新"></a><a name="功能详解"></a><a name="常见问题与处理办法"></a>[Docker 2.6.2 升级与其他部署方式](docs/2026-12-27-Docker部署与维护.md#以后如何更新) · [Android TV 2.5.5](docs/电视端指南.md) · [功能图解](docs/功能图解.md) · [操作指南](docs/2026-12-27-功能操作指南.md) · [备份恢复](docs/2026-12-26-爱看短剧2.4日备与离线恢复.md) · [数据源更新](docs/2026-12-30-数据源独立更新与验收.md)
+<a name="以后如何更新"></a><a name="功能详解"></a><a name="常见问题与处理办法"></a>[Docker 2.6.2 升级与其他部署方式](docs/2026-12-27-Docker部署与维护.md#以后如何更新) · [Android TV 2.5.5](docs/电视端指南.md) · [操作指南](docs/2026-12-27-功能操作指南.md) · [备份恢复](docs/2026-12-26-爱看短剧2.4日备与离线恢复.md) · [数据源更新](docs/2026-12-30-数据源独立更新与验收.md)
 
 ---
 
