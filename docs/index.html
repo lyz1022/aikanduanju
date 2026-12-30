@@ -244,7 +244,7 @@
 <header class="wrap">
   <a class="brand" href="https://github.com/lyz1022/aikanduanju"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><g fill="#db382a"><path d="M2 14h36v18a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><rect width="36" height="8.8" x="0.3" y="6.5" rx="3.4" transform="rotate(-10 1 14)"/></g><g fill="#fff"><path d="m7 8 4-.75 4.4 4.4-4 .8zm10-1.8 4-.7 4.4 4.4-4 .75zm10-1.7 4-.7 4 4.3-4 .8zM16 20a1 1 0 0 1 1.5-.9l10 5.4a1 1 0 0 1 0 1.9l-10 5.4a1 1 0 0 1-1.5-.9Z"/></g></svg>爱看短剧</a>
   <nav aria-label="项目导航">
-    <a href="https://github.com/lyz1022/aikanduanju#如何部署">部署教程</a>
+    <a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#在线部署">部署教程</a>
     <a href="https://github.com/lyz1022/aikanduanju">GitHub <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
   </nav>
 </header>
@@ -253,7 +253,7 @@
     <div>
       <h1>Docker 配置生成器<span id="version"><a href="https://github.com/lyz1022/aikanduanju/releases/latest">正式版 ↗</a></span></h1>
       <p>填好访问地址，复制配置到 NAS，Docker 会自动拉取对应架构的镜像。</p>
-      <p>服务启动后，可<a href="https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk">下载电视 APK</a>，按<a href="https://github.com/lyz1022/aikanduanju#电视连接与账号管理">连接指南</a>在电视上续看。</p>
+      <p>服务启动后，可<a href="https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk">下载电视 APK</a>，按<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/电视端指南.md#电视连接与账号管理">连接指南</a>在电视上续看。</p>
     </div>
     <svg aria-hidden="true" class="scene" viewBox="0 0 268 98" fill="none" stroke="#224e47" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
       <path d="M3 89h261" stroke="#c9d7cf"/>
@@ -279,7 +279,7 @@
     </div>
     <div class="steps" id="registry-route">
       <p>在 NAS 选择「NAS / 局域网」，填写主机 IP。点击「复制配置」，粘贴到 Docker 的 Compose 项目并启动。支持 AMD64 和 ARM64，免登录。</p>
-      <p>固定镜像 <code>ghcr.io/lyz1022/aikanduanju:latest</code>　更新时在原项目中重新拉取并部署。<a href="https://github.com/lyz1022/aikanduanju#以后如何更新" class="inline">更新说明</a></p>
+      <p>固定镜像 <code>ghcr.io/lyz1022/aikanduanju:latest</code>　更新时在原项目中重新拉取并部署。<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#以后如何更新" class="inline">更新说明</a></p>
     </div>
     <div class="steps" id="terminal-route" hidden>
       <p>使用 2.5.6 发布附件。填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
@@ -299,7 +299,7 @@
     </div>
     <p id="copy-alt" hidden role="status"><label>请手动复制下方内容<textarea readonly rows="3"></textarea></label></p>
   </section>
-  <noscript>请启用浏览器的 JavaScript，或前往<a href="https://github.com/lyz1022/aikanduanju#如何部署">部署教程</a>复制完整配置。</noscript>
+  <noscript>请启用浏览器的 JavaScript，或前往<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#完整配置">部署教程</a>复制完整配置。</noscript>
   <div class="workspace">
     <section class="settings" aria-label="部署设置">
       <form id="settings" autocomplete="off" novalidate>
@@ -350,7 +350,7 @@
         </div>
         <div class="secondary" id="secondary"><button type="button" id="fixed-link">复制固定配置链接</button><button type="button" id="import-only">只复制导入镜像的命令</button></div>
         <p id="url-help" class="help">固定链接只提供默认本机配置。填写 NAS 地址后，请复制配置正文或下载文件。</p>
-        <p class="signin"><strong>首次登录</strong>　账号 <code>admin</code>　密码 <code>adminadmin</code><br>全新安装后点击「现在修改」，改密后再开放给家人。已有片库使用原账号。<a href="https://github.com/lyz1022/aikanduanju#首次登录与家庭账号">查看登录步骤</a></p>
+        <p class="signin"><strong>首次登录</strong>　账号 <code>admin</code>　密码 <code>adminadmin</code><br>全新安装后点击「现在修改」，改密后再开放给家人。已有片库使用原账号。<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#首次登录与家庭账号">查看登录步骤</a></p>
       </form>
     </section>
     <section class="preview" aria-label="配置预览">
@@ -366,7 +366,7 @@
   <p role="status" id="feedback"></p>
   <p class="privacy"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5z"/><path d="m8 11 3 3 5-5"/></svg>配置在当前浏览器内生成，填写的内容不会上传。</p>
 </main>
-<footer class="wrap"><span>爱看短剧 · <a href="https://github.com/lyz1022">lyz1022</a></span><a href="https://github.com/lyz1022/aikanduanju#常见问题与处理办法">常见问题 ↗</a></footer>
+<footer class="wrap"><span>爱看短剧 · <a href="https://github.com/lyz1022">lyz1022</a></span><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/FAQ.md">常见问题 ↗</a></footer>
 <script type="text/plain" id="check-script">
 docker compose version >/dev/null || fail '请先安装 Docker Compose 插件。'
 [ -w . ] || fail '请切换到可写的工作目录。'
@@ -463,7 +463,7 @@ echo '首次登录请立即修改管理员密码。'
     return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
   }
 
-  // Keep the default output identical to the example in README.md.
+  // Keep the default output identical to docs/compose.yaml and the deployment guide.
   function compose({ip, webPort, quota, directory, acceleration, group}) {
     const cpu = Number.isInteger(quota) ? quota.toFixed(1) : String(quota);
     const lines = [

@@ -1,12 +1,12 @@
 # 爱看短剧 · Android TV 2.5.5
 
-[下载电视 APK](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.5/AikanTV.apk) · [校验文件](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.5/SHA256SUMS.txt) · [服务端部署](../README.md#如何部署) · [版本记录](../CHANGELOG.md)
+[下载电视 APK](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.5/AikanTV.apk) · [校验文件](https://github.com/lyz1022/aikanduanju/releases/download/v2.5.5/SHA256SUMS.txt) · [服务端部署](../README.md#如何部署) · [电视端图解](../docs/电视端指南.md) · [版本记录](../CHANGELOG.md)
 
 电视端负责选剧、播放和收藏。Docker 服务端负责片源、账号、权限、进度、订阅和文件管理。即使只想在线看，电视也要能访问这套服务。看本地视频时无需在电视上挂载 NAS 目录。
 
 ## 第一次安装
 
-1. **准备服务。** 新用户按[部署教程](../README.md#如何部署)启动 Docker，登录网页并修改初始密码。已有用户请先在原 Compose 项目中拉取并重新部署 2.5.5，保留原数据和视频挂载。与电视配对前，用同一网络的手机打开网页，确认地址可用。
+1. **准备服务。** 新用户按[部署教程](../README.md#如何部署)启动 Docker，登录网页并修改初始密码。需要升级服务时，在原 Compose 项目中[更新 Docker](../docs/2026-12-27-Docker部署与维护.md#以后如何更新)，保留原数据和视频挂载。与电视配对前，用同一网络的手机打开网页，确认地址可用。
 2. **创建成员。** 用自己的网页账号打开「个人设置 → 电视账号 → 管理 → 创建电视账号」，选头像、填昵称、设置六位数字密码，再选允许观看的平台。看本地剧还要有「下载与本地观看」权限。选人页会展示昵称和头像，建议使用家庭称呼。
 3. **选择进度归属。** 想在手机和电视之间接着看，创建时勾选「同步观看记录」。家人共用电视，想从头开始看，可以另建一个独立成员。创建后无法直接切换记录模式。
 4. **安装客户端。** 在 Android 6.0 及以上电视或盒子上使用同一份 `AikanTV.apk`，兼容 ARMv7 和 ARM64。可用 U 盘或设备支持的文件传输方式复制到电视，在文件管理器中打开并按系统提示安装。无需解压。手机浏览器和电脑直接用网页。
