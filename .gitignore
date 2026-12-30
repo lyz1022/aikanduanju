@@ -26,6 +26,7 @@ sdk-cache/
 *.m3u8
 *.mp4
 !/docs/demo/aikan.mp4
+!/docs/demo/follow.mp4
 *.mkv
 *.m4s
 *.zip

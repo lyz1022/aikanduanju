@@ -1,10 +1,12 @@
 # 爱看短剧
 
-**跨平台搜短剧，点开无广告在线看。订阅一次，新集自动下载到 NAS，回家打开电视接着看。**
+**跨平台搜短剧，无广告在线观看。订阅一次，新集自动下载到 NAS，回家打开电视接着看。**
 
 **支持平台**　红果短剧、河马剧场、七猫短剧、西饭短剧、百度好看短剧、腾讯火龙漫剧及部分18+平台。
 
-[**生成 Docker 配置**](https://lyz1022.github.io/aikanduanju/)　·　[**下载电视端**](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)　·　[**看 29 秒配音演示**](https://lyz1022.github.io/aikanduanju/demo/)　·　[常见问题](docs/FAQ.md)　·　[更新记录](CHANGELOG.md)
+[**29 秒看功能**](https://lyz1022.github.io/aikanduanju/demo/)　·　[**19 秒看自动追剧**](https://lyz1022.github.io/aikanduanju/demo/#follow)　·　[**NAS 部署**](https://lyz1022.github.io/aikanduanju/?mode=nas)
+
+[下载电视端 APK](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)（需连接 [Docker 服务](docs/电视端指南.md#电视连接与账号管理)）　·　[常见问题](docs/FAQ.md)　·　[更新记录](CHANGELOG.md)
 
 [![爱看短剧，手机与电视打开《与君朝朝赴明月》。点击观看有声操作演示](docs/demo/cover.jpg)](https://lyz1022.github.io/aikanduanju/demo/)
 
@@ -22,31 +24,22 @@
 | 想完整收藏这一季 | 全季收藏 | 下载第 13 集，也补齐前 12 集中可下载的缺集 |
 | 只想知道什么时候更新 | 只提醒 | 收到站内消息，不下载 |
 
-下载后按剧名、季号和集号整理，同一份视频可以交给**极影视、Plex、Emby、Jellyfin** 扫描。红果新剧还可[提前预约，开播后自动追更](docs/2026-12-27-功能操作指南.md#新剧还没上线如何从第一集开始追)。
-
-<details>
-<summary>展开看无声动图 · 从搜索到全季入库，再到电视续播</summary>
-
-[![跨平台搜索、选集、订阅、下载和电视接着看](docs/demo/preview.gif)](https://lyz1022.github.io/aikanduanju/demo/)
-
-剧名、封面和集数来自公开目录。账号、进度和片库均为独立演示数据，播放使用测试画面。[有声版](https://lyz1022.github.io/aikanduanju/demo/) · [网页图解](docs/功能图解.md) · [电视图解](docs/电视端指南.md)
-
-</details>
+下载后按剧名、季号和集号整理，同一份视频可以交给**极影视、Plex、Emby、Jellyfin** 扫描。[看 Jellyfin 如何识别第 13 集](docs/媒体库扫描.md) · [红果新剧提前预约](docs/2026-12-27-功能操作指南.md#新剧还没上线如何从第一集开始追)
 
 ## 如何部署
 
 <a name="部署条件"></a>在支持 Docker Compose 的 NAS 或电脑上部署一次。推荐双核起步，CPU 配额可调，兼容的 Intel 核显建议开启硬件解码。
 
-1. 打开[配置生成器](https://lyz1022.github.io/aikanduanju/)，保留「自动拉取」，选「NAS / 局域网」，填 NAS 的局域网 IP。
+1. 打开 [NAS 配置生成器](https://lyz1022.github.io/aikanduanju/?mode=nas)，保留「自动拉取」，填写 NAS 的局域网 IP。只在电脑上使用可选[仅本机](https://lyz1022.github.io/aikanduanju/)。
 2. 点「复制配置」，在 NAS 新建 Compose 项目 `aikanduanju`，粘贴并启动。镜像自动匹配 AMD64 或 ARM64，无需登录 GitHub。
 3. <a name="首次登录与家庭账号"></a>打开生成器显示的「启动后访问」地址。首次安装用账号 `admin` 和初始密码 `adminadmin` 登录，随后立即改密。
 
-<a name="电视端"></a><a name="跨端续播与独立记录"></a><a name="电视连接与账号管理"></a>**手机看到哪，电视接着看。** 在网页「个人设置 → 电视账号」创建账号，分配平台权限，需要续播就勾选「同步观看记录」。[安卓电视或盒子](docs/电视端指南.md)填同一服务地址，选头像并输入六位数字密码。家人也可以独立记录。
+<a name="电视端"></a><a name="跨端续播与独立记录"></a><a name="电视连接与账号管理"></a>**手机看到哪，电视接着看。** 电视端需连接已运行的 Docker 服务。 在网页「个人设置 → 电视账号」创建账号，分配平台权限，需要续播就勾选「同步观看记录」。[安卓电视或盒子](docs/电视端指南.md)填同一服务地址，选头像并输入六位数字密码。家人也可以独立记录。
 
 <a name="以后如何更新"></a><a name="功能详解"></a><a name="常见问题与处理办法"></a>[Docker 2.6.2 升级与其他部署方式](docs/2026-12-27-Docker部署与维护.md#以后如何更新) · [Android TV 2.5.5](docs/电视端指南.md) · [功能图解](docs/功能图解.md) · [操作指南](docs/2026-12-27-功能操作指南.md) · [备份恢复](docs/2026-12-26-爱看短剧2.4日备与离线恢复.md) · [数据源更新](docs/2026-12-30-数据源独立更新与验收.md)
 
 ---
 
-用得顺手，欢迎点右上角的 **Star**，以后更容易找回来。遇到问题或有想法，欢迎[提交反馈](https://github.com/lyz1022/aikanduanju/issues/new/choose)。
+用得顺手，欢迎点仓库顶部的 **Star**，以后更容易找回来。遇到问题或有想法，欢迎[提交反馈](https://github.com/lyz1022/aikanduanju/issues/new/choose)。
 
 <a name="参考项目"></a>作者与维护者 [lyz1022](https://github.com/lyz1022) · [目录与开发说明](docs/2026-12-27-开发与测试.md) · [GPL-3.0-only](LICENSE) · [第三方声明](THIRD-PARTY-NOTICES.md) · [参考项目](docs/功能图解.md#参考项目)

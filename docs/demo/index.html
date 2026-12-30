@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>爱看短剧 · 从搜剧到电视续播，29 秒看懂订阅自动下载</title>
+<title>爱看短剧 · 29 秒看全季收藏，19 秒看自动追剧</title>
 <meta name="description" content="爱看短剧使用演示。跨平台搜短剧，无广告在线看，订阅后让 Docker 自动下载到 NAS，打开 Android TV 接着看。">
 <meta property="og:title" content="爱看短剧 · 无广告在线看，订阅自动下载">
 <meta property="og:type" content="website">
@@ -73,26 +73,69 @@ h2{font-size:21px}.notes h3{font-size:16px}.notes p{font-size:14px}.disclose{fon
 }
 @media(max-width:520px){.hero{padding:22px 0 26px}.frame{border-radius:10px}.steps button{font-size:13px}.kicker{font-size:12px}.steps{gap:4px}.steps small{font-size:11px}h1 span{display:block}.play b{width:46px}.intro p{font-size:14px}.links{justify-content:flex-start}.more nav{font-size:13px}header nav{font-size:13px;gap:12px}footer{font-size:13px}footer nav{gap:18px}.cta{padding:11px 14px}}
 @media(max-width:355px){header nav a:first-child{display:none}.links{gap:13px}.steps button{font-size:12px}}
+[hidden]{display:none!important}
+.hero{padding:clamp(24px,4vw,48px) 0 36px;align-items:center}
+.selector{display:flex;gap:26px;margin:0 0 12px;border-bottom:1px solid var(--rule)}
+.selector a{padding:8px 0 11px;display:inline-flex;align-items:center;gap:8px;color:var(--quiet);font-size:16px;font-weight:600;line-height:1.5;border-bottom:2px solid transparent;margin-bottom:-1px;text-decoration:none}
+.selector a[aria-current="true"]{border-color:var(--glow);color:var(--glow)}
+.selector span{font-size:13px;opacity:.88;font-variant-numeric:tabular-nums;font-weight:500}
+.tv-note{font-size:14px;line-height:1.7;color:var(--quiet);margin:13px 0 0}
+.tv-note a{color:var(--glow);text-underline-offset:3px;text-decoration:underline}
+.actionbox .links{margin-top:22px}
+.intro .tv-note{font-size:14px;line-height:1.7;text-wrap:pretty}
+.platforms{color:var(--quiet);font-size:14px;margin:0 0 26px;line-height:1.9}
+.platforms b{color:var(--ink);padding-right:13px}
+.scan{display:grid;grid-template-columns:1.05fr 1.5fr;gap:42px;padding:29px 0 33px;border-top:1px solid var(--rule);align-items:center}
+.scan h2{line-height:1.5;font-size:23px}
+.scan img{display:block;width:100%;height:auto;border-radius:10px;outline:1px solid var(--rule)}
+.scan p{margin:10px 0 13px;font-size:15px}
+.scan a,.sharebox a{color:var(--glow)}
+.sharebox{padding:17px 0 20px;border-top:1px solid var(--rule);font-size:14px}
+summary{width:fit-content;cursor:pointer;color:var(--glow)}
+.sharebox .row{display:grid;grid-template-columns:10em minmax(0,1fr) auto;align-items:center;max-width:800px;gap:12px;margin:12px 0}
+.sharebox a{overflow-wrap:anywhere;line-height:1.55;color:var(--quiet)}
+.sharebox button{color:var(--glow);border:1px solid #9ab3a46b;padding:4px 13px;border-radius:7px;font-size:14px}
+.sharebox output{font-size:14px;color:var(--quiet)}
+@media(max-width:850px){
+  .actionbox{grid-row:3}.actionbox .links{margin-top:0}
+  .intro .tv-note{font-size:13px;margin-top:11px}
+  .scan{grid-template-columns:1fr;gap:16px}
+  .hero{padding:24px 0 19px;gap:17px}
+  .selector{gap:22px;justify-content:flex-start;margin-bottom:12px}
+  .selector a{font-size:15px;padding:3px 0 9px}
+  .platforms{font-size:13px;margin-bottom:18px}
+  .sharebox .row{grid-template-columns:1fr auto;row-gap:4px}
+  .sharebox a{grid-row:2;grid-column:1/-1}.sharebox button{grid-row:1;grid-column:2}
+}
+@media(max-width:435px){.selector{gap:16px;justify-content:space-between}.selector a{font-size:14px;gap:5px}.selector span{font-size:12px}.intro .tv-note{font-size:13px}.scan h2{font-size:20px}.steps button{font-size:12px}}
+@media(max-width:360px){.selector a{font-size:13px;gap:4px}.selector{gap:5px}.actionbox .links{font-size:13px;gap:15px}.links .cta{padding:11px}.steps button{font-size:11.5px}}
 </style>
 </head>
-<body>
-<header>
-  <a class="brand" href="https://github.com/lyz1022/aikanduanju"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><g fill="#db382a"><path d="M2 14h36v18a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><rect width="36" height="8.8" x="0.3" y="6.5" rx="3.4" transform="rotate(-10 1 14)"/></g><g fill="#fff"><path d="m7 8 4-.75 4.4 4.4-4 .8zm10-1.8 4-.7 4.4 4.4-4 .75zm10-1.7 4-.7 4 4.3-4 .8zM16 20a1 1 0 0 1 1.5-.9l10 5.4a1 1 0 0 1 0 1.9l-10 5.4a1 1 0 0 1-1.5-.9Z"/></g></svg>爱看短剧</a>
-  <nav aria-label="项目导航"><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/功能图解.md">图文教程</a><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/FAQ.md">常见问题</a><a href="https://github.com/lyz1022/aikanduanju">GitHub ↗</a></nav>
+<body id="overview">
+<header id="follow">
+  <a class="brand" href="https://github.com/lyz1022/aikanduanju#readme"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><g fill="#db382a"><path d="M2 14h36v18a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><rect width="36" height="8.8" x="0.3" y="6.5" rx="3.4" transform="rotate(-10 1 14)"/></g><g fill="#fff"><path d="m7 8 4-.75 4.4 4.4-4 .8zm10-1.8 4-.7 4.4 4.4-4 .75zm10-1.7 4-.7 4 4.3-4 .8zM16 20a1 1 0 0 1 1.5-.9l10 5.4a1 1 0 0 1 0 1.9l-10 5.4a1 1 0 0 1-1.5-.9Z"/></g></svg>爱看短剧</a>
+  <nav aria-label="项目导航"><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/功能图解.md">图文教程</a><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/FAQ.md">常见问题</a><a href="https://github.com/lyz1022/aikanduanju#readme">GitHub ↗</a></nav>
 </header>
 <main>
   <section class="hero" aria-labelledby="headline">
     <div class="intro">
       <div class="title">
-        <div class="kicker">29 秒操作演示 · 普通话配音</div>
-        <h1 id="headline">手机上选剧，<span>让 NAS 自动追。</span></h1>
-        <p>跨平台搜剧，点开无广告在线看。以全 79 集的《与君朝朝赴明月》为例，看看怎样订阅整季、自动下载，再回到电视上接着看。</p>
+        <div class="kicker"><span id="runtime">29 秒操作演示</span> · 普通话配音</div>
+        <h1 id="headline"><span id="line1" style="color:inherit;display:inline">手机上选剧，</span><span id="line2">让 NAS 自动追。</span></h1>
+        <p id="pitch">搜一次剧名，跨平台无广告在线看。用《与君朝朝赴明月》演示如何收藏全 79 集，再换到电视上接着看。</p>
       </div>
-      <div class="links"><a class="cta" href="../index.html">生成 Docker 配置</a><a href="https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk">下载电视端 ↓</a></div>
+      <div class="actionbox">
+        <div class="links"><a class="cta" href="../index.html?mode=nas">生成 NAS 配置</a><a href="https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk">下载电视端 ↓</a></div>
+        <p class="tv-note">电视端需连接已运行的 Docker 服务。<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/电视端指南.md#电视连接与账号管理">连接指南</a><br>在电脑上试用？<a href="../index.html">生成仅本机配置</a></p>
+      </div>
     </div>
     <figure class="movie">
+      <nav class="selector" aria-label="选择演示影片">
+        <a href="#overview" aria-current="true">全季收藏与续播 <span>00:29</span></a>
+        <a href="#follow" aria-current="false">自动追新集 <span>00:19</span></a>
+      </nav>
       <div class="frame">
-        <video id="film" src="aikan.mp4" playsinline controls preload="metadata" poster="social.jpg" aria-label="爱看短剧操作演示，有声版，画面内含中文字幕">
+        <video id="film" src="aikan.mp4" playsinline controls preload="none" poster="social.jpg" aria-label="爱看短剧操作演示，有声版，画面内含中文字幕">
           <a href="aikan.mp4">直接打开 MP4 演示</a>
         </video>
         <button class="play" id="play" aria-label="播放有声演示" hidden><b></b></button>
@@ -106,40 +149,132 @@ h2{font-size:21px}.notes h3{font-size:16px}.notes p{font-size:14px}.disclose{fon
       </figcaption>
     </figure>
   </section>
+  <p class="platforms"><b>支持平台</b>红果短剧、河马剧场、七猫短剧、西饭短剧、百度好看短剧、腾讯火龙漫剧及部分18+平台。</p>
   <section aria-labelledby="guide">
     <div class="more">
       <h2 id="guide">只想追新集，还是收藏整季？</h2>
-      <nav aria-label="详细说明"><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-功能操作指南.md#配置订阅规则">订阅设置 ↗</a><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/电视端指南.md">电视连接 ↗</a><a href="aikan.mp4" download="爱看短剧-操作演示.mp4">下载演示 ↓</a></nav>
+      <nav aria-label="详细说明"><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-功能操作指南.md#配置订阅规则">订阅设置 ↗</a><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/电视端指南.md">电视连接 ↗</a><a id="downloadFilm" href="aikan.mp4" download="爱看短剧-操作演示.mp4">下载演示 ↓</a></nav>
     </div>
     <div class="notes">
       <article><h3>看过前 12 集，选「仅追新集」</h3><p>订阅时已播到第 12 集，等第 13 集上线，Docker 服务会在下次检查时下载它。关掉网页也能追。</p></article>
-      <article><h3>想保存完整版，选「全季收藏」</h3><p>补齐本季可下载的缺集，之后继续追更。按季和集号整理，极影视、Plex、Emby 和 Jellyfin 都能扫描。</p></article>
+      <article><h3>想收藏整季，选「全季收藏」</h3><p>补齐本季可下载的缺集，之后继续追更。按季和集号整理，极影视、Plex、Emby 和 Jellyfin 都能扫描。</p></article>
       <article><h3>换到电视，还是那一集</h3><p>网页创建电视账号时勾选「同步观看记录」。电视连接同一服务，用对应头像和六位密码登录，就能接着看。</p></article>
     </div>
-    <p class="disclose">网页画面来自 Docker 2.6.2，电视使用与正式版界面相同的 Android TV 2.5.5 调试构建。剧名、封面和总集数来自公开目录，独立演示账号的播放、下载和片库状态为模拟数据，下载过程已加速。播放器使用测试画面，讲解为合成配音。请仅观看和保存有权使用的内容。</p>
   </section>
+  <section id="library" class="scan" aria-labelledby="scan-heading">
+    <div>
+      <h2 id="scan-heading">第 13 集入库后，会归到哪一季？</h2>
+      <p>把同一份短剧目录交给 Jellyfin 扫描。增加第 13 集后，列表里多了一集，仍是同一部剧的第一季。收齐后共 79 集。</p>
+      <a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/媒体库扫描.md">对比扫描前后，查看设置步骤 ↗</a>
+    </div>
+    <a href="../images/library/shelf.jpg"><img loading="lazy" src="../images/library/shelf.jpg" alt="Jellyfin 实测，6 部公开剧目的海报及集数，媒体为静音测试片" width="1420" height="530"></a>
+  </section>
+  <p class="disclose">网页画面来自 Docker 2.6.2，电视使用与正式版界面相同的 Android TV 2.5.5 调试构建。本剧公开目录共 79 集。19 秒专题模拟开放前 12 集后新增第 13 集，服务端实际检查并派发任务。演示账号的观看、时间和下载进度为模拟数据。播放器与 Jellyfin 扫描使用静音测试片。讲解为合成配音，请仅观看和保存有权使用的内容。</p>
+  <details class="sharebox">
+    <summary>复制演示、项目或安装链接</summary>
+    <div class="row"><b>有声演示</b><a id="demoLink" href="https://lyz1022.github.io/aikanduanju/demo/">https://lyz1022.github.io/aikanduanju/demo/</a><button type="button" aria-label="复制当前演示链接">复制</button></div>
+    <div class="row"><b>GitHub 项目介绍</b><a href="https://github.com/lyz1022/aikanduanju#readme">https://github.com/lyz1022/aikanduanju#readme</a><button type="button" aria-label="复制 GitHub 介绍链接">复制</button></div>
+    <div class="row"><b>NAS 配置生成器</b><a href="https://lyz1022.github.io/aikanduanju/?mode=nas">https://lyz1022.github.io/aikanduanju/?mode=nas</a><button type="button" aria-label="复制 NAS 生成器链接">复制</button></div>
+    <output id="copyNote" aria-live="polite"></output>
+  </details>
+  <noscript><a href="follow.mp4">直接观看 19 秒自动追剧演示</a></noscript>
 </main>
-<footer><span>爱看短剧 · <a href="https://github.com/lyz1022">lyz1022</a></span><nav aria-label="参与项目"><a href="https://github.com/lyz1022/aikanduanju/issues/new/choose">提交反馈</a><a href="https://github.com/lyz1022/aikanduanju">☆ 在 GitHub 上 Star</a></nav></footer>
+<footer><span>爱看短剧 · <a href="https://github.com/lyz1022">lyz1022</a></span><nav aria-label="参与项目"><a href="https://github.com/lyz1022/aikanduanju/issues/new/choose">提交反馈</a><a href="https://github.com/lyz1022/aikanduanju#readme">☆ 在 GitHub 上 Star</a></nav></footer>
 <script>
-const film = document.getElementById('film');
-const play = document.getElementById('play');
-const steps = Array.from(document.querySelectorAll('.steps button'));
-play.hidden = false;
-film.controls = false;
+const byId = id => document.getElementById(id);
+const film = byId('film');
+const play = byId('play');
+const steps = [...document.querySelectorAll('.steps button')];
+const tabs = [...document.querySelectorAll('.selector a')];
+const overview = {
+  name: 'aikan', seconds: 29, title: ['手机上选剧，', '让 NAS 自动追。'],
+  pitch: byId('pitch').textContent, poster: 'social.jpg', last: 25.06,
+  chapters: [[3.61,'跨平台搜'],[7.15,'在线看'],[9.55,'订阅整季'],[14.31,'自动下载'],[21.41,'电视续播']]
+};
+const follow = {
+  name: 'follow', seconds: 19, title: ['看完第 12 集，', '下集自动存。'],
+  pitch: '《与君朝朝赴明月》全 79 集。模拟先开放 12 集，再上线第 13 集。看看「仅追新集」怎样跳过旧集，自动下载新集。',
+  poster: 'follow.jpg', last: 16.08,
+  chapters: [[0,'看完旧集'],[3.61,'仅追新集'],[6.86,'等待检查'],[9.11,'自动下载'],[12.91,'电视播放']]
+};
+let active;
+function updateProgress() {
+  if (!active) return;
+  const now = film.currentTime;
+  const index = active.chapters.reduce((last, [time], i) => now >= time ? i : last, -1);
+  steps.forEach((button, i) => button.setAttribute('aria-current',
+    String(!play.hidden ? false : index === i && now < active.last)));
+}
+function selectFilm() {
+  const next = location.hash === '#follow' ? follow : overview;
+  if (active === next) return;
+  active = next;
+  const key = active === follow ? 1 : 0;
+  tabs.forEach((tab, i) => tab.setAttribute('aria-current', String(i === key)));
+  film.pause();
+  film.controls = false;
+  play.hidden = false;
+  const src = active.name + '.mp4';
+  film.poster = active.poster;
+  if (film.getAttribute('src') !== src) {
+    film.src = src;
+  }
+  film.setAttribute('aria-label', tabs[key].textContent + '，普通话配音，中文字幕');
+  film.querySelector('a').href = src;
+  byId('line1').textContent = active.title[0];
+  byId('line2').textContent = active.title[1];
+  byId('pitch').textContent = active.pitch;
+  byId('runtime').textContent = active.seconds + ' 秒操作演示';
+  byId('downloadFilm').href = src;
+  byId('downloadFilm').download = key ? '爱看短剧-自动追新集.mp4' : '爱看短剧-全季收藏与续播.mp4';
+  const share = byId('demoLink');
+  share.href = share.textContent = 'https://lyz1022.github.io/aikanduanju/demo/' + (key ? '#follow' : '');
+  byId('copyNote').textContent = '';
+  steps.forEach((button, i) => {
+    const [time, label] = active.chapters[i];
+    button.dataset.start = time;
+    const stamp = document.createElement('small');
+    stamp.textContent = '00:' + String(Math.round(time)).padStart(2, '0');
+    button.replaceChildren(stamp, label);
+  });
+  updateProgress();
+}
 function start(time) {
-  if (typeof time === 'number') film.currentTime = time;
-  play.hidden = true;
   film.controls = true;
-  film.play().catch(() => { film.controls = true; });
+  play.hidden = true;
+  if (typeof time === 'number') film.currentTime = time;
+  else if (film.ended) film.currentTime = 0;
+  film.play().catch(() => {
+    if (film.paused) {
+      film.controls = true;
+      play.hidden = true;
+    }
+  });
 }
 play.addEventListener('click', () => start());
-film.addEventListener('play', () => { play.hidden = true; film.controls = true; });
-film.addEventListener('ended', () => { film.controls = false; play.hidden = false; });
 steps.forEach(button => button.addEventListener('click', () => start(Number(button.dataset.start))));
-film.addEventListener('timeupdate', () => {
-  let current = -1;
-  steps.forEach((button, i) => { if (film.currentTime >= Number(button.dataset.start)) current = i; });
-  steps.forEach((button, i) => button.setAttribute('aria-current', String(current === i && film.currentTime < 25.06)));
+film.addEventListener('play', () => { play.hidden = true; film.controls = true; updateProgress(); });
+film.addEventListener('ended', () => { film.controls = false; play.hidden = false; updateProgress(); });
+film.addEventListener('timeupdate', updateProgress);
+window.addEventListener('hashchange', selectFilm);
+selectFilm();
+
+document.querySelectorAll('.sharebox .row button').forEach(button => {
+  button.addEventListener('click', async () => {
+    const link = button.parentElement.querySelector('a');
+    const note = byId('copyNote');
+    try {
+      await navigator.clipboard.writeText(link.href);
+      note.textContent = '已复制' + button.parentElement.querySelector('b').textContent + '链接。';
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(link);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      note.textContent = '已选中链接，请手动复制。';
+    }
+  });
 });
 </script>
 </body>

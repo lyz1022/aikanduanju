@@ -18,7 +18,7 @@
 <details>
 <summary>NAS 上需要先下载镜像或自己构建吗？</summary>
 
-直接打开[配置生成器](https://lyz1022.github.io/aikanduanju/)，保留「自动拉取」，选择「NAS / 局域网」并填入主机 IP。把配置粘贴到 Docker 的 Compose 项目后启动。Docker 会从公开的 GitHub 镜像仓库下载适合设备的版本，无需填写 GitHub 账号、密码或令牌。
+打开[NAS 配置生成器](https://lyz1022.github.io/aikanduanju/?mode=nas)，保留「自动拉取」，填入主机的局域网 IP。把配置粘贴到 Docker 的 Compose 项目后启动。Docker 会从公开的 GitHub 镜像仓库下载适合设备的版本，无需填写 GitHub 账号、密码或令牌。
 
 设备能导入 URL 时，可使用[固定 Compose 地址](https://lyz1022.github.io/aikanduanju/compose.yaml)。它的默认地址只供本机访问，NAS 用户请在部署前修改 `ports` 下的主机 IP。[查看升级方法](2026-12-27-Docker部署与维护.md#以后如何更新)。
 
@@ -50,7 +50,7 @@
 <details>
 <summary>提示找不到镜像，或者容器反复重启怎么办？</summary>
 
-- **拉取失败。** 自动拉取使用 `ghcr.io/lyz1022/aikanduanju:latest`。在主机上检查 Docker 能否连接 `ghcr.io`，并核对镜像名、版本和 DNS 配置。若主机无法连接镜像仓库，可在[生成器](https://lyz1022.github.io/aikanduanju/)选择「手动导入」，下载对应的 `.tar` 和该模式的配置。请勿把镜像下载链接填到 `image` 字段中。
+- **拉取失败。** 自动拉取使用 `ghcr.io/lyz1022/aikanduanju:latest`。在主机上检查 Docker 能否连接 `ghcr.io`，并核对镜像名、版本和 DNS 配置。若主机无法连接镜像仓库，可在[生成器](https://lyz1022.github.io/aikanduanju/)展开「其他部署方式」，选择「手动导入」，下载对应的 `.tar` 和该模式的配置。请勿把镜像下载链接填到 `image` 字段中。
 - **反复重启。** 打开容器日志，先看第一条报错。如果提示设备不存在，先保留核显相关行的注释。若提示 `EACCES`，核对文件夹的完整路径，并检查容器用户（UID 1000）能否写入。排查时请保留数据卷。
 
 </details>
@@ -62,7 +62,7 @@
 <details>
 <summary>电视和 NAS 各装哪个文件？</summary>
 
-NAS 或电脑按[部署教程](../README.md#如何部署)运行 Docker。Android 6.0 及以上电视和盒子安装 [AikanTV.apk](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)，ARMv7 与 ARM64 共用一份。可用 U 盘复制到电视，在文件管理器打开安装。网页账号在浏览器登录，电视用创建好的头像和六位密码登录。
+电视客户端需要连接已运行的 Docker 服务。请先在 NAS 或电脑按[部署教程](../README.md#如何部署)运行 Docker。Android 6.0 及以上电视和盒子安装 [AikanTV.apk](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)，ARMv7 与 ARM64 共用一份。可用 U 盘复制到电视，在文件管理器打开安装。网页账号在浏览器登录，电视用创建好的头像和六位密码登录。
 
 </details>
 
@@ -242,6 +242,8 @@ NAS 或电脑按[部署教程](../README.md#如何部署)运行 Docker。Android
 [返回问题目录 ↑](#常见问题与处理办法)
 
 ## 视频目录与媒体库
+
+[看 Jellyfin 扫描前后对比，核对目录层级与第 13 集的文件名](媒体库扫描.md)
 
 <details>
 <summary>下载的视频保存在哪里？怎么在 NAS 上找到？</summary>

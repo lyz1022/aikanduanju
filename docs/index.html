@@ -101,6 +101,7 @@
   #result { background:#ecf4ef; color:#1d594b; flex-wrap:wrap; gap:3px 12px }
   #address { font:600 14px var(--mono); overflow-wrap:anywhere }
   #problem { color:#932c20; background:#fff0ed }
+  #problem.pending { color:#77502b; background:#f6ede0 }
   .actions { margin-top:19px; gap:18px }
   #download {
     background:var(--red); color:white; height:48px; border-radius:8px; font-weight:650;
@@ -140,6 +141,7 @@
     .wrap { max-width:670px }
     .workspace { grid-template-columns:1fr; gap:16px }
     .preview { position:static; height:min(490px,70vh) }
+    .preview:has(#empty:not([hidden])) { height:auto }
     .scene { width:180px; margin:0 }
   }
   @media(max-width:620px) {
@@ -178,7 +180,21 @@
     .tuning { grid-template-columns:1fr }
   }
   .routes,.files,.secondary { display:flex; align-items:center; flex-wrap:wrap }
-  .routes { gap:24px; border-bottom:1px solid var(--rule) }
+  .routes { justify-content:space-between; border-bottom:1px solid var(--rule) }
+  .badge { padding:1px 6px; font:600 11px/1.6 system-ui,sans-serif; background:#dcece4; color:var(--green); border-radius:4px }
+  .modes input:checked + span .badge { background:#ffffff24; color:#fff }
+  #route-toggle { font-size:14px; gap:5px }
+  #route-toggle[aria-expanded=true] .icon { transform:rotate(180deg) }
+  #other-routes { display:flex; gap:10px; margin-top:12px }
+  #other-routes button { min-height:40px; padding:5px 15px; color:var(--green); font-size:14px; border:1px solid #b8c7bf; border-radius:7px }
+  #other-routes button[aria-pressed=true] { background:var(--green); border-color:var(--green); color:white }
+  #other-routes button:hover { border-color:var(--green) }
+  #active-route { color:var(--green) }
+  #use-lan { display:inline; font-weight:600 }
+  #local-help { line-height:1.9 }
+  #lan-address small { font-size:12px; color:var(--red) }
+  #download.extra { min-height:34px }
+  #secondary.nas #download { min-height:40px; border:1px solid #b8c7bf; padding:5px 15px; text-align:center; width:100% }
   .routes button { padding:8px 0 11px; color:var(--muted); border-bottom:3px solid transparent; font-weight:650 }
   .routes button[aria-pressed=true] { color:var(--green); border-color:var(--green) }
   .steps { margin-top:12px; font-size:14px }
@@ -235,28 +251,42 @@
   #registry-route code { color:var(--green); overflow-wrap:anywhere }
   .inline { text-decoration:underline; text-underline-offset:3px; color:var(--green) }
   #url-help { margin-top:8px; font-size:12px }
-  .routes { flex-wrap:nowrap }
-  @media(max-width:620px){.routes { gap:0; justify-content:space-between } .routes button { font-size:14px } .secondary { gap:5px 8px }}
-  @media(max-width:350px){.routes button { font-size:13px } .secondary { font-size:12px }}
+  @media(max-width:620px){
+    .routes { gap:8px }
+    .routes button { font-size:14px }
+    #other-routes { gap:6px }
+    #other-routes button { flex:1; padding-inline:4px }
+    .modes { grid-template-columns:.8fr 1.2fr }
+    .secondary { gap:5px 8px }
+    .modes .badge { padding-inline:4px }
+    .row { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) }
+  }
+  @media(max-width:380px){
+    .routes button,#route-toggle { font-size:13px; gap:3px }
+    .secondary { font-size:12px }
+    .modes .icon { display:none }
+    .tuning { grid-template-columns:1fr }
+    #other-routes button { font-size:13px }
+  }
   @media(max-width:440px){nav .repo-link{display:none}}
   @media(max-width:390px){footer{flex-wrap:wrap;gap:10px 16px}}
 </style>
 </head>
 <body>
 <header class="wrap">
-  <a class="brand" href="https://github.com/lyz1022/aikanduanju"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><g fill="#db382a"><path d="M2 14h36v18a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><rect width="36" height="8.8" x="0.3" y="6.5" rx="3.4" transform="rotate(-10 1 14)"/></g><g fill="#fff"><path d="m7 8 4-.75 4.4 4.4-4 .8zm10-1.8 4-.7 4.4 4.4-4 .75zm10-1.7 4-.7 4 4.3-4 .8zM16 20a1 1 0 0 1 1.5-.9l10 5.4a1 1 0 0 1 0 1.9l-10 5.4a1 1 0 0 1-1.5-.9Z"/></g></svg>爱看短剧</a>
+  <a class="brand" href="https://github.com/lyz1022/aikanduanju#readme"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><g fill="#db382a"><path d="M2 14h36v18a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><rect width="36" height="8.8" x="0.3" y="6.5" rx="3.4" transform="rotate(-10 1 14)"/></g><g fill="#fff"><path d="m7 8 4-.75 4.4 4.4-4 .8zm10-1.8 4-.7 4.4 4.4-4 .75zm10-1.7 4-.7 4 4.3-4 .8zM16 20a1 1 0 0 1 1.5-.9l10 5.4a1 1 0 0 1 0 1.9l-10 5.4a1 1 0 0 1-1.5-.9Z"/></g></svg>爱看短剧</a>
   <nav aria-label="项目导航">
     <a href="demo/index.html">看演示</a>
     <a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#在线部署">部署教程</a>
-    <a class="repo-link" href="https://github.com/lyz1022/aikanduanju">GitHub <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+    <a class="repo-link" href="https://github.com/lyz1022/aikanduanju#readme">GitHub <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
   </nav>
 </header>
 <main class="wrap">
   <div class="intro">
     <div>
       <h1>Docker 配置生成器<span id="version"><a href="https://github.com/lyz1022/aikanduanju/releases/latest">正式版 ↗</a></span></h1>
-      <p>填好访问地址，复制配置到 NAS，Docker 会自动拉取对应架构的镜像。</p>
-      <p>服务启动后，可<a href="https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk">下载电视 APK</a>，按<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/电视端指南.md#电视连接与账号管理">连接指南</a>在电视上续看。</p>
+      <p>选择使用方式，复制配置或下载文件，在 Docker 中新建 Compose 项目并启动。</p>
+      <p><a href="https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk">下载电视 APK</a> 后，需连接已运行的 Docker 服务。<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/电视端指南.md#电视连接与账号管理">如何连接电视</a></p>
     </div>
     <svg aria-hidden="true" class="scene" viewBox="0 0 268 98" fill="none" stroke="#224e47" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
       <path d="M3 89h261" stroke="#c9d7cf"/>
@@ -275,14 +305,16 @@
   </div>
   <section id="routes" aria-label="部署方式">
     <div class="routes" role="group" aria-label="选择部署方式">
-      <button type="button" data-route="registry" aria-pressed="true">自动拉取</button>
+      <button type="button" data-route="registry" aria-pressed="true">自动拉取<span class="badge" aria-hidden="true">推荐</span></button>
+      <button type="button" id="route-toggle" aria-expanded="false" aria-controls="other-routes">其他部署方式<span id="active-route" hidden></span><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    </div>
+    <div id="other-routes" role="group" aria-label="其他部署方式" hidden>
       <button type="button" data-route="terminal" aria-pressed="false">终端导入</button>
       <button type="button" data-route="build" aria-pressed="false">在线构建</button>
       <button type="button" data-route="manual" aria-pressed="false">手动导入</button>
     </div>
     <div class="steps" id="registry-route">
-      <p>在 NAS 选择「NAS / 局域网」，填写主机 IP。点击「复制配置」，粘贴到 Docker 的 Compose 项目并启动。支持 AMD64 和 ARM64，免登录。</p>
-      <p>固定镜像 <code>ghcr.io/lyz1022/aikanduanju:latest</code>　更新时在原项目中重新拉取并部署。<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#以后如何更新" class="inline">更新说明</a></p>
+      <p>自动匹配 AMD64 或 ARM64，无需登录 GitHub。<code>ghcr.io/lyz1022/aikanduanju:<span id="active-tag">latest</span></code>　<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#以后如何更新" class="inline">更新说明</a></p>
     </div>
     <div class="steps" id="terminal-route" hidden>
       <p>使用 2.6.2 发布附件。填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
@@ -290,14 +322,14 @@
     </div>
     <div class="steps" id="build-route" hidden>
       <p>支持 Git 构建的 Compose 管理器只需粘贴下方配置。主机会从 GitHub 获取 2.6.2 源码并构建镜像，首次构建需要联网和额外磁盘空间。</p>
-      <p>支持用 URL 导入 Compose 文件时，可<button type="button" id="build-link">复制默认配置链接</button>。链接仅限默认本机配置，修改设置后请复制或下载下方 YAML。</p>
+      <p id="build-default">支持用 URL 导入 Compose 文件时，可<button type="button" id="build-link">复制默认配置链接</button>。链接仅限默认本机配置，修改设置后请复制或下载下方 YAML。</p>
     </div>
     <div class="steps" id="manual-route" hidden>
       <p>选择 2.6.2 镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
       <div class="files">
         <span><a id="amd-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.2/aikanduanju-2.6.2-linux-amd64.tar">Intel / AMD 镜像</a><button type="button" data-link="amd-file">复制链接</button></span>
         <span><a id="arm-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.2/aikanduanju-2.6.2-linux-arm64.tar">ARM64 镜像</a><button type="button" data-link="arm-file">复制链接</button></span>
-        <span><a id="default-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.2/compose.yaml">默认本机配置</a><button type="button" data-link="default-file">复制链接</button></span>
+        <span id="manual-default"><a id="default-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.2/compose.yaml">默认本机配置</a><button type="button" data-link="default-file">复制链接</button></span>
       </div>
     </div>
     <p id="copy-alt" hidden role="status"><label>请手动复制下方内容<textarea readonly rows="3"></textarea></label></p>
@@ -310,15 +342,16 @@
           <legend>使用方式</legend>
           <div class="modes">
             <label><input type="radio" name="mode" value="local" id="local" checked><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>仅本机</span></label>
-            <label><input type="radio" name="mode" value="lan" id="lan"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.8M7 17.5h.8M12 6.5h5M12 17.5h5"/></svg>NAS / 局域网</span></label>
+            <label><input type="radio" name="mode" value="lan" id="lan"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.8M7 17.5h.8M12 6.5h5M12 17.5h5"/></svg>NAS / 局域网<b class="badge" aria-hidden="true">推荐</b></span></label>
           </div>
         </fieldset>
+        <p class="help" id="local-help">仅本机时，手机和电视无法访问。<button type="button" class="inline" id="use-lan">切换到 NAS / 局域网</button></p>
+        <p class="help" id="ip-help" hidden>在 NAS 或电脑的网络设置中查看局域网 IPv4 地址。请勿将端口开放到公网。</p>
         <div class="row">
           <label id="local-address">本机地址<input value="127.0.0.1" type="text" readonly></label>
-          <label id="lan-address" hidden>局域网 IP<input type="text" id="host" spellcheck="false" autocapitalize="off" placeholder="例如 10.0.0.88" aria-describedby="ip-help problem"></label>
+          <label id="lan-address" hidden>局域网 IP <small>必填</small><input type="text" id="host" spellcheck="false" autocapitalize="off" placeholder="例如 10.0.0.88" aria-describedby="ip-help problem"></label>
           <label>网页端口<input type="text" id="port" inputmode="numeric" value="18787" aria-describedby="problem"></label>
         </div>
-        <p class="help" id="ip-help">要让手机、平板或电视访问，请选「NAS / 局域网」。</p>
         <details id="advanced">
           <summary><span>可选设置<small id="summary">2 核 · 软件解码 · 默认存储</small></span><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
           <div class="advanced-body">
@@ -352,7 +385,7 @@
           <button type="button" id="restore">恢复默认</button>
         </div>
         <div class="secondary" id="secondary"><button type="button" id="fixed-link">复制固定配置链接</button><button type="button" id="import-only">只复制导入镜像的命令</button></div>
-        <p id="url-help" class="help">固定链接只提供默认本机配置。填写 NAS 地址后，请复制配置正文或下载文件。</p>
+        <p id="url-help" class="help">固定链接仅提供默认本机配置。修改设置后请复制配置正文或下载文件。</p>
         <p class="signin"><strong>首次登录</strong>　账号 <code>admin</code>　密码 <code>adminadmin</code><br>全新安装后点击「现在修改」，改密后再开放给家人。已有片库使用原账号。<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#首次登录与家庭账号">查看登录步骤</a></p>
       </form>
     </section>
@@ -551,8 +584,9 @@ echo '首次登录请立即修改管理员密码。'
     byId('empty').hidden = Boolean(text);
   }
 
-  function invalid(field, message) {
-    field.setAttribute('aria-invalid', 'true');
+  function invalid(field, message, pending = false) {
+    if (!pending) field.setAttribute('aria-invalid', 'true');
+    problem.classList.toggle('pending', pending);
     problem.textContent = message;
     problem.hidden = false;
     byId('result').hidden = true;
@@ -565,6 +599,7 @@ echo '首次登录请立即修改管理员密码。'
   function update() {
     const lan = byId('lan').checked;
     const tag = byId('tag'), version = tag.value.trim() || 'latest';
+    const validVersion = version === 'latest' || /^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version);
     tag.removeAttribute('aria-invalid');
     byId('copy-main').querySelector('span').textContent = '复制配置';
     const ip = lan ? host.value.trim() : '127.0.0.1';
@@ -575,9 +610,17 @@ echo '首次登录请立即修改管理员密码。'
     const hardware = acceleration !== 'software';
     byId('lan-address').hidden = !lan;
     byId('local-address').hidden = lan;
-    byId('ip-help').textContent = lan
-      ? '在主机的网络设置中查看 IPv4 地址。请勿将服务端口开放到公网。'
-      : '要让手机、平板或电视访问，请选「NAS / 局域网」。';
+    host.disabled = !lan;
+    host.required = lan;
+    byId('ip-help').hidden = !lan;
+    byId('local-help').hidden = lan;
+    byId('fixed-link').hidden = lan || route !== 'registry';
+    byId('manual-default').hidden = byId('build-default').hidden = lan;
+    byId('secondary').classList.toggle('nas', lan && route === 'registry');
+    byId('url-help').textContent = lan
+      ? '复制配置正文或下载文件，导入 NAS 的 Compose 项目并启动。'
+      : '固定链接仅提供默认本机配置。修改设置后请复制配置正文或下载文件。';
+    byId('active-tag').textContent = validVersion ? version : '…';
     byId('device').hidden = !hardware;
     byId('summary').textContent = [
       quota === 0 ? '不限核' : cores.value + ' 核',
@@ -588,7 +631,7 @@ echo '首次登录请立即修改管理员密码。'
     feedback.textContent = '';
     byId('copy-alt').hidden = true;
     deploy.querySelector('span').textContent = '复制部署命令';
-    if (lan && !ip) return invalid(host, '请填写 NAS 或电脑的局域网 IP，例如 10.0.0.88。');
+    if (lan && !ip) return invalid(host, '请填写局域网 IP，系统会自动生成配置。', true);
     if (lan && !isLanAddress(ip)) {
       return invalid(host, '请填写 10、172.16 至 172.31 或 192.168 网段的 IPv4 地址，不带协议和端口。');
     }
@@ -607,7 +650,7 @@ echo '首次登录请立即修改管理员密码。'
     }
     yaml = compose({ip, webPort, quota, directory, acceleration, group: Number(gid.value)});
     if (route === 'registry') {
-      if (version !== 'latest' && !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version)) {
+      if (!validVersion) {
         return invalid(tag, '请填写已发布的数字版本号，如 2.6.2，或留空跟随 latest。');
       }
       const policy = version === 'latest' ? 'always  # 部署时检查最新正式版' : 'missing  # 未缓存时拉取指定版本';
@@ -628,6 +671,11 @@ echo '首次登录请立即修改管理员密码。'
     paint();
   }
 
+  byId('use-lan').addEventListener('click', () => {
+    byId('lan').checked = true;
+    update();
+    host.focus();
+  });
   form.addEventListener('submit', event => event.preventDefault());
   form.addEventListener('input', update);
   byId('restore').addEventListener('click', () => {
@@ -663,6 +711,19 @@ echo '首次登录请立即修改管理员密码。'
       loader.replace('\nimport_image\n', () => '\n' + before + 'import_image\n') +
       after + '\nAIKAN_INSTALL_256\n';
   }
+  const routeToggle = byId('route-toggle'), otherRoutes = byId('other-routes');
+  function toggleRoutes(open) {
+    routeToggle.setAttribute('aria-expanded', String(open));
+    otherRoutes.hidden = !open;
+    byId('active-route').hidden = open || route === 'registry';
+  }
+  routeToggle.addEventListener('click', () => toggleRoutes(otherRoutes.hidden));
+  byId('routes').addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !otherRoutes.hidden) {
+      toggleRoutes(false);
+      routeToggle.focus();
+    }
+  });
   function switchRoute(next) {
     route = next;
     inspectCommand = false;
@@ -672,7 +733,9 @@ echo '首次登录请立即修改管理员密码。'
       byId(button.dataset.route + '-route').hidden = !selected;
     });
     const terminal = route === 'terminal', registry = route === 'registry';
-    byId('copy-main').hidden = byId('fixed-link').hidden = byId('tag-row').hidden = byId('url-help').hidden = !registry;
+    byId('active-route').textContent = registry ? '' : '· ' + otherRoutes.querySelector('[aria-pressed=true]').textContent;
+    if (registry) toggleRoutes(false);
+    byId('copy-main').hidden = byId('tag-row').hidden = byId('url-help').hidden = !registry;
     byId('secondary').hidden = !terminal && !registry;
     byId('import-only').hidden = !terminal;
     deploy.hidden = !terminal;
@@ -750,6 +813,12 @@ echo '首次登录请立即修改管理员密码。'
     button.dataset.original = inspectCommand ? '复制命令' : '复制配置';
     toClipboard(copy, inspectCommand ? command(true) : yaml, '已复制完整内容。');
   };
+  // The URL can select a screen, never a host, path, command or other setting.
+  const modes = new URLSearchParams(location.search).getAll('mode');
+  if (modes.length === 1 && (modes[0] === 'nas' || modes[0] === 'lan')) {
+    byId('lan').checked = true;
+    host.value = '';
+  }
   switchRoute('registry');
 })();
 </script>
