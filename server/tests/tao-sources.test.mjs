@@ -46,7 +46,7 @@ test("剧果只剔除重号、重复 ID 与受限集，不中断其他分集", a
 
 test("牛牛归档脚本的两种片单只认明确集号，拒绝错剧和空片单的虚构分集", async () => {
   const ctx = { URL };
-  vm.runInNewContext(readFileSync(new URL("../../archive/sources/niuniu-1.1.1.js.txt", import.meta.url), "utf8"), ctx);
+  vm.runInNewContext(readFileSync(new URL("./fixtures/sources/niuniu-1.1.1.js.txt", import.meta.url), "utf8"), ctx);
   let info = { id: 51, episodeList: [{ episode: 1, id: 10 }, { id: 11 }, { episode: "3", id: 13 },
     { episode: "4xx", id: 14 }] };
   ctx.requestJson = async address => ({ data: address.endsWith("movieDesc") ? { id: 51, totalEpisode: 3 } : info });

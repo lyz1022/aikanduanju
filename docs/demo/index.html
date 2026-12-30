@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>爱看短剧 · 从搜剧到电视续播，29 秒看懂订阅自动下载</title>
+<meta name="description" content="爱看短剧使用演示。跨平台搜短剧，无广告在线看，订阅后让 Docker 自动下载到 NAS，打开 Android TV 接着看。">
+<meta property="og:title" content="爱看短剧 · 无广告在线看，订阅自动下载">
+<meta property="og:type" content="website">
+<meta property="og:description" content="用一部 79 集短剧，演示跨平台找剧、NAS 自动追更与电视续播。">
+<meta property="og:url" content="https://lyz1022.github.io/aikanduanju/demo/">
+<meta property="og:image" content="https://lyz1022.github.io/aikanduanju/demo/social.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="theme-color" content="#081c1c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2040%2040%22%3E%3Cg%20fill%3D%22%23db382a%22%3E%3Cpath%20d%3D%22M2%2014h36v18a5%205%200%200%201-5%205H7a5%205%200%200%201-5-5Z%22%2F%3E%3Crect%20width%3D%2236%22%20height%3D%228.8%22%20x%3D%220.3%22%20y%3D%226.5%22%20rx%3D%223.4%22%20transform%3D%22rotate%28-10%201%2014%29%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23fff%22%3E%3Cpath%20d%3D%22m7%208%204-.75%204.4%204.4-4%20.8zm10-1.8%204-.7%204.4%204.4-4%20.75zm10-1.7%204-.7%204%204.3-4%20.8zM16%2020a1%201%200%200%201%201.5-.9l10%205.4a1%201%200%200%201%200%201.9l-10%205.4a1%201%200%200%201-1.5-.9Z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
+<style>
+:root{color-scheme:dark;--ink:#fff6e7;--glow:#ffd29a;--quiet:#b3c9c3;--rule:#b2d1c42b}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:radial-gradient(80% 60% at 84% 12%,#1a4440,transparent 82%),#081b1c;font:16px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+a{color:inherit;text-decoration:none}
+a:hover{color:var(--glow);text-decoration:underline;text-underline-offset:.3em}
+:focus-visible{outline:3px solid var(--glow);outline-offset:4px}
+button{font:inherit;cursor:pointer;border:0;background:transparent;color:inherit}
+header,footer,main{width:min(1152px,91%);margin:auto}
+header,nav,.brand,footer,.more,.links{display:flex;gap:24px;align-items:center;flex-wrap:wrap}
+header,footer,.more{justify-content:space-between}
+header{padding:23px 0;border-bottom:1px solid var(--rule);font-size:15px}
+.brand{gap:10px;font-size:23px;font-weight:720;line-height:1.2;letter-spacing:.04em}
+.brand svg{width:35px}
+header nav{color:var(--quiet)}
+.hero{display:grid;grid-template-columns:1fr 2.04fr;gap:46px;align-items:center;padding:clamp(36px,6vw,76px) 0 46px}
+.kicker{font-size:14px;font-weight:560;letter-spacing:.12em;color:var(--glow);display:flex;gap:15px;align-items:center}
+.kicker:before{content:"";width:30px;height:2px;background:var(--glow)}
+h1{margin:18px 0;font-size:clamp(32px,3.0vw,46px);line-height:1.33;letter-spacing:-.03em}
+h1 span{display:block;color:var(--glow)}
+p{margin:0 0 23px;color:var(--quiet)}
+.intro p{max-width:345px;font-size:17px;line-height:1.85;text-wrap:pretty}
+.links{gap:18px;margin-top:32px;font-size:15px;font-weight:600}
+.cta{color:#122321;background:var(--glow);padding:12px 21px;border-radius:8px}
+.cta:hover{color:#081716;background:#ffe2bb;text-decoration:none}
+.movie{min-width:0;margin:0}
+.frame{position:relative;background:#061415;border-radius:15px;box-shadow:0 15px 45px #00100e4d;outline:1px solid #ebd4aa42;overflow:hidden}
+video{display:block;width:100%;aspect-ratio:16/9;background:#051717}
+.play{position:absolute;inset:0;display:flex;justify-content:center;align-items:center;background:linear-gradient(transparent 72%,#0004);width:100%;padding:0}
+.play[hidden]{display:none}
+.play:focus-visible{outline-offset:-5px}
+.play b{display:grid;place-items:center;width:72px;aspect-ratio:1;border-radius:100%;background:#d73728;box-shadow:0 3px 32px #0007;border:2px solid #ffffffa8}
+.play b:before{content:"";margin-left:5px;border:13px solid transparent;border-left:20px solid white;border-right:0}
+.play:hover b{background:#f34430}
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:17px}
+.steps button{display:flex;align-items:center;justify-content:flex-start;gap:7px;color:var(--quiet);font-size:14px;padding:9px 0;border-top:2px solid var(--rule);line-height:1.45;white-space:nowrap}
+.steps small{font-size:12px;font-variant-numeric:tabular-nums}
+.steps button[aria-current=true],.steps button:hover{color:var(--glow);border-color:var(--glow)}
+.more{border-top:1px solid var(--rule);padding-top:30px;gap:16px}
+h2{font-size:23px;letter-spacing:.02em;margin:0}
+.more nav{font-size:14px;color:var(--glow)}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:42px;padding:23px 0}
+h3{font-size:17px;margin:0 0 7px}
+.notes p{font-size:15px;margin:0 0 12px}
+.notes a,.disclose a{color:var(--glow);text-decoration:underline;text-underline-offset:.25em}
+.disclose{font-size:13px;line-height:1.8;color:#9bb5ae;margin-bottom:25px}
+footer{padding:19px 0 31px;border-top:1px solid var(--rule);font-size:14px;color:var(--quiet)}
+footer a{color:var(--ink)}
+@media(max-width:1070px){.hero{gap:28px;grid-template-columns:1fr 1.94fr}.intro p{font-size:16px}.steps button{flex-direction:column;align-items:flex-start;gap:3px}.links{gap:13px;font-size:14px}.cta{padding:11px 14px}.notes{gap:22px}}
+@media(max-width:850px){
+header,main,footer{max-width:710px}header{padding:16px 0;gap:6px}header nav{gap:15px;font-size:14px}.brand{font-size:19px;gap:6px}.brand svg{width:29px}
+.hero{grid-template-columns:1fr;padding:29px 0;gap:18px}.intro{display:contents}.title{grid-row:1}.movie{grid-row:2}.links{grid-row:3;margin-top:0;gap:24px}.cta{padding:11px 18px}
+h1{font-size:clamp(28px,6.8vw,39px);margin:7px 0 5px}h1 span{display:inline}
+.intro p{margin:0;max-width:none;font-size:15px}.more{padding-top:23px;gap:9px}.more nav{gap:17px}.steps{margin-top:15px}.play b{width:55px}
+.play b:before{border-width:10px 0 10px 16px}.notes{grid-template-columns:1fr;gap:11px;padding:19px 0 11px}
+h2{font-size:21px}.notes h3{font-size:16px}.notes p{font-size:14px}.disclose{font-size:12px}footer{gap:10px}
+}
+@media(max-width:520px){.hero{padding:22px 0 26px}.frame{border-radius:10px}.steps button{font-size:13px}.kicker{font-size:12px}.steps{gap:4px}.steps small{font-size:11px}h1 span{display:block}.play b{width:46px}.intro p{font-size:14px}.links{justify-content:flex-start}.more nav{font-size:13px}header nav{font-size:13px;gap:12px}footer{font-size:13px}footer nav{gap:18px}.cta{padding:11px 14px}}
+@media(max-width:355px){header nav a:first-child{display:none}.links{gap:13px}.steps button{font-size:12px}}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="https://github.com/lyz1022/aikanduanju"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><g fill="#db382a"><path d="M2 14h36v18a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5Z"/><rect width="36" height="8.8" x="0.3" y="6.5" rx="3.4" transform="rotate(-10 1 14)"/></g><g fill="#fff"><path d="m7 8 4-.75 4.4 4.4-4 .8zm10-1.8 4-.7 4.4 4.4-4 .75zm10-1.7 4-.7 4 4.3-4 .8zM16 20a1 1 0 0 1 1.5-.9l10 5.4a1 1 0 0 1 0 1.9l-10 5.4a1 1 0 0 1-1.5-.9Z"/></g></svg>爱看短剧</a>
+  <nav aria-label="项目导航"><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/功能图解.md">图文教程</a><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/FAQ.md">常见问题</a><a href="https://github.com/lyz1022/aikanduanju">GitHub ↗</a></nav>
+</header>
+<main>
+  <section class="hero" aria-labelledby="headline">
+    <div class="intro">
+      <div class="title">
+        <div class="kicker">29 秒操作演示 · 普通话配音</div>
+        <h1 id="headline">手机上选剧，<span>让 NAS 自动追。</span></h1>
+        <p>跨平台搜剧，点开无广告在线看。以全 79 集的《与君朝朝赴明月》为例，看看怎样订阅整季、自动下载，再回到电视上接着看。</p>
+      </div>
+      <div class="links"><a class="cta" href="../index.html">生成 Docker 配置</a><a href="https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk">下载电视端 ↓</a></div>
+    </div>
+    <figure class="movie">
+      <div class="frame">
+        <video id="film" src="aikan.mp4" playsinline controls preload="metadata" poster="social.jpg" aria-label="爱看短剧操作演示，有声版，画面内含中文字幕">
+          <a href="aikan.mp4">直接打开 MP4 演示</a>
+        </video>
+        <button class="play" id="play" aria-label="播放有声演示" hidden><b></b></button>
+      </div>
+      <figcaption class="steps" aria-label="点击跳转到对应章节">
+        <button data-start="3.61"><small>00:04</small>跨平台搜</button>
+        <button data-start="7.15"><small>00:07</small>在线看</button>
+        <button data-start="9.55"><small>00:10</small>订阅整季</button>
+        <button data-start="14.31"><small>00:14</small>自动下载</button>
+        <button data-start="21.41"><small>00:21</small>电视续播</button>
+      </figcaption>
+    </figure>
+  </section>
+  <section aria-labelledby="guide">
+    <div class="more">
+      <h2 id="guide">只想追新集，还是收藏整季？</h2>
+      <nav aria-label="详细说明"><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-功能操作指南.md#配置订阅规则">订阅设置 ↗</a><a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/电视端指南.md">电视连接 ↗</a><a href="aikan.mp4" download="爱看短剧-操作演示.mp4">下载演示 ↓</a></nav>
+    </div>
+    <div class="notes">
+      <article><h3>看过前 12 集，选「仅追新集」</h3><p>订阅时已播到第 12 集，等第 13 集上线，Docker 服务会在下次检查时下载它。关掉网页也能追。</p></article>
+      <article><h3>想保存完整版，选「全季收藏」</h3><p>补齐本季可下载的缺集，之后继续追更。按季和集号整理，极影视、Plex、Emby 和 Jellyfin 都能扫描。</p></article>
+      <article><h3>换到电视，还是那一集</h3><p>网页创建电视账号时勾选「同步观看记录」。电视连接同一服务，用对应头像和六位密码登录，就能接着看。</p></article>
+    </div>
+    <p class="disclose">网页画面来自 Docker 2.6.2，电视使用与正式版界面相同的 Android TV 2.5.5 调试构建。剧名、封面和总集数来自公开目录，独立演示账号的播放、下载和片库状态为模拟数据，下载过程已加速。播放器使用测试画面，讲解为合成配音。请仅观看和保存有权使用的内容。</p>
+  </section>
+</main>
+<footer><span>爱看短剧 · <a href="https://github.com/lyz1022">lyz1022</a></span><nav aria-label="参与项目"><a href="https://github.com/lyz1022/aikanduanju/issues/new/choose">提交反馈</a><a href="https://github.com/lyz1022/aikanduanju">☆ 在 GitHub 上 Star</a></nav></footer>
+<script>
+const film = document.getElementById('film');
+const play = document.getElementById('play');
+const steps = Array.from(document.querySelectorAll('.steps button'));
+play.hidden = false;
+film.controls = false;
+function start(time) {
+  if (typeof time === 'number') film.currentTime = time;
+  play.hidden = true;
+  film.controls = true;
+  film.play().catch(() => { film.controls = true; });
+}
+play.addEventListener('click', () => start());
+film.addEventListener('play', () => { play.hidden = true; film.controls = true; });
+film.addEventListener('ended', () => { film.controls = false; play.hidden = false; });
+steps.forEach(button => button.addEventListener('click', () => start(Number(button.dataset.start))));
+film.addEventListener('timeupdate', () => {
+  let current = -1;
+  steps.forEach((button, i) => { if (film.currentTime >= Number(button.dataset.start)) current = i; });
+  steps.forEach((button, i) => button.setAttribute('aria-current', String(current === i && film.currentTime < 25.06)));
+});
+</script>
+</body>
+</html>

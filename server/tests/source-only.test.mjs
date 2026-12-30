@@ -234,11 +234,13 @@ test("爱看短剧的站点名、主屏幕名称与定制版构建模板一致",
   const manifest = JSON.parse(await readFile(path.join(root, "web/manifest.webmanifest"), "utf8"));
   assert.equal(manifest.name, "爱看短剧");
   assert.equal(manifest.short_name, "爱看短剧");
-  for (const file of ["compose.yaml", "compose.host.yaml", "compose.zspace.yaml"]) {
+  for (const file of ["compose.yaml", "deploy/compose.host.yaml", "deploy/compose.zspace.yaml"]) {
     const compose = await readFile(path.join(root, file), "utf8");
     assert.match(compose, /^name: aikanduanju$/m);
     assert.match(compose, /^    container_name: aikanduanju$/m);
-    assert.match(compose, /^    build:/m);
+    const context = compose.match(/^    build:(?:\n      context:)? (\.+)$/m);
+    assert.ok(context, file);
+    assert.equal(path.resolve(root, path.dirname(file), context[1]), path.resolve(root), file);
     assert.doesNotMatch(compose, /hongguo-web:latest|\bUPDATE_REPO:/);
     assert.doesNotMatch(compose,/^\s*(?:TOKEN|ALERT_WEBHOOK_URL):|HG_TOKEN|\?at=/m);
     const pkg=JSON.parse(await readFile(path.join(root,"server/package.json"),"utf8"));

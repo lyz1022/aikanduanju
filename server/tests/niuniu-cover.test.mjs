@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { validateMeta } from "../sources/runtime.mjs";
 
-const code = readFileSync(new URL("../../archive/sources/niuniu-1.1.1.js.txt", import.meta.url), "utf8");
+const code = readFileSync(new URL("./fixtures/sources/niuniu-1.1.1.js.txt", import.meta.url), "utf8");
 const poster = "https://p3-csj-sign.byteimg.com/";
 const link = id => poster + id + ".jpeg";
 

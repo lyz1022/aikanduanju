@@ -5,7 +5,7 @@ import vm from "node:vm";
 import {createCatalog} from "../catalog.mjs";
 
 test("牛牛归档脚本的静态分类不能证明目录可用，离线回放超时、空列表与恢复",async()=>{
-  const code=readFileSync(new URL("../../archive/sources/niuniu-1.1.1.js.txt",import.meta.url),"utf8");
+  const code=readFileSync(new URL("./fixtures/sources/niuniu-1.1.1.js.txt",import.meta.url),"utf8");
   const ctx={URL};
   vm.runInNewContext(code,ctx);
   const {spider}=ctx;

@@ -23,3 +23,7 @@
 ## Android TV 客户端
 
 爱看短剧电视端采用 GPL-3.0-only。客户端源码与构建说明见 [tv-android](tv-android/README.md)。安装包内附 GPL 正文与第三方声明。AndroidX Media3、OkHttp、Okio 等组件的声明见[客户端组件声明](tv-android/src/main/assets/NOTICE.txt)。拼音首字母数据的生成方式和来源见[数据文件开头](tv-android/src/main/assets/pinyin-initials.txt)。
+
+## 宣传与演示
+
+截图和演示中的公开剧名、简介及海报来自界面所示的平台，相关作品的权利归各自权利人。仅用于展示软件的搜索、订阅和播放界面。独立演示账号的记录和播放器测试卡不代表实际剧集内容。项目不附带短剧正片。演示使用合成普通话配音。

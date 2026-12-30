@@ -34,7 +34,7 @@ services:
       ALLOW_PRIVATE_MEDIA: "0"
       ALLOW_PRIVATE_FETCH: "0"
 
-      # 默认软件编码，不要求宿主机有显卡。Intel 核显可叠加 compose.vaapi.yaml。
+      # 默认软件编码，不要求宿主机有显卡。Intel 核显可叠加 deploy/compose.vaapi.yaml。
       TRANSCODE_ENCODER: "x264"
       TRANSCODE_MAX_CONCURRENT: "4"
       TRANSCODE_THREADS: "1"

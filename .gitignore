@@ -25,6 +25,7 @@ sdk-cache/
 *.log
 *.m3u8
 *.mp4
+!/docs/demo/aikan.mp4
 *.mkv
 *.m4s
 *.zip

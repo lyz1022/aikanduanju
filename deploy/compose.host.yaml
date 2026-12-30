@@ -1,0 +1,76 @@
+# 可选。Linux 主机网络模式，PORT 同时是服务监听端口。
+# 在源码根目录准备 .env 后运行 docker compose --env-file .env -f deploy/compose.host.yaml up -d --build
+name: aikanduanju
+services:
+  aikanduanju:
+    image: aikanduanju:2.6.2-local
+    build: ..
+    container_name: aikanduanju
+    # 推荐从 2 核起步。在源码根目录的 .env 中可按需调整 CPU 时间配额，0 表示不额外限制。
+    cpus: "${AIKAN_CPUS:-2.0}"
+    network_mode: host
+
+    environment:
+      # ---------- 基础 ----------
+      PORT: "${PORT:-8787}"               # 宿主机（=容器）监听端口
+      HOST: "${AIKAN_BIND:-127.0.0.1}"  # 仅本机或指定网卡。
+      DATA_DIR: "/app/data"                # 配置 + 导入的 JS 源 + 缓存（必须可写，已挂卷）
+      SOURCES_DIR: "/app/sources/builtin"  # 内置源目录（镜像自带，只读即可）
+      TZ: "Asia/Shanghai"                  # 时区，日志时间用
+
+      # ---------- 访问控制 ----------
+      # 网页使用个人账号。初次使用请在可信网络登录并尽早修改初始管理员密码。
+      # 使用主机网络模式前请确认监听地址和端口空闲。
+
+      # ---------- 播放 / 安全 ----------
+      MAX_STREAMS: "8"                     # 为 4 路转码 + 直连/重试留余量
+      ALLOW_PRIVATE_MEDIA: "0"
+      ALLOW_PRIVATE_FETCH: "0"
+
+      # 默认软件编码，不要求宿主机有显卡。Intel 核显可叠加 deploy/compose.vaapi.yaml。
+      TRANSCODE_ENCODER: "x264"
+      TRANSCODE_MAX_CONCURRENT: "4"
+      TRANSCODE_THREADS: "1"
+      TRANSCODE_PRESET: "superfast"
+
+      # ---------- 播放通道监控 ----------
+      PLAYBACK_MONITOR: "1"
+      PLAYBACK_MONITOR_INTERVAL_MINUTES: "60"
+      PLAYBACK_ALERT_THRESHOLD: "3"
+      # 异常与追更提醒只写入站内消息中心。
+
+      # ---------- 源自动更新 ----------
+      SOURCE_AUTO_UPDATE: "1"
+      SOURCE_UPDATE_INTERVAL_HOURS: "24"
+      SOURCE_UPDATE_START_DELAY_SECONDS: "15"
+
+    # 复用已有数据请填宿主机绝对路径。相对路径以 deploy/ 为基准。
+    volumes:
+      - "${AIKAN_DATA_DIR:-aikan-data}:/app/data"
+
+    restart: unless-stopped
+
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://'+process.env.HOST+':'+(process.env.PORT||8787)+'/health').then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # ---------- 安全加固（容器内只允许写挂载卷与 /tmp） ----------
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  aikan-data:
