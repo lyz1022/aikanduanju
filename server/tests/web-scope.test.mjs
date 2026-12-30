@@ -78,6 +78,7 @@ async function checkPinScope({request,db,admin,member}){
 
 test('账号制无匿名浏览和旧口令入口，主管理员管理共享记录，成员本地和在线范围一致',async t=>{
   const f=await fixture(t),{request,admin,member,worker}=f;
+  await t.test('只有主管理员可以读写来源管理配置，成员不能通过旧接口或指定平台绕开',()=>checkHubScope(f));
   const health=await request(null,'/health');
   assert.equal(health.accountsRequired,true);
   assert.equal(health.tokenSwitchAvailable,false);
@@ -194,3 +195,19 @@ test('补集同时要求文件与下载，任务管理允许恢复本平台隐�
     assert.equal((await request(m.token,'/api/offline/repair',{source:'hongguo',seriesId:'1',ids:['ep1']})).code,403);
   }
 });
+
+async function checkHubScope({request,admin,member,sources}){
+  let calls=0;
+  sources.hub={execute:async()=>{calls++;return {ok:true}}};
+  for(const account of [null,member.token]){
+    for(const p of ["/api/sources/hub","/api/sources/check-updates","/api/sources/lab-live/auto-update"]){
+      const reply=await request(account,p,{id:platform,action:"disable"});
+      assert.ok([401,403].includes(reply.code));
+    }
+    assert.ok([401,403].includes((await request(account,"/api/sources?health=1")).code));
+  }
+  assert.equal(calls,0);
+  assert.equal((await request(admin.token,"/api/sources/hub",{action:"check"})).code,200);
+  assert.equal(calls,1);
+  delete sources.hub;
+}

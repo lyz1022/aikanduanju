@@ -6,7 +6,7 @@ import {sourceFailureText} from './source-health.mjs';
 
 const access=new Map([
   ['reservation','watch'],['date','watch'],['released','watch'],['download','watch'],['filled','watch'],
-  ['premiere','subscribe'],['attention','tasks'],['source','admin'],['storage','admin'],['files','files']
+  ['premiere','subscribe'],['attention','tasks'],['source','admin'],['hub','admin'],['storage','admin'],['files','files']
 ]);
 const invalid=()=>{throw fail('BAD_INPUT','消息参数无效');};
 const number=n=>Number.isSafeInteger(n)&&n>0;
@@ -75,6 +75,7 @@ function storageText(e,view,resolved){
 }
 // 等级只从授权后的回执和本次复核结果推导。已读不代表故障解除，下载完成时正在补资料也不算失败。
 function priority(e,view,resolved){
+  if(e.kind==='hub')return {level:['failed','reverted'].includes(e.reason)?'warning':'info',category:'数据源更新'};
   if(e.primaryReturn)return {level:'info',category:'已切回主站'};
   if(e.kind==='premiere'&&['review','canceled'].includes(e.reason))
     return {level:'warning',category:e.reason==='review'?'预约待核实':'已取消上线'};
@@ -109,6 +110,11 @@ function describe(e,view,resolved){
     case 'download':return season+(e.count?e.count+' 集':'全季')+'已下载'+(e.metadataPending?'，资料待补':'');
     case 'filled':return season+'已补回'+(e.numbers?.length?'第 '+e.numbers.join('、')+' 集':'缺集');
     case 'attention':return season+(e.reason==='metadata'?'资料待补':'分集下载未完成')+' · '+retry;
+    case 'hub':{
+      const labels={available:'有新的来源版本',updated:'来源已更新',installed:'来源已安装',failed:'来源更新失败，保留原版本',rollback:'已手动回退',reverted:'检测到异常，已回退并固定版本'};
+      const label=Object.hasOwn(labels,e.reason)?labels[e.reason]:'来源版本变更';
+      return label+(e.change?' · '+e.change:'');
+    }
     case 'source':{
       if(e.primaryReturn)return '主站验证通过，已从备用线路切回主站';
       if(e.recovered)return '来源已恢复';
@@ -169,7 +175,7 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     if(kind==='files')data.versionKey=hash(version);
     if(kind==='premiere'&&(data.source!=='hongguo'||!data.premiereRef))invalid();
     const subject=kind==='premiere'&&data.reason==='candidate'?data.premiereRef:data.seriesId;
-    if(!['source','storage'].includes(kind)&&(!data.source||!subject))invalid();
+    if(!['source','storage','hub'].includes(kind)&&(!data.source||!subject))invalid();
     const object=[owner,data.source,subject,data.season];
     const channel=['attention','download','filled'].includes(kind)?'task':kind;
     const stream=hash([channel,...object,input.origin]);

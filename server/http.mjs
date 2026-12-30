@@ -1090,6 +1090,13 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
 
     // ---- 源管理 ----
     ["GET", /^\/api\/sources$/, ({ req,json,q })=>json(200,web?web.sourceList(req,q.get("health")==="1"):sources.list({health:q.get("health")==="1"}))],
+    ["POST", /^\/api\/sources\/hub$/, async ({json,req}) => {
+      if (!sources.hub) throw fail("NOT_FOUND","此版本未启用签名来源");
+      const body = parseJsonBody(await readBody(req));
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw fail("BAD_INPUT","请指定来源操作");
+      req.checkFamily?.();
+      return json(200,await sources.hub.execute(body));
+    }],
     ["POST", /^\/api\/sources\/import$/, async ({ json, req }) => {
       const body = parseJsonBody(await readBody(req));
       const entry = await sources.install({ code: body.code, url: body.url });

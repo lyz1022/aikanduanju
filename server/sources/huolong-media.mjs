@@ -1,7 +1,8 @@
 // 火龙仅使用官方分享页本身提供的公开完整视频。每集创建空白上下文，
 // 不复用浏览器身份或外部口令，分段校验不携带 Cookie、Referer 或授权头。
 import { existsSync } from "node:fs";
-import { safeFetch, PRIVATE_FETCH_ALLOWED } from "../net.mjs";
+import { safeFetch } from "../net.mjs";
+import { normalizePlatformRules } from "./platform-rules.mjs";
 import { fail } from "../errors.mjs";
 import { readResponseLimited } from "./runtime.mjs";
 
@@ -46,10 +47,10 @@ export function parseHuolongPlaylist(raw, base, duration) {
   ].join("\n") };
 }
 
-async function read(url, signal, maxBytes, options = {}) {
+async function read(url, signal, maxBytes, timeoutMs, options = {}) {
   const res = await safeFetch(url, { ...options, redirect:"manual", signal,
-    timeoutMs:6500, allowPrivate:PRIVATE_FETCH_ALLOWED });
-  const bytes = await readResponseLimited(res,{maxBytes,signal,timeoutMs:6500});
+    timeoutMs, allowPrivate:false, strictGlobal:true });
+  const bytes = await readResponseLimited(res,{maxBytes,signal,timeoutMs});
   if (!res.ok) throw unavailable();
   return { body:bytes, headers:res.headers, status:res.status };
 }
@@ -87,12 +88,12 @@ export function tsCodec(bytes) {
   return "";
 }
 
-async function probeSegments(segments, signal) {
+async function probeSegments(segments, signal, timeoutMs) {
   let next = 0, codec = "";
   async function worker() {
     while (next < segments.length) {
       const index = next++, length = index ? 188 : 8 * 188;
-      const {body,headers,status} = await read(segments[index], signal, length,
+      const {body,headers,status} = await read(segments[index], signal, length, timeoutMs,
         {headers:{Range:"bytes=0-" + (length-1)}});
       const range = /^bytes 0-(\d+)\/(\d+)$/.exec(headers.get("content-range"));
       const size = Number(range?.[2]);
@@ -119,7 +120,7 @@ async function launch() {
     env:{PATH:process.env.PATH,HOME:tmp,TMPDIR:tmp,LANG:"zh_CN.UTF-8"}, timeout:12000});
 }
 
-async function officialPage(browser, sample, signal, files) {
+async function officialPage(browser, sample, signal, files, timeoutMs) {
   const {id,vid,title} = sample;
   const href = origin + "/z/kairos/share/index.html?cid=" + id + "&vid=" + vid;
   signal.throwIfAborted();
@@ -152,7 +153,7 @@ async function officialPage(browser, sample, signal, files) {
         if (body?.length>65536) return deny();
         let file = shared && files.get(u.href);
         if (!file || file.until < Date.now()) {
-          file = await read(u.href,signal,3*1024*1024,{headers,body,method:req.method()});
+          file = await read(u.href,signal,3*1024*1024,timeoutMs,{headers,body,method:req.method()});
           if (shared) {
             file.until = Date.now()+600000;
             files.set(u.href,file);
@@ -189,16 +190,24 @@ async function officialPage(browser, sample, signal, files) {
   }
 }
 
-export function checkHuolongInfo(data,{id,vid,number}) {
+export function checkHuolongInfo(data,{id,vid,number,orderedVids}) {
   const v = data?.vl?.vi?.[0];
   if (!v || data.code!=="0.0") throw unavailable();
-  if (v.cid!==id || v.vid!==vid || !String(v.ti).endsWith("第"+number+"集") ||
+  // 部分正式片仅以 01、02 … 30 为题。仅当已核实的完整目录按同一顺序指向此视频，
+  // 且整个标题精确等于以总集数位数补零的当前集号，才认可这种格式。禁止截取标题里的数字。
+  const numbered = Array.isArray(orderedVids) && orderedVids.length >= 10 &&
+    Number.isSafeInteger(number) && number > 0 && number <= orderedVids.length &&
+    orderedVids[number-1] === vid && new Set(orderedVids).size === orderedVids.length &&
+    orderedVids.every(v=>typeof v === "string" && /^[a-zA-Z0-9]{11}$/.test(v)) &&
+    v.ti === String(number).padStart(String(orderedVids.length).length, "0");
+  if (v.cid!==id || v.vid!==vid || (!numbered && !String(v.ti).endsWith("第"+number+"集")) ||
       data.em!==0 || Number(data.exem)!==0 || v.drm!==0 || String(v.enc)!=="0" || v.st!==2 ||
       !(Number(data.preview)>=Math.floor(Number(v.td)))) throw restricted();
   return {duration:Number(v.td), url:mediaUrl(v.ul?.ui?.[0]?.url), raw:v.ul?.m3u8};
 }
 
-export function createHuolongMedia() {
+export function createHuolongMedia({rules} = {}) {
+  const timeoutMs = Math.min(6500, normalizePlatformRules("huolong", rules).timeoutMs);
   let instance, timer, closed = false;
   const active = new Set(), files = new Map(), waiting = [];
   // 后台核验和播放预载共用两个浏览器名额，短暂重叠时优先响应用户播放。
@@ -238,11 +247,11 @@ export function createHuolongMedia() {
         const reset = ()=>{if(instance===started)instance=null;};
         started.then(b=>b.once("disconnected",reset),reset);
       }
-      const info = await officialPage(await instance,sample,signal,files);
+      const info = await officialPage(await instance,sample,signal,files,timeoutMs);
       const {url,raw,duration} = checkHuolongInfo(info,sample);
-      const text = raw || (await read(url,signal,512000)).body.toString("utf8");
+      const text = raw || (await read(url,signal,512000,timeoutMs)).body.toString("utf8");
       const {playlist,segments} = parseHuolongPlaylist(text,url,duration);
-      const codec = await probeSegments(probe ? segments : segments.slice(0,1),signal);
+      const codec = await probeSegments(probe ? segments : segments.slice(0,1),signal,timeoutMs);
       return {playlist,duration,codec};
     } catch(e) {
       if (e.code==="RESTRICTED") throw e;

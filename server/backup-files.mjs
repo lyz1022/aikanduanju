@@ -147,7 +147,7 @@ export async function write(root,file,bytes){
   }finally{await handle.close();}
 }
 const indexName='downloads/tasks.json';
-const controlFiles=new Set(['hongguo.db','config.json','sources-state.json','online-posters/poster-settings.json',
+const controlFiles=new Set(['hongguo.db','config.json','sources-state.json','source-hub.json','online-posters/poster-settings.json',
   'huangdou/library.json',indexName,'downloads/.tasks-initialized','downloads/order-pending.json','downloads/settings.json']);
 const receipts=/^downloads\/(?:archive-v2|archive-migrations)\/[a-z0-9.-]+\.(?:original|aborted|committed|intent|pending|backup)\.json$/;
 const recovery=/^downloads\/restore-receipts\/[a-f0-9-]{36}\.json$/;

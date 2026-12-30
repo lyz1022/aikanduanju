@@ -172,3 +172,16 @@ test('B04.3 免打扰与类型设置按账号保存，撤权和旧链接立即�
   f.admins.clear();
   assert.deepEqual(f.list(1).items,[]);
 });
+
+test("来源版本通知限定管理员，受分级开关影响，与平台故障相互独立",t=>{
+  const f=setup(t);
+  for(const [i,reason] of ["available","failed","updated"].entries()){
+    f.inbox.record({kind:"hub",source:"qimao",name:"七猫",reason,version:"v"+i,sequence:i+1,change:"2.0.1",origin:"source-hub"});
+  }
+  f.inbox.record({kind:"hub",source:"huangtao",adult:true,reason:"reverted",version:"notify2",sequence:5,change:"2.0.0"});
+  assert.equal(f.list(2,true).items.length,0);
+  assert.equal(f.list(1).items.length,3);
+  assert.equal(f.list(1,true).items.length,4);
+  assert.ok(f.list(1).items.find(i=>i.subtitle.includes("2.0.1")&&i.category==="数据源更新"));
+  assert.ok(f.list(1,true).items.some(i=>i.subtitle.includes("异常")&&i.level==="warning"));
+});

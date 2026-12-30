@@ -2,12 +2,10 @@
 import {safeFetch} from "../net.mjs";
 import {readResponseLimited} from "./runtime.mjs";
 
-const manifests = new Map([
-  ["yd-lphu-hls.bustvg.cn", "huangguo"],
-  ["yd-ymwq-hls.bustvg.cn", "huangtao"],
-]);
-const timeoutMs = 4500;
-const requestOptions = {timeoutMs, redirect:"manual", allowPrivate:false, strictGlobal:true};
+import {normalizePlatformRules, platformDefaults} from "./platform-rules.mjs";
+
+const manifests = new Map(["huangguo","huangtao"].flatMap(id=>
+  platformDefaults(id).cdn.manifests.map(host=>[host,id])));
 const https = u => u.protocol === "https:" && !u.username && !u.password && !u.port && !u.hash;
 const tsFile = u => https(u) && /\.ts$/i.test(u.pathname);
 const node = /^tp[1-9]\.([a-z][a-z0-9]{5,31}\.cn)$/;
@@ -46,22 +44,27 @@ function confirmRotation(lines, base, family) {
 function duration(line) {
   return /^#EXTINF:\d+(?:\.\d+)?(?:,|$)/.test(line) && Number.parseFloat(line.slice(8)) > 0;
 }
-function trustedSegment(part, url, lines, source) {
+function trustedSegment(part, url, lines, source, rules) {
   if (!tsFile(part)) return false;
-  const platform = manifests.get(url.hostname);
-  if (platform && source && source !== platform) return false;
+  const known = manifests.get(url.hostname);
+  if (known && source && source !== known) return false;
+  const platform = rules ? (rules.cdn.manifests.includes(url.hostname) && source) : known;
   if (part.origin === url.origin || /^tp\d+\.hfdqcn\.cn$/.test(part.hostname)) return true;
   if (!platform) return false;
   if (platform === "huangtao" && /^tp[12]\.xafakw\.cn$/.test(part.hostname)) return true;
   const family = node.exec(part.hostname)?.[1];
   if (!family || family === "xafakw.cn") return false;
-  return family === "bnghgs.cn" || family === "efzstic.cn" || confirmRotation(lines, url, family);
+  const cdn = (rules || platformDefaults(platform)).cdn;
+  return cdn.families.includes(family) || (cdn.detectRotation && confirmRotation(lines, url, family));
 }
 
-export async function verifyManifest(raw, site, signal, request = safeFetch, {source, failed} = {}) {
+export async function verifyManifest(raw, site, signal, request = safeFetch, {source, rules, failed} = {}) {
   let cause = "ROUTE_MANIFEST";
   const reject = (code = cause) => { failed?.(code); return false; };
   try {
+    if (rules) rules = normalizePlatformRules(source, rules);
+    const timeoutMs = Math.min(4500, rules?.timeoutMs ?? 4500);
+    const requestOptions = {timeoutMs, redirect:"manual", allowPrivate:false, strictGlobal:true};
     const url = new URL(raw);
     if (!https(url) || !(url.origin === site || /^[a-z0-9-]+\.bustvg\.cn$/.test(url.hostname)) ||
         !/\.m3u8$/i.test(url.pathname)) return reject();
@@ -76,7 +79,7 @@ export async function verifyManifest(raw, site, signal, request = safeFetch, {so
     if (lines[0] !== "#EXTM3U" || index < 0 || !lines[index+1] || lines[index+1].startsWith("#")) return reject();
     cause = "ROUTE_CDN";
     const part = new URL(lines[index+1], url);
-    if (!trustedSegment(part,url,lines,source)) return reject();
+    if (!trustedSegment(part,url,lines,source,rules)) return reject();
     cause = "ROUTE_SEGMENT";
     const sample = await request(part.href, {...requestOptions, signal, headers:{range:"bytes=0-1023"}});
     const size = /^bytes 0-1023\/(\d+)$/.exec(sample.headers.get("content-range") || "");

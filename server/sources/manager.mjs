@@ -10,6 +10,7 @@ import { safeFetch, PRIVATE_FETCH_ALLOWED } from "../net.mjs";
 import { createHuolongRuntime } from "./huolong.mjs";
 import { createHuangjuRuntime } from "./huangju.mjs";
 import { createLinkedMedia } from "./linked-media.mjs";
+import { SourceHub } from "./hub.mjs";
 import { createSourceHealth } from "../source-health.mjs";
 
 const BUILTIN_ID = "hongguo";
@@ -127,7 +128,7 @@ function replaceFileWithFallback(tempFile, targetFile, targetExists) {
 // 源管理：内置源 + data 目录中的用户源 + 更新状态。
 // 内置更新副本与导入源分目录保存；导入不能冒用内置源标识。
 export class SourceManager {
-  constructor({ builtinDir, dataDir, db, disabledSources = process.env.DISABLED_SOURCES || "" }) {
+  constructor({ builtinDir, dataDir, db, hub, disabledSources = process.env.DISABLED_SOURCES || "" }) {
     this.disabledIds = new Set([...archivedSources, ...disabledSources.split(",").map(id => id.trim()).filter(Boolean)]);
     this.disabledIds.delete(BUILTIN_ID); // 保留默认来源，保证已停用的历史选择有可用入口。
     this.builtinDir = builtinDir;
@@ -144,6 +145,7 @@ export class SourceManager {
     this.updateBatches = new Map();
     this.autoUpdateTimers = [];
     fs.mkdirSync(this.userDir, { recursive: true });
+    if (hub) this.hub = new SourceHub(this,hub);
     this.scan();
     const threshold = Number(process.env.PLAYBACK_ALERT_THRESHOLD);
     this.health = createSourceHealth({db, threshold:Number.isFinite(threshold) && threshold>=1 ? Math.floor(threshold) : 3});
@@ -305,7 +307,19 @@ export class SourceManager {
         // 内置源优先：同 id 的用户文件会被忽略（install 也不允许覆盖内置），
         // 否则 registry 会保留 type="builtin" 却指向用户文件，形成永远走不到的死分支。
         if (registry.has(meta.id)) continue;
-        if (builtin) this.applyBuiltinCopy(entry, code);
+        if (builtin) {
+          this.applyBuiltinCopy(entry, code);
+          if (this.hub) {
+            delete entry.approvedUrl;
+            entry.updateUrl = "";
+            if (entry.builtinHash) {
+              entry.legacy = {file:entry.file,version:entry.version,builtinHash:entry.builtinHash};
+              entry.file = file;
+              entry.version = meta.version;
+              delete entry.builtinHash;
+            }
+          }
+        }
         registry.set(meta.id, entry);
       }
     };
@@ -327,6 +341,7 @@ export class SourceManager {
     readDirectory(this.userDir, false);
     // 同时排除镜像自带源、本地索引和同名的用户脚本。原文件与用户数据保留。
     for (const id of this.disabledIds) registry.delete(id);
+    this.hub?.attach(registry);
 
     for (const id of Array.from(this.runtimes.keys())) {
       if (!registry.has(id)) this.disposeRuntime(id);
@@ -337,6 +352,13 @@ export class SourceManager {
     this.activeId = registry.has(storedActive) ? storedActive : BUILTIN_ID;
   }
 
+  reloadHub(id) {
+    this.disposeRuntime(id);
+    this.scan();
+    if (this.checkRoutes && this.get(id)?.builtin && (id==="huolong" || Object.hasOwn(officialSites,id)))
+      this.runtime(id)?.startChecks?.();
+  }
+
   get(id) {
     return this.registry.get(id || this.activeId) || null;
   }
@@ -344,11 +366,11 @@ export class SourceManager {
   runtime(id) {
     const entry = this.get(id);
     if (entry?.type === "native" && entry.id === "huolong") {
-      if (!this.runtimes.has(entry.id)) this.runtimes.set(entry.id,createHuolongRuntime(this.dataDir,{sourceHealth:this.health}));
+      if (!this.runtimes.has(entry.id)) this.runtimes.set(entry.id,createHuolongRuntime(this.dataDir,{sourceHealth:this.health,rules:entry.rules}));
       return this.runtimes.get(entry.id);
     }
     if (entry?.type === "native" && entry.id === "huangju") {
-      if (!this.runtimes.has(entry.id)) this.runtimes.set(entry.id, createHuangjuRuntime());
+      if (!this.runtimes.has(entry.id)) this.runtimes.set(entry.id, createHuangjuRuntime(undefined,{rules:entry.rules}));
       return this.runtimes.get(entry.id);
     }
     if (entry?.type === "local" && entry.id === "huangdou") {
@@ -362,10 +384,11 @@ export class SourceManager {
     let runtime = this.runtimes.get(key);
     if (!runtime || runtime.file !== entry.file) {
       if (runtime) this.disposeRuntime(key);
-      const code = fs.readFileSync(entry.file, "utf8");
+      const code = entry.script ?? fs.readFileSync(entry.file, "utf8");
       if (entry.builtinHash && sha256(code) !== entry.builtinHash) throw fail("SOURCE_LOAD", "内置源更新副本校验失败");
       const Runtime = Object.hasOwn(officialSites, key) && entry.builtin && !entry.builtinHash ? OfficialRouteRuntime : SourceRuntime;
-      runtime = new Runtime({ code, meta: entry, file: entry.file, sourceHealth: this.health, dataDir: this.dataDir });
+      runtime = new Runtime({ code, meta: entry, file: entry.file, sourceHealth: this.health, dataDir: this.dataDir, rules:entry.rules });
+      if (entry.hub) runtime.publicOnly = true;
       if (this.checkRoutes) runtime.startChecks?.();
       this.runtimes.set(key, runtime);
     }
@@ -388,6 +411,7 @@ export class SourceManager {
   }
 
   close() {
+    if (this.hub) this.hub.closed = true;
     this.stopAutoUpdate();
     for (const id of Array.from(this.runtimes.keys())) this.disposeRuntime(id);
     this.health?.close();
@@ -422,7 +446,8 @@ export class SourceManager {
     const anchor = sources.findIndex(s=>s.id==="xifan");
     const firstAdult = sources.findIndex(adult);
     sources.splice(anchor>=0 ? anchor+1 : firstAdult<0 ? sources.length : firstAdult,0,...following);
-    return { active: this.activeId, sources, schedulerEnabled: this.autoUpdateTimers?.length > 0 };
+    return { active: this.activeId, sources, schedulerEnabled: this.autoUpdateTimers?.length > 0,
+      ...(health && this.hub && {hub:this.hub.view()}) };
   }
 
   async fetchSource(url, { etag = "", pinned = false } = {}) {
@@ -705,6 +730,7 @@ export class SourceManager {
     const { meta, problems } = validateMeta(source);
     if (problems.length) throw fail("INVALID_SOURCE", problems.join("；"));
     if (this.disabledIds.has(meta.id)) throw fail("PROTECTED", "当前部署已停用该来源");
+    if (this.hub?.owns(meta.id)) throw fail("PROTECTED","签名来源不能通过导入覆盖");
     const existing = this.get(meta.id);
     if (existing && existing.builtin) throw fail("PROTECTED", "内置源不能覆盖，请换一个 id");
     // 读取旧源码用于备份；读失败（非 ENOENT）时拒绝安装，绝不在无法备份时覆盖旧源。
@@ -870,8 +896,9 @@ export class SourceManager {
     return batch;
   }
 
-  startAutoUpdate({ intervalMs = 6 * 60 * 60 * 1000, initialDelayMs = 15000 } = {}) {
+  startAutoUpdate({ intervalMs = 24 * 60 * 60 * 1000, initialDelayMs = 15000 } = {}) {
     if (this.autoUpdateTimers.length) return;
+    this.hub?.start(initialDelayMs);
     const run = () => {
       this.checkAllUpdates().catch((error) => {
         console.error(JSON.stringify({ event: "source_auto_update_failed", message: String((error && error.message) || error) }));
@@ -885,6 +912,7 @@ export class SourceManager {
   }
 
   stopAutoUpdate() {
+    this.hub?.stop();
     for (const timer of this.autoUpdateTimers) {
       clearTimeout(timer);
       clearInterval(timer);

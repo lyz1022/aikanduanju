@@ -1,14 +1,12 @@
 // 火龙在腾讯视频的漫剧频道。此层只产出候选，不能用 is_free 替代逐集媒体核验。
 // 公开接口线索 https://github.com/DVSoai/abc/blob/c4a72965202f65e9ca906c192a5c579f2cbe872c/src/Features/Catalog/HuolongCatalog.cs
 import { randomUUID } from "node:crypto";
-import { safeFetch, PRIVATE_FETCH_ALLOWED } from "../net.mjs";
+import { safeFetch } from "../net.mjs";
 import { fail } from "../errors.mjs";
 import { readResponseLimited } from "./runtime.mjs";
 
-const API = "https://pbaccess.video.qq.com/trpc.";
-const CATALOG = API + "multi_vector_layout.mvl_controller.MVLPageHTTPService/getMVLPage?vversion_platform=2&video_appid=3000010";
-const DETAIL = API + "universal_backend_service.union_extra_data.UnionExtraData/FillUnionInfo?video_appid=3000010&vversion_platform=2&vversion_name=8.2.95";
-const SEARCH = API + "videosearch.mobile_search.MultiTerminalSearch/MbSearch?vversion_platform=2";
+import { normalizePlatformRules, readPlatformField } from "./platform-rules.mjs";
+
 const cid = id => typeof id === "string" && /^[a-zA-Z0-9]{15}$/.test(id);
 const vid = id => typeof id === "string" && /^[a-zA-Z0-9]{11}$/.test(id);
 const clean = text => typeof text === "string" ? text.replace(/<[^>]*>/g,"").trim() : "";
@@ -55,12 +53,17 @@ function searchIds(data) {
   return [...result];
 }
 
-export function createHuolongCatalog(request = safeFetch) {
+export function createHuolongCatalog(request = safeFetch, {rules, signal} = {}) {
+  const {api, paths, fields, timeoutMs, clientVersion, searchVersion} = normalizePlatformRules("huolong", rules);
+  const CATALOG = api + paths.catalog + "?vversion_platform=2&video_appid=3000010";
+  const DETAIL = api + paths.detail + "?video_appid=3000010&vversion_platform=2&vversion_name=" + clientVersion;
+  const SEARCH = api + paths.search + "?vversion_platform=2";
   const classes = filters.map(([type_id,type_name,,group])=>({type_id,type_name,...(group?{group}:{})}));
   const cursors = new Map(), known = new Map();
   async function post(url,args) {
+    signal?.throwIfAborted();
     const res=await request(url,{
-      method:"POST", redirect:"manual", allowPrivate:PRIVATE_FETCH_ALLOWED, timeoutMs:9000,
+      method:"POST", redirect:"manual", allowPrivate:false, strictGlobal:true, timeoutMs, signal,
       headers:{"Content-Type":"application/json; charset=utf-8",Origin:"https://v.qq.com",Referer:"https://v.qq.com/"},
       body:JSON.stringify(args)
     });
@@ -68,7 +71,7 @@ export function createHuolongCatalog(request = safeFetch) {
       res.discard?.();
       throw fail("UPSTREAM","腾讯火龙目录 HTTP "+res.status);
     }
-    const raw=await readResponseLimited(res,{maxBytes:4*1024*1024});
+    const raw=await readResponseLimited(res,{maxBytes:4*1024*1024,timeoutMs,signal});
     let doc;
     try { doc=JSON.parse(raw.toString("utf8")); }
     catch { throw fail("UPSTREAM","腾讯火龙目录格式异常"); }
@@ -80,7 +83,7 @@ export function createHuolongCatalog(request = safeFetch) {
     const items=[];
     for (let i=0;i<ids.length;i+=12) {
       const batch=ids.slice(i,i+12);
-      const {cover_infos:rows}=await post(DETAIL,{cids:batch,appid:"10001"});
+      const rows=readPlatformField(await post(DETAIL,{cids:batch,appid:"10001"}),fields.details);
       if (!rows || typeof rows!=="object") throw fail("UPSTREAM","腾讯火龙详情格式异常");
       for (const id of batch) {
         const item=candidate(id,rows[id]);
@@ -111,11 +114,11 @@ export function createHuolongCatalog(request = safeFetch) {
       if (n>1 && !context) return {items:[],hasMore:false};
       const data=await post(CATALOG,{page_params:{page_id:"channel_list",page_type:"operation",
         channel_id:"120178",filter_params:opt[2]},...(context?{page_context:context}:{})});
-      const groups=data.modules?.normal?.cards;
+      const groups=readPlatformField(data,fields.groups);
       if (!Array.isArray(groups)) throw fail("UPSTREAM","腾讯火龙频道格式异常");
       const ids=new Set();
       for (const group of groups) {
-        for (const p of arr(group.children_list?.poster_card?.cards)) {
+        for (const p of arr(readPlatformField(group,fields.cards))) {
           const id=p?.params?.cid;
           if (cid(id)) ids.add(id);
         }
@@ -136,7 +139,7 @@ export function createHuolongCatalog(request = safeFetch) {
     if (!query || query.length>80 || !Number.isSafeInteger(page) || page<1 || page>10)
       return {items:[],hasMore:false};
     const data=await post(SEARCH,{query,pagenum:page-1,pagesize:30,pageIndex:0,queryFrom:page===1?0:3,
-      filterValue:"",version:"26022601",clientType:2,uuid:randomUUID().replaceAll("-",""),retry:0,
+      filterValue:"",version:searchVersion,clientType:2,uuid:randomUUID().replaceAll("-",""),retry:0,
       featureList:["DEFAULT_FEFEATURE","PC_SHORT_VIDEOS_WATERFALL","PC_WANT_EPISODE_V2","PC_WANT_EPISODE","RECOMMEND_AI_QUERY"]});
     const ids=searchIds(data), match=t=>t.toLowerCase().includes(query.toLowerCase());
     // 综合搜索常漏掉最新上架的剧，也会返回与关键词无关的普通长视频。

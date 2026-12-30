@@ -22,7 +22,7 @@ export function isMature(item, sources) {
     [r.name,r.title,r.sourceName,r.type_name,r.seriesName,r.library?.seriesName,r.rating,r.remarks,r.desc,r.badge,
      r.tname,r.content,r.statusTags,r.classificationTags,r.category_list,r.vod_name,r.vod_class,r.vod_tag,r.vod_tags,r.vod_remarks,r.vod_content,r.description,r.tags,r.tag,r.bang].some(tagMark));
   return !!(markedRow(item) || markedRow(item?.video_data) || [item?.source,item?.archiveSource,item?.sourceId].some(id=>
-    id && (mature.has(String(id).trim().toLowerCase()) || markedRow(sources?.get?.(id)))));
+    id && (mature.has(String(id).trim().toLowerCase()) || sources?.hub?.latest?.(id)?.adult || markedRow(sources?.get?.(id)))));
 }
 export function summary(i) {
   if (!i || typeof i.source!=="string" || !/^[\w.-]{1,70}$/.test(i.source) || !text(i.id,180)) return null;

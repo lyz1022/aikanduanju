@@ -86,6 +86,8 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
       return {...info,title:item.title,season:item.library?.season,episode:ep?.displayNumber??ep?.number};
     }
     const entry=sources?.get?.(e.source);
+    if(e.kind==='hub')return {allowed:true,adult:e.adult||isMature({source:e.source},sources),
+      valid:true,title:entry?.name||e.name,target:{kind:'sources'}};
     if(e.kind==='source'){
       const adult=isMature({source:e.source},sources);
       if(e.owner){

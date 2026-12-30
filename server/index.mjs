@@ -7,7 +7,7 @@ import {createPlaySessions} from './play-sessions.mjs';
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { provider } from "./provider.mjs";
+import { provider, setHongguoRules } from "./provider.mjs";
 import { SourceManager } from "./sources/manager.mjs";
 import { createPosterCache } from "./poster-cache.mjs";
 import { createCatalog } from "./catalog.mjs";
@@ -55,7 +55,7 @@ const mediaSecret = randomBytes(32).toString('hex');
 const MAX_STREAMS = Number(process.env.MAX_STREAMS || 6);
 const SOURCE_AUTO_UPDATE = process.env.SOURCE_AUTO_UPDATE !== "0";
 const updateIntervalHours = Number(process.env.SOURCE_UPDATE_INTERVAL_HOURS);
-const SOURCE_UPDATE_INTERVAL_HOURS = Number.isFinite(updateIntervalHours) && updateIntervalHours > 0 ? updateIntervalHours : 6;
+const SOURCE_UPDATE_INTERVAL_HOURS = Number.isFinite(updateIntervalHours) && updateIntervalHours > 0 ? updateIntervalHours : 24;
 const updateStartDelaySeconds = Number(process.env.SOURCE_UPDATE_START_DELAY_SECONDS);
 const SOURCE_UPDATE_START_DELAY_SECONDS = Number.isFinite(updateStartDelaySeconds) && updateStartDelaySeconds >= 0 ? updateStartDelaySeconds : 15;
 
@@ -75,7 +75,9 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 const releaseLock=acquireLibraryLock(DATA_DIR);
 process.on('exit',releaseLock);
 const db = openDb(DATA_DIR);
-const sources = new SourceManager({ builtinDir: BUILTIN_DIR, dataDir: DATA_DIR, db });
+const factory = JSON.parse(fs.readFileSync(new URL("./sources/hub-factory.json",import.meta.url),"utf8"));
+const sources = new SourceManager({ builtinDir: BUILTIN_DIR, dataDir: DATA_DIR, db, hub:{version:pkg.version,factory} });
+setHongguoRules(sources.get("hongguo").rules);
 const posterCache = createPosterCache({ dir: path.join(DATA_DIR, "online-posters") });
 let television;
 const catalog = createCatalog({ provider, sources,observeDirectory:(s,id)=>television?.observeDirectory(s,id) });
@@ -153,8 +155,9 @@ const playSessions=createPlaySessions(db);
 television=createTelevision({db,users,family,sources,catalog,downloads,knownMature,offline,playSessions,playMetrics,
   updates:process.env.TV_UPDATES!=='0'});
 const transcodeSettings = createTranscodeSettings({ db });
+const playing = db.prepare("SELECT 1 FROM play_devices WHERE active=1 AND last>? LIMIT 1");
 const maintenance=backups&&createMaintenance({dataDir:DATA_DIR,version,
-  idle:()=>!closing&&!releaseReview.held&&!backups.busy()&&!subscriptions.busy()&&!seasons.busy()&&
+  idle:()=>!sources.hub.busy&&!closing&&!releaseReview.held&&!backups.busy()&&!subscriptions.busy()&&!seasons.busy()&&
     !offline.busy()&&downloads.maintenanceIdle()&&!server.activeStreams?.(),
   restart:()=>shutdown('maintenance')});
 const server = createServer({ followLog, transcodeSettings, maintenance,
@@ -179,6 +182,18 @@ const server = createServer({ followLog, transcodeSettings, maintenance,
   seasons,
   subscriptions, offline, posterCache,
 });
+
+// 更新检查只读签名清单。激活前后均须复核当前会话、转码、存储和任务队列。
+sources.hub.writable=()=>!closing&&!releaseReview.held&&!maintenance?.closing&&!backups?.busy()&&!downloads.migrationStatus().frozen;
+sources.hub.idle=()=>sources.hub.writable()&&!subscriptions.busy()&&!seasons.busy()&&!offline.busy()&&
+  downloads.maintenanceIdle()&&!server.activeStreams?.()&&!playing.get(Date.now()-60000)&&
+  ![...sources.runtimes.values()].some(rt=>rt.pendingCalls?.size);
+sources.hub.changed=(id,rules)=>{
+  if(id==="hongguo")setHongguoRules(rules);
+  catalog.clearCache(id);
+};
+sources.hub.notify=event=>noticeCenter.inbox.record({...event,kind:"hub",origin:"source-hub",
+  sequence:event.at,change:event.version,version:event.reason+"-"+event.version+"-"+event.at});
 
 server.on("error", (error) => {
   const hint = error.code === "EADDRINUSE" ? "（端口被占用，换个 PORT 或先停掉占用进程）" : "";
@@ -221,6 +236,7 @@ function beginJobs(){
       initialDelayMs: SOURCE_UPDATE_START_DELAY_SECONDS * 1000,
     });
   }
+  sources.hub.resumeManual();
   // 首轮探针等预热跑完再开始，避免和推荐池抓取抢上游配额。
   // JS 源下载需要回连本站的媒体代理，等端口开始监听再派发。
   sources.startRouteChecks();

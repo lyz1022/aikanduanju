@@ -1,9 +1,9 @@
 'use strict';
 // 接收范围由服务端核实。当前视图只持有本次返回的可见消息，访客仅在本机保存事件编号与偏好。
-window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,closeMenus,icon}){
+window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=>false,go,toast,closeMenus,icon}){
   const $=id=>document.getElementById(id);
   const kinds={premiere:'新剧预约',reservation:'新季预约',date:'日期变化',released:'正式上线',download:'下载完成',filled:'缺集补回',
-    attention:'待处理',source:'来源状态',storage:'空间与备份',files:'文件变更'};
+    attention:'待处理',source:'来源状态',hub:'数据源更新',storage:'空间与备份',files:'文件变更'};
   const dialog=$('inboxDialog'),body=dialog.querySelector('.inbox-body'),feed=$('inboxFeed'),list=$('inboxList');
   const query=$('inboxQuery'),kind=$('inboxKind'),unread=$('inboxUnread'),all=$('inboxAll'),readAll=$('inboxReadAll');
   const important=$('inboxImportant'),tabs=[all,unread,important];
@@ -18,14 +18,23 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
     if(text)el.textContent=text;
     return el;
   }
-  for(const [key,name] of Object.entries(kinds)){
-    kind.add(new Option(name,key));
-    const label=node('label','inbox-check'),box=node('input');
-    box.type='checkbox';box.value=key;
-    label.append(box,name);
-    $('inboxKinds').append(label);
+  const boxes=[];
+  const canManage=()=>!!scope && scope!=='guest' && admin();
+  function setupKinds(){
+    kind.options.length=1;
+    $('inboxKinds').replaceChildren();
+    boxes.length=0;
+    for(const [key,name] of Object.entries(kinds)){
+      // 订阅成员也可能收到来源状态。版本更新仅发给有管理权限的账号。
+      if(key==='hub'&&!canManage())continue;
+      kind.add(new Option(name,key));
+      const label=node('label','inbox-check'),box=node('input');
+      box.type='checkbox';box.value=key;
+      label.append(box,name);
+      $('inboxKinds').append(label);
+      boxes.push(box);
+    }
   }
-  const boxes=Array.from($('inboxKinds').querySelectorAll('input'));
   function badge(level){
     for(const el of document.querySelectorAll('[data-inbox-dot]')){
       el.classList.toggle('hidden',!level);
@@ -67,6 +76,7 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
     dismiss();
     scope=viewer();showAdult=adult();
     revoke();
+    setupKinds();
     return refresh();
   }
   function unavailable(){
@@ -218,6 +228,7 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,go,toast,
       const result=await getJson('/api/inbox',{adult:showAdult?'1':'0'},{cache:'no-store',timeoutMs:8000});
       if(!current(token))return;
       if(result.scope!==scope||!Array.isArray(result.items)||!result.prefs)return unavailable();
+      if(!canManage())result.items=result.items.filter(m=>m.kind!=='hub');
       const next=scope==='guest'?applyGuest(result):result;
       for(const el of triggers)el.classList.remove('hidden');
       if(dialog.open){

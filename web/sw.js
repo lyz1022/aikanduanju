@@ -19,6 +19,7 @@ const PRECACHE = [
   '/v2-design.css', '/v2-offline.css', '/v2-detail.css', '/v2-manage.css',
   '/recommend-ui.js', '/recommend-ui.css',
   '/transcode-settings.js', '/transcode-settings.css',
+  '/source-hub.js', '/source-hub.css',
   '/vendor/hls.light.min.js', '/manifest.webmanifest',
   '/icons/ui.svg', '/icons/mark.svg', '/icons/icon-192.png', '/icons/icon-512.png',
 ];

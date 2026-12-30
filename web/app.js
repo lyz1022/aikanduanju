@@ -280,6 +280,15 @@
     if (path === '/api/sources') (body.sources || []).forEach(rememberSource);
     if (path === '/api/sources/import') rememberSource(body.source);
     const adult=confirmedAdultDisplay();
+    // 管理目录还含未安装或已停用的来源，不能只按可用平台列表判断分级。
+    if ((path === '/api/sources' || path === '/api/sources/hub') && body.hub?.enabled) {
+      if (globalThis.aikanFamily?.can('admin') === false) delete body.hub;
+      else {
+        const sources = body.hub.sources || [];
+        sources.forEach(rememberSource);
+        body.hub.sources = sources.filter(s => !archivedSource(s.id) && (adult || !matureSource(s.id)));
+      }
+    }
     // 不过滤原始历史同步响应。展示层单独取可见历史，避免隐藏记录在合并时被覆盖。
     const list = (key, target=body) => {
       if (Array.isArray(target?.[key])) target[key] = target[key].filter(item=>!fromArchive(item) && (adult || !isAdult(item)));
@@ -289,6 +298,7 @@
         body.sources = (body.sources || []).filter(s => hasPlatform(s.id) && (adult || !matureSource(s.id)));
         if (!body.sources.some(s=>s.id===body.active)) body.active = body.sources[0]?.id || '';
         break;
+      case '/api/sources/hub':
       case '/api/sources/check-updates':
         if (Array.isArray(body.results)) body.results=body.results.filter(s => !archivedSource(s.id) && (adult || !matureSource(s.id)));
         break;
@@ -5219,8 +5229,8 @@
     };
   })();
 
-  // 更新只提交来源 ID，客户端没有上传、覆盖或恢复整站的入口。
-  var sourcePage = { origin: null, busy: false, seq: 0, results: new Map(), scheduler: false };
+  // 受管理的来源使用独立目录。手动导入的来源沿用原有更新接口。
+  var sourcePage = { origin: null, busy: false, seq: 0, results: new Map(), scheduler: false, hub: null, panel: null };
 
   function sourceResult(r) {
     if (!r) return '';
@@ -5267,6 +5277,22 @@
   }
 
   function renderUpdateList(sources) {
+    if (sourcePage.hub) {
+      if (!sourcePage.panel) {
+        if (!globalThis.createSourceHub) {
+          $('updateAllSources').disabled = true;
+          $('srcList').textContent = '数据源管理组件未加载，请刷新页面。';
+          return;
+        }
+        sourcePage.panel = globalThis.createSourceHub({
+          $, state, page: sourcePage, postJson, adult: confirmedAdultDisplay, status: sourceStatus,
+          refresh: readUpdateList, sourceRow, tag, makeIcon, renderSourceHealth, checkSourceHealth, toggleLog,
+          use: id => setActiveSource(id).then(refreshManage).catch(e => sourceStatus(e.message,true))
+        });
+      }
+      return sourcePage.panel.render();
+    }
+    sourcePage.panel?.reset();
     var list=$('srcList'),count=0,scroll=list.scrollTop;
     var current=document.activeElement;
     var focused=current?.closest?.('.src-update')?current.getAttribute('aria-label'):null;
@@ -5294,7 +5320,12 @@
     return api('/api/sources',{health:1}).then(function (r) {
       if (seq !== sourcePage.seq) return;
       sourcePage.scheduler = r.schedulerEnabled !== false;
+      sourcePage.hub = r.hub?.enabled ? r.hub : null;
       state.sources = r.sources || [];
+      if (sourcePage.hub && state.source !== '__all' && !state.sources.some(s=>s.id===state.source)) {
+        state.source = r.active || state.sources[0]?.id || '';
+        if (sourcePage.origin?.mode === 'home') sourcePage.origin.refreshTaste = true;
+      }
       renderSourceOptions();
       renderUpdateList(state.sources);
     }).catch(function (e) {
@@ -5306,6 +5337,7 @@
   }
 
   function runSourceUpdate(source, enabled) {
+    if (sourcePage.hub && (!source || sourcePage.hub.sources.some(s=>s.id===source.id))) return;
     if (globalThis.aikanFamily?.can('admin')===false || sourcePage.busy || !(state.managementEnabled || state.tokenRequired) || (source && !source.updateable)) return;
     var toggle = typeof enabled === 'boolean';
     if (toggle && (!source || !sourcePage.scheduler)) return;
@@ -10315,6 +10347,7 @@
     if(!sourcePage.busy)sourcePage.seq++;
     if($('manageModal').classList.contains('hidden'))return;
     $('manageModal').classList.add('hidden');
+    sourcePage.panel?.reset();
     manageReturn?.focus({preventScroll:true});
   }
   function tag(text, cls) {
@@ -10468,7 +10501,7 @@
 
   function toggleLog(row, id, btn) {
     var pre = row.querySelector('.srclog');
-    if (pre) { pre.remove(); btn.textContent = '日志'; return; }
+    if (pre) { pre.remove(); btn.textContent = btn.dataset.logLabel || '日志'; return; }
     btn.textContent = '收起';
     pre = document.createElement('pre'); pre.className = 'srclog'; pre.textContent = '加载日志…';
     row.appendChild(pre);
@@ -11272,6 +11305,7 @@
     }
     if(window.createInbox && $('inboxDialog')){
       inbox=window.createInbox({getJson:api,postJson,viewer:()=>pageReloading?'':tasteOwner(),adult:confirmedAdultDisplay,
+        admin:()=>globalThis.aikanFamily?.can('admin')===true,
         closeMenus:()=>{closeMenus();closeMobileMenu();},toast,icon:makeIcon,go:target=>{
           if(target.kind==='local'&&globalThis.aikanFamily?.can('offline')!==false)return openOffline(target);
           if(target.kind==='tasks'&&globalThis.aikanFamily?.can('taskView')!==false)return openDownloads(target.taskId);

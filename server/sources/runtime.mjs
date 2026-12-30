@@ -573,7 +573,8 @@ export class SourceRuntime {
         if (record.abortReason) throw record.abortReason;
         releaseGlobal = await GLOBAL_FETCH_SEMAPHORE.acquire(record.controller.signal);
         if (record.abortReason) throw record.abortReason;
-        const timeoutMs = Number(payload.timeoutMs) > 0 ? Number(payload.timeoutMs) : 12000;
+        const requested = Number(payload.timeoutMs) > 0 ? Number(payload.timeoutMs) : 12000;
+        const timeoutMs = this.meta?.hub ? Math.min(requested,this.meta.rules.timeoutMs) : requested;
         const response = await safeFetch(String(payload.url || ""), {
           method: String(payload.method || "GET").toUpperCase(),
           headers: payload.headers || {},
@@ -582,6 +583,7 @@ export class SourceRuntime {
           timeoutMs,
           signal: record.controller.signal,
           allowPrivate: this.publicOnly ? false : PRIVATE_FETCH_ALLOWED,
+          strictGlobal: this.meta?.hub === true,
           message: "源脚本不允许访问内网地址（如确需内网，设置 ALLOW_PRIVATE_FETCH=1）",
         });
         if (record.abortReason) {

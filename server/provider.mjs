@@ -16,6 +16,8 @@ import { createCardMetaStore, mergeCardMetadata, normalizeCoverUrl } from "./car
 import { createOfficial, dataDir } from "./official.mjs";
 import { createDeviceStore } from "./device.mjs";
 import { withTimeout } from "./util.mjs";
+import { normalizePlatformRules, platformDefaults } from "./sources/platform-rules.mjs";
+import { hongguoPages, hongguoTransport, probeHongguoPages } from "./sources/hongguo-rules.mjs";
 import {
   acquire,
   breakerSeconds,
@@ -381,6 +383,10 @@ const VENDOR_EXPORTS = [
 ];
 
 export function loadVendor() {
+  return createVendor();
+}
+
+function createVendor(publicTransport) {
   const source = fs.readFileSync(VENDOR_FILE, "utf8");
   // 上游在生成 list 时只取了每格第一条 video_data，随后丢失独立预约卡和预告关联剧号。
   // 只给首屏已有结果附加解析字段，不改变请求、游标、正式卡片及上游源文件。
@@ -403,7 +409,7 @@ export function loadVendor() {
     setResult: (value) => value,
     // proxy:false 是关键：宿主机配了 HTTP(S)_PROXY 时 axios 默认会走代理，
     // 上游是字节系 CDN，经代理只会拿到 403 / 空正文，表现成「播放源不可用」。
-    axios: axios.create({
+    axios: publicTransport ?? axios.create({
       timeout: 30000,
       maxContentLength: 16 * 1024 * 1024,
       maxBodyLength: 1024 * 1024,
@@ -656,13 +662,32 @@ async function appSeriesDirectory(rawId, fresh = false) {
   return ids;
 }
 
-const SITE = "https://hongguoduanju.com";
-const premiereIndex = createPremiereIndex(page => api.routerData(
-  SITE + "/rank/subscribe-drama" + (page === 1 ? "" : "?page=" + page)
-), {
-  searchHints: async keyword=>(await appSearch(keyword,1)).premiereHints || [],
-  readDirectory: id=>appSeriesDirectory(id,true),
-});
+const builtInPages = hongguoPages(platformDefaults("hongguo"), api);
+let publicPages = builtInPages;
+function buildPremiereIndex(pages) {
+  return createPremiereIndex(pages.premiere, {
+    searchHints: async keyword=>(await appSearch(keyword,1)).premiereHints || [],
+    readDirectory: id=>appSeriesDirectory(id,true),
+  });
+}
+let premiereIndex = buildPremiereIndex(publicPages);
+
+// 切换公开目录快照，不修改 vendor 内的 App 设备或播放通道。旧请求仍持有自己的解析器。
+export function setHongguoRules(raw) {
+  const rules = normalizePlatformRules("hongguo", raw);
+  const builtin = JSON.stringify(rules) === JSON.stringify(platformDefaults("hongguo"));
+  const pages = builtin ? builtInPages : hongguoPages(rules, createVendor(hongguoTransport(rules)));
+  publicPages = pages;
+  premiereIndex = buildPremiereIndex(pages);
+  provider.clearCache();
+}
+
+export async function probeHongguoRules(raw, options = {}) {
+  const rules = normalizePlatformRules("hongguo", raw);
+  const client = createVendor(hongguoTransport(rules, options));
+  return probeHongguoPages(hongguoPages(rules,client), client, rules, options.signal);
+}
+
 // 只用同一条片单内的官方字段，不能用上传时间、更新时间或本机首次看到的时间代替。
 function listingCard(raw) {
   const row=api.itemToCard(raw),series=raw?.video_data??raw;
@@ -791,17 +816,14 @@ async function paceEdition(signal) {
 export const provider = {
   async publication(id){
     if(!/^[1-9]\d{0,19}$/.test(id))throw fail("BAD_INPUT","无效剧号");
-    const page=await api.routerData(SITE+"/detail?series_id="+id);
-    return publicationFields(page?.loaderData?.detail_page,id);
+    return publicationFields(await publicPages.detail(id),id);
   },
   async home(page = 1) {
-    const data = await api.categoryPage("tab=1&sort_type=1", page);
-    const pageData =
-      data?.loaderData?.category_page || data?.loaderData?.["category_$"];
-    if (!Array.isArray(pageData?.recommendList))
+    const pageData = await publicPages.category("tab=1&sort_type=1", page);
+    if (!Array.isArray(pageData.rows))
       throw new Error("首页数据结构已变化");
     return {
-      items: cards(pageData.recommendList.map(listingCard)),
+      items: cards(pageData.rows.map(listingCard)),
       page,
       // 官网 loaderData 自带真实分页（实测 page=5 时 totalPages=34），交给 catalog 判定 hasMore
       pageCount: Number(pageData?.pagination?.totalPages) || 0,
@@ -832,10 +854,8 @@ export const provider = {
         if (value === undefined || value === null || value === "") continue;
         query.set(key, String(value));
       }
-      const data = await api.categoryPage(query.toString(), page);
-      const pageData =
-        data?.loaderData?.category_page || data?.loaderData?.["category_$"];
-      const rows = pageData?.recommendList || pageData?.categoryData?.recommendList;
+      const pageData = await publicPages.category(query.toString(), page);
+      const rows = pageData.rows || pageData.nestedRows;
       if (!Array.isArray(rows)) throw new Error("分类数据结构已变化");
       const pagination = pageData?.pagination || {};
       const totalPages = Number(pagination.totalPages) || 0;
@@ -856,7 +876,7 @@ export const provider = {
   async search(keyword, page = 1) {
     let webError = null;
     try {
-      const result = await api.websiteSearch(keyword, page);
+      const result = await publicPages.websiteSearch(keyword, page);
       // 200 + searchList 是权威结果：非空就直接返回，不让别的通道给出不一致答案。
       // 但「官网索引为空」只代表官网没收录——App 目录比官网大，
       // 所以空结果再问一次 App 通道（这正是签名通道存在的价值）。
@@ -880,14 +900,9 @@ export const provider = {
       /* App 签名接口被风控时继续走 SSR 兜底 */
     }
     try {
-      const data = await api.routerData(
-        `${SITE}/search/${encodeURIComponent(keyword)}?page=${page}`
-      );
-      const pageData =
-        data?.loaderData?.["search_(keyword)/page"] ||
-        data?.loaderData?.search_page;
-      if (Array.isArray(pageData?.searchList))
-        return { items: cards(pageData.searchList.map(api.itemToCard)), page, channel: "ssr" };
+      const rows = await publicPages.search(keyword,page);
+      if (Array.isArray(rows))
+        return { items: cards(rows.map(api.itemToCard)), page, channel: "ssr" };
     } catch {
       /* 搜索页已 CSR 化，SSR 兜底通常不可用 */
     }
@@ -909,7 +924,7 @@ export const provider = {
   },
   // 官方季表（多季选择）：失败由调用方按「无季信息」处理，不影响详情主流程。
   seriesSeasons,
-  premiereListings: premiereIndex.list,
+  premiereListings: (...args)=>premiereIndex.list(...args),
 
   // 迁移只查两份独立鲜活的官方metadata。不得复用常规详情、缓存或轮换设备身份。
   // 总预算也传给vendor，超时后分页不能继续发出新请求。
@@ -949,18 +964,18 @@ export const provider = {
     // 与 App 浏览态目录并行抓取；任一失败都不影响另一条通道出结果。
     const [directoryResult, seriesResult] = await Promise.allSettled([
       appSeriesDirectory(sid, freshSeason),
-      api.routerData(`${SITE}/detail?series_id=${sid}`),
+      publicPages.detail(sid),
     ]);
     const directory = directoryResult.status === "fulfilled" ? directoryResult.value : null;
     const directoryError = directoryResult.status === "rejected" ? directoryResult.reason : null;
     const series =
       (seriesResult.status === "fulfilled" &&
-        seriesResult.value?.loaderData?.detail_page?.seriesDetail) ||
+        seriesResult.value?.seriesDetail) ||
       null;
     const actual = series?.video_data || series;
-    if (premiereLookup && actual && actual.series_id!==sid)
-      throw fail("BAD_INPUT","来源返回的剧号不匹配");
-    const publication=publicationFields(seriesResult.value?.loaderData?.detail_page,sid);
+    if (seriesResult.status === "rejected" && seriesResult.reason?.code === "BAD_INPUT")
+      throw seriesResult.reason;
+    const publication=publicationFields(seriesResult.value,sid);
     const websiteCard = series ? { ...card(api.itemToCard(series)), id: sid,
       ...(publication?.score && {score:publication.score}),
       ...(publication?.year && {year:publication.year}),
@@ -1323,6 +1338,7 @@ export const provider = {
     cleared.series = seriesCache.size;
     seriesCache.clear();
     premiereIndex.clear();
+    publicPages.clear();
     cleared.official = typeof official.clearCache === "function" ? official.clearCache() : 0;
     cleared.recommend = recommendPool ? recommendPool.length : 0;
     recommendPool = null;

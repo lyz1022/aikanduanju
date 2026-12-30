@@ -4,11 +4,12 @@
 
 <a name="项目用途"></a>在「全部源」跨平台搜剧，**所有平台都能无广告在线观看，无需先下载。** 手机、平板和电脑用浏览器看，安卓电视或盒子装上客户端就能续播。
 
-<a name="常见问题与处理办法"></a>**[生成 Docker 配置](https://lyz1022.github.io/aikanduanju/)**　·　[下载 Android TV 2.5.5](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)　·　[常见问题](docs/FAQ.md)　·　[Docker 2.5.6 更新记录](CHANGELOG.md)
+<a name="常见问题与处理办法"></a>**[生成 Docker 配置](https://lyz1022.github.io/aikanduanju/)**　·　[下载 Android TV 2.5.5](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)　·　[常见问题](docs/FAQ.md)　·　[Docker 2.6.0 更新记录](CHANGELOG.md)
 
 <a name="开发初衷"></a>有些短剧会被删减、打码，甚至整部下架。我们做爱看短剧，是为了让你把有权保存的作品留在自己的 NAS 上，随时重温喜欢的那一版。
 
 - <a name="使用亮点"></a>**自动追更**　红果新剧可预约首播，搜不到的先加心愿单。订阅时可选只收提醒、只追新集或收齐整季。
+- **数据源独立更新**　在「设置 → 数据源管理」查看版本、切换线路和回退。[使用指南](docs/2026-12-30-数据源独立更新与验收.md) · [独立源目录](source-hub/README.md)
 - **家庭片库**　按剧名、季号和集号整理下载的视频，极影视、Plex、Emby 和 Jellyfin 都能扫描识别。
 - <a name="跨端续播与独立记录"></a>**跨屏续播**　给家人分别设置平台权限。电视可与网页同步进度和收藏，也可独立记录。
 

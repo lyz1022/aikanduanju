@@ -373,7 +373,7 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     }
     return items;
   }
-  const builtinSearch = createBuiltinSearch(provider);
+  let builtinSearch = createBuiltinSearch(provider);
   // 推荐池最后一次成功的结果：上游整批失败时用它兜底。
   let recommendGood = null;
 
@@ -478,6 +478,7 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     if (running) return running;
     const task = fetchHome(entry, pageNo)
       .then((payload) => {
+        if (homePending.get(key) !== task) return payload;
         // 重新插入到队尾，让 Map 的迭代顺序≈最近使用顺序，淘汰时先丢最久没刷新的。
         homeCache.delete(key);
         homeCache.set(key, { at: Date.now(), payload });
@@ -1400,9 +1401,15 @@ export function createCatalog({ provider, sources, observeDirectory }) {
 
   // 运维：清空目录层缓存（首页 SWR 各页 + 推荐页上次成功结果）。
   // homePending 里的在途请求不清：清掉反而会让同一次刷新跑两份，它自己结束就会出队。
-  function clearCache() {
+  function clearCache(changedSource) {
+    if (changedSource) {
+      // 版本不变、仅切换本机线路时，旧请求可以结束，但不能重新写入新线路的缓存。
+      for (const key of homePending.keys()) if (key.startsWith(changedSource+":")) homePending.delete(key);
+      if (changedSource==="hongguo") builtinSearch = createBuiltinSearch(provider);
+    }
     const homes = homeCache.size;
     homeCache.clear();
+    completedCards.clear();
     covers.clear();
     const recommend = recommendGood ? 1 : 0;
     recommendGood = null;

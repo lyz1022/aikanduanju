@@ -36,11 +36,12 @@ function failure(code, message) {
 }
 
 // 单次调用固定使用同一站点，探测备用线路不会改变在途请求。
-function adapter(SITE, probing = false) {
+function adapter(SITE, probing = false, rules = {}) {
+  const timeoutMs = rules.timeoutMs || 10000;
   async function request(path, post = false) {
-    const options = { timeoutMs: 10000, redirect: "manual" };
+    const options = { timeoutMs, redirect: "manual" };
     if (post) Object.assign(options, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-    if (probing) return fetch(SITE + path, { ...options, timeoutMs: 4500 });
+    if (probing) return fetch(SITE + path, { ...options, timeoutMs: Math.min(4500, timeoutMs) });
     try {
       const res = await fetch(SITE + path, options);
       if (post || ![502, 503, 504].includes(res.status)) return res;
@@ -270,19 +271,19 @@ function adapter(SITE, probing = false) {
 }
 
 var spider = adapter(DEFAULT_SITE);
-spider.via = function (site, method, args) {
-  return adapter(site, method === "probe" || method === "probeList")[method](...args);
+spider.via = function (site, method, args, rules) {
+  return adapter(site, method === "probe" || method === "probeList", rules)[method](...args);
 };
 
-spider.officialRoutes = async function () {
-  const url = "https://hgai60.com/";
+spider.officialRoutes = async function (rules = {}) {
+  const url = (rules.publisher || "https://hgai60.com") + "/";
   let res;
   try {
-    res = await fetch(url, { redirect: "manual", timeoutMs: 6000 });
+    res = await fetch(url, { redirect: "manual", timeoutMs: Math.min(6000, rules.timeoutMs || 6000) });
   } catch (err) {
     // 仅网络故障才使用已核实的官网候选，仍须经过宿主独立验线。
     if (!["TIMEOUT", "HTTP_0"].includes(err.code)) throw err;
-    return ["https://0fc7.cauwveawp.cc", "https://6fca.urmzmurai.cc"];
+    return rules.backups || ["https://0fc7.cauwveawp.cc", "https://6fca.urmzmurai.cc"];
   }
   if (!res.ok || res.url !== url) throw failure("UPSTREAM", "官方线路页不可用");
   const doc = html.parse(await res.text());

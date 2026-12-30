@@ -5,28 +5,14 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { SourceRuntime } from "./runtime.mjs";
 import { transportCause, verifyManifest } from "./route-cdn.mjs";
-export { verifyManifest };
 import { safeFetch } from "../net.mjs";
 import { PROBE_INTERVAL_MS, ProbeRotation, retryDelay, unavailableSample } from "../stream-probes.mjs";
+import { normalizePlatformRules, officialSites, platformDefaults, validRoute } from "./platform-rules.mjs";
+export { officialSites, validRoute, verifyManifest };
 
-export const officialSites = Object.freeze({
-  huangguo: "https://d99c8.fsiczmhnrk.cc",
-  huangtao: "https://aihuangdou.com",
-});
 const COOLDOWN = 3 * 60_000;
 const networkFailure = new Set(["HTTP_0","TIMEOUT","ROUTE_LOOKUP","HTTP_500","HTTP_502","HTTP_503","HTTP_504"]);
 const methods = new Set(["home", "category", "search", "detail", "play"]);
-
-// 公告目前只使用这两种 HTTPS 主机。拒绝端口、路径、转义字符和任意子域深度。
-export function validRoute(source, site) {
-  if (source === "huangtao") {
-    return site === officialSites.huangtao || (typeof site === "string" &&
-      /^https:\/\/[a-z0-9]{3,12}\.[a-z0-9]{6,32}\.cc$/.test(site));
-  }
-  if (source !== "huangguo") return false;
-  return typeof site === "string" &&
-    /^https:\/\/(?:[a-z0-9]{3,32}\.[a-z0-9]{5,40}\.cc|[a-z0-9]{5,40}\.cloudfront\.net)$/.test(site);
-}
 
 // 只保存站点来源，不保存签名地址、剧号、会话或授权。缓存只决定复检次序。
 function readRoute(file, source) {
@@ -57,10 +43,16 @@ export class OfficialRouteRuntime extends SourceRuntime {
   constructor(options) {
     super(options);
     this.sourceHealth = options.sourceHealth;
-    this.site = officialSites[this.meta.id];
+    this.rules = normalizePlatformRules(this.meta.id, options.rules);
+    this.site = this.rules.primary;
     this.routeFile = options.dataDir && this.site ? path.join(options.dataDir, "verified-route-"+this.meta.id+".json") : null;
     const prior = readRoute(this.routeFile,this.meta.id);
-    this.preferred = prior?.site !== this.site ? prior?.site : null;
+    // 旧缓存不能覆盖管理员指定的主站，也不能绕过禁用自动换线。
+    const original = platformDefaults(this.meta.id);
+    const originalRoutes = this.site === original.primary && this.rules.publisher === original.publisher &&
+      this.rules.backups.length === original.backups.length && this.rules.backups.every((site,i)=>site === original.backups[i]);
+    this.preferred = this.rules.autoSwitch && prior?.site !== this.site && (originalRoutes || this.rules.backups.includes(prior?.site))
+      && this.site === original.primary ? prior?.site : null;
     this.lastSwitchAt = Number.isSafeInteger(prior?.switchedAt) && prior.switchedAt > 0 && prior.switchedAt <= prior.at
       ? prior.switchedAt : null;
     // 连续成功只能来自本次运行中的定时复检。重启不把缓存当成一次成功。
@@ -97,7 +89,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
     const report = {catalog:"unknown", cause:"ROUTE_SAMPLE"};
     (round.sites ??= new Map()).set(site, report);
     try {
-      const list = await super.call("via", [site, "probeList", []], 6000);
+      const list = await super.call("via", [site, "probeList", [], this.rules], 6000);
       if (!list?.length) {
         report.cause = "ROUTE_CATALOG";
         report.catalog = "failed";
@@ -120,7 +112,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
       (round.primaryOnly ? this.primaryRotation : this.rotation).mark(item.id);
       let response;
       try {
-        response = await super.call("via", [site, "probe", [item]], 10_000);
+        response = await super.call("via", [site, "probe", [item], this.rules], 10_000);
       } catch (error) {
         if (!attempts && networkFailure.has(error.code)) retry?.add(site);
         if (!attempts && !unavailableSample(error)) report.cause = transportCause(error,"ROUTE_CATALOG");
@@ -133,7 +125,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
       if (round.recovering) round.recoverySample = item;
       let cause = transportCause(response, response?.streamError ? "ROUTE_PLAYBACK" : "ROUTE_MANIFEST");
       if (!response?.streamError && await verifyManifest(response?.url, site, this.abort.signal, this.probeRequest,
-          {source:this.meta.id, failed:code=>{ cause = code; }})) {
+          {source:this.meta.id, rules:this.rules, failed:code=>{ cause = code; }})) {
         report.cause = "";
         return true;
       }
@@ -151,7 +143,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
   }
 
   async inspect(round) {
-    const current = this.site, primary = officialSites[this.meta.id];
+    const current = this.site, primary = this.rules.primary;
     const preferred = this.preferred;
     const retry = new Set();
     if (preferred) {
@@ -170,7 +162,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
       this.pushLog("[线路] 当前线路验证通过");
       return true;
     }
-    if (this.disposed) return false;
+    if (this.disposed || !this.rules.autoSwitch) return false;
     if (current !== primary && await this.probe(primary, null, round)) {
       if (this.disposed) return false;
       this.site = primary;
@@ -179,13 +171,17 @@ export class OfficialRouteRuntime extends SourceRuntime {
     }
     if (this.disposed) return false;
     let listed;
-    try { listed = await super.call("officialRoutes", [], 10_000); }
+    try { listed = await super.call("officialRoutes", [this.rules], 10_000); }
     catch (error) {
       if (this.meta.id !== "huangtao" || !retry.size || !networkFailure.has(error.code)) throw error;
       listed = [];
     }
     if (!Array.isArray(listed)) listed = [];
-    const candidates = [...new Set(listed.slice(0, 5))].filter(candidate =>
+    // 对已发布的线路遵从本地备站次序及移除选择。新公告中的陌生站点仍逐站核验。
+    const published = listed.slice(0,5);
+    const {backups, trusted} = this.rules;
+    const ordered = [...backups.filter(site=>published.includes(site)), ...published.filter(site=>!trusted.includes(site))];
+    const candidates = [...new Set(ordered)].filter(candidate =>
       candidate !== current && candidate !== primary && candidate !== preferred && validRoute(this.meta.id, candidate));
     const check = async (sites, transient) => {
       for (const candidate of sites) {
@@ -235,7 +231,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
   }
 
   async selectRoute(round, scheduled) {
-    const main = officialSites[this.meta.id];
+    const main = this.rules.primary;
     const ok = await this.inspect(round).catch(() => false);
     if (this.disposed) return false;
     const result = round.sites.get(main);
@@ -245,7 +241,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
       this.primaryState = {primary:healthy ? "ok" : "failed", primaryCheckedAt:Date.now(),
         primaryCause:healthy ? "" : result?.cause || "ROUTE_CATALOG", primarySuccesses:healthy ? 1 : 0};
       if (healthy && round.from !== main) round.returned = "emergency";
-    } else if (ok && scheduled && this.site !== main && Date.now() >= this.primaryNextCheckAt()) {
+    } else if (ok && scheduled && this.rules.autoReturn && this.site !== main && Date.now() >= this.primaryNextCheckAt()) {
       // 先让前台使用已经核实的备用站，不必等待可能超时的主站。
       this.preferred = null;
       round.ready?.();
@@ -279,11 +275,11 @@ export class OfficialRouteRuntime extends SourceRuntime {
         if (changed) this.lastSwitchAt = Date.now();
         // 重启复用上次站点时，候选核验通过，但没有发生新的切换。
         const selected = changed || this.site !== previous;
-        const route = this.site === officialSites[id] ? "primary" : "backup";
+        const route = this.site === this.rules.primary ? "primary" : "backup";
         const last = round.sites.get(others.at(-1));
         this.sourceHealth?.routeCheck?.(id, {
           active:route, ...this.primaryState, returned:round.returned || null, lastSwitchAt:this.lastSwitchAt,
-          primaryNextCheckAt:route === "primary" ? null
+          primaryNextCheckAt:route === "primary" || !this.rules.autoReturn ? null
             : ok ? this.primaryNextCheckAt() || null : Date.now() + retryDelay(this.failedChecks),
           current:ok ? "ok" : current?.catalog || "unknown",
           candidate:selected ? "ok" : last ? "failed" : "unknown",
@@ -312,7 +308,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
       let delay = this.failedChecks ? retryDelay(this.failedChecks) : PROBE_INTERVAL_MS;
       // 前台额外验线不能不断推迟已排定的主站复检。
       const due = this.primaryNextCheckAt();
-      if (!this.failedChecks && this.site !== officialSites[id] && due) {
+      if (!this.failedChecks && this.rules.autoReturn && this.site !== this.rules.primary && due) {
         delay = Math.min(delay, Math.max(1, due - Date.now()));
       }
       // 定时复检最多间隔一小时，用户访问失败仍能在原有冷却期后触发换线。
@@ -324,6 +320,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
   }
 
   async call(method, args = [], timeoutMs = 40000) {
+    if (method === "officialRoutes") return super.call(method, [this.rules], timeoutMs);
     if (!methods.has(method)) return super.call(method, args, timeoutMs);
     const start = Date.now();
     if (this.preferred) {
@@ -337,7 +334,7 @@ export class OfficialRouteRuntime extends SourceRuntime {
       timeoutMs = Math.max(1,timeoutMs - (Date.now()-start));
     }
     const previous = this.site, invoked = Date.now();
-    const invoke = (origin, limit) => super.call("via", [origin, method, args], limit);
+    const invoke = (origin, limit) => super.call("via", [origin, method, args, this.rules], limit);
     try {
       return await invoke(previous, timeoutMs);
     } catch (err) {

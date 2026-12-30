@@ -21,7 +21,7 @@ function vod(item) {
   return {vod_id:item.id,vod_name:item.title,vod_pic:item.cover,vod_content:item.desc,tags:item.tags,
     vod_total:n,vod_finished:item.finished, vod_remarks:n+"集"+(item.finished===true?" · 已完结":item.finished===false?" · 更新中":"")};
 }
-export function createHuolongRuntime(dataDir,{catalog=createHuolongCatalog(),media=createHuolongMedia(),now=Date.now,sourceHealth}={}) {
+export function createHuolongRuntime(dataDir,{rules,catalog=createHuolongCatalog(undefined,{rules}),media=createHuolongMedia({rules}),now=Date.now,sourceHealth}={}) {
   const file=path.join(dataDir,"huolong-verified.json");
   const stopping=new AbortController();
   const verified=new Map(), queue=new Map(), cooldown=new Map(), views=new Map(), sessions=new Map();
@@ -100,7 +100,7 @@ export function createHuolongRuntime(dataDir,{catalog=createHuolongCatalog(),med
     for (let attempt=0; ; attempt++) {
       if (closed || job.cancel) return;
       try {
-        await media.resolve({id:item.id,title:item.title,vid:item.vids[i],number:i+1},{probe:true});
+        await media.resolve({id:item.id,title:item.title,vid:item.vids[i],number:i+1,orderedVids:item.vids},{probe:true});
         if(!closed && !job.cancel) sample?.success();
         return;
       } catch (error) {
@@ -256,7 +256,7 @@ export function createHuolongRuntime(dataDir,{catalog=createHuolongCatalog(),med
     const item=current(id),i=item?.vids.indexOf(vid)??-1;
     if(i<0 || extra.length) throw fail("NOT_FOUND","此集未通过免费校验，请刷新片单");
     let resolved;
-    try {resolved=await media.resolve({id,title:item.title,vid,number:i+1});}
+    try {resolved=await media.resolve({id,title:item.title,vid,number:i+1,orderedVids:item.vids});}
     catch(e){
       if(e.code==="RESTRICTED") {
         invalidate(id);

@@ -1,0 +1,103 @@
+/* 管理目录与旧版来源列表使用同一个弹窗，列表独立滚动，状态切换保持窗口位置。 */
+#manageModal:not(.has-hub) :is(.hub-tabs,.hub-prompt,.hub-bulk){display:none}
+#manageModal.has-hub .modal-box.wide{height:min(740px,90dvh)}
+#manageModal.has-hub #updateScope{margin-bottom:2px}
+#manageModal .hub-sync{display:none}
+#manageModal.has-hub .srclist{flex:1;margin-top:0}
+#manageModal.has-hub #sourceStatus{margin-block:5px;padding:7px 12px}
+#manageModal .hub-tabs,#manageModal .hub-nav{display:flex;align-items:stretch;gap:22px;flex-wrap:wrap}
+#manageModal .hub-tabs{margin:0 var(--gutter)}
+#manageModal .hub-tab{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:44px;
+  border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);
+  padding:0;font:inherit;font-size:.875rem;font-weight:550;cursor:pointer
+}
+#manageModal .hub-tab span{font-size:.8125rem;font-variant-numeric:tabular-nums}
+#manageModal .hub-tab:is(:hover,[aria-pressed=true]){color:var(--brand)}
+#manageModal .hub-tab[aria-pressed=true]{border-color:currentColor}
+#manageModal .hub-bulk,#manageModal .hub-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#manageModal .hub-bulk{margin-right:auto}
+#manageModal :is(.hub-bulk,.hub-tabs)[inert]{opacity:.56}
+#manageModal .hub-bulk .btn{padding-inline:12px;font-size:.875rem}
+#manageModal .hub-bulk [data-action=apply]:enabled{color:var(--brand)}
+#manageModal .hub-prompt{
+  margin:4px var(--gutter) 10px;padding:10px 12px;background:var(--panel2);
+  border-radius:8px;display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap
+}
+#manageModal .hub-prompt p{flex:1 1 250px;font-size:.875rem;line-height:1.6;margin:0;overflow-wrap:anywhere;max-height:15dvh;overflow:auto}
+#manageModal .hub-empty{color:var(--muted);font-size:.875rem;text-align:center;border-top:1px solid var(--line);margin:0;padding:40px 0}
+#manageModal .hub-row{padding-block:12px}
+#manageModal .hub-row .srctags{flex-basis:100%;font-variant-numeric:tabular-nums;gap:3px 9px}
+#manageModal .hub-row .srcinfo>.tag{white-space:normal;overflow-wrap:anywhere;font-size:.75rem}
+#manageModal .hub-row .srcinfo>.tag.on{color:var(--ok-text)}
+#manageModal .hub-row .tag.hub-note{border:0;background:none;padding:0;color:var(--muted)}
+#manageModal .hub-row .tag.hub-new{color:var(--brand)}
+#manageModal .hub-row .srcacts{max-width:none;gap:6px}
+#manageModal .hub-row .hub-manage{gap:3px}
+#manageModal .hub-row .hub-manage[aria-expanded=true]{color:var(--brand);background:var(--panel2)}
+#manageModal .hub-manage .icon{width:15px;height:15px}
+#manageModal .hub-panel{
+  grid-column:1/-1;order:2;min-width:0;margin-top:7px;padding:0 12px;
+  background:var(--panel2);border-radius:9px;overflow-wrap:anywhere;font-size:.875rem
+}
+#manageModal .hub-nav{border-bottom:1px solid var(--line)}
+#manageModal .hub-content{padding-block:7px}
+#manageModal .hub-content p{font-size:.8125rem;color:var(--muted);line-height:1.6;margin:4px 0}
+#manageModal .hub-content .hub-notes{white-space:pre-line;color:var(--text)}
+#manageModal .hub-content .hub-error{color:var(--danger2-text)}
+#manageModal .hub-log-title{display:block;border-top:1px solid var(--line);margin-top:8px;padding-top:12px}
+#manageModal .hub-log{padding:0;margin:6px 0;list-style:none;font-size:.8125rem;line-height:1.6}
+#manageModal .hub-log li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;padding-block:4px}
+#manageModal .hub-log time{color:var(--muted);font-variant-numeric:tabular-nums}
+#manageModal .hub-actions{justify-content:flex-end}
+#manageModal .hub-tools{border-top:1px solid var(--line)}
+#manageModal .hub-panel .btn.mini:is(:hover,:focus-visible){background:var(--panel)}
+#manageModal .hub-route{margin:0;padding:0;min-width:0;border:0}
+#manageModal .hub-field{
+  display:flex;align-items:center;justify-content:space-between;gap:6px 14px;min-height:44px;
+  margin:0;color:var(--text);font-weight:500;font-size:.875rem
+}
+#manageModal .hub-panel :is(input,.select){background:var(--panel);font-size:.875rem;min-width:0;min-height:38px;padding-block:6px}
+#manageModal .hub-field .select{max-width:min(68%,25em);text-overflow:ellipsis}
+#manageModal .hub-field input[type=number]{width:min(45%,8em);text-align:right;font-variant-numeric:tabular-nums}
+#manageModal .hub-field input[type=checkbox]{
+  appearance:none;flex:none;width:34px;height:20px;margin:0;min-height:0;
+  border:0;border-radius:12px;padding:3px;cursor:pointer;background:var(--muted)
+}
+#manageModal .hub-field input[type=checkbox]:checked{background:var(--solid)}
+#manageModal .hub-field input[type=checkbox]:before{
+  content:"";display:block;width:14px;height:14px;border-radius:50%;background:white
+}
+#manageModal .hub-field input[type=checkbox]:checked:before{transform:translateX(14px)}
+#manageModal .hub-backup{display:grid;grid-template-columns:auto minmax(0,1fr) repeat(3,44px);align-items:center;min-height:46px}
+#manageModal .hub-backup span{padding-right:6px;color:var(--muted);font-variant-numeric:tabular-nums}
+#manageModal .hub-backup .btn.mini{padding:0}
+#manageModal .hub-backup .btn:disabled{opacity:.35}
+#manageModal .hub-backup select{width:100%;text-overflow:ellipsis}
+@media(min-width:651px) {
+  #manageModal.has-hub #updateScope{display:flex;justify-content:space-between;gap:6px 16px;flex-wrap:wrap}
+  #manageModal .hub-sync{display:inline;font-variant-numeric:tabular-nums}
+  #manageModal .hub-row .srctags{flex-basis:auto}
+  #manageModal .hub-row{padding-block:8px}
+}
+@media(max-width:650px) {
+  #manageModal.has-hub .modal-box.wide{height:calc(100dvh - 36px)}
+  #manageModal .hub-tabs,#manageModal .hub-nav{justify-content:space-between;gap:0 5px}
+  #manageModal .hub-tab{font-size:.8125rem;gap:3px}
+  #manageModal .hub-tab span{font-size:.75rem}
+  #manageModal .hub-panel{padding-inline:9px}
+  #manageModal .hub-row .srcacts,#manageModal .hub-actions{gap:0}
+  #manageModal .hub-field{gap:4px}
+  #manageModal .hub-panel :is(select,input){font-size:1rem}
+  #manageModal.has-hub .modal-actions,#manageModal .hub-bulk{gap:5px}
+  #manageModal.has-hub .modal-actions .btn{font-size:.8125rem;padding-inline:9px}
+}
+@media(max-width:460px) {
+  #manageModal .hub-backup{grid-template-columns:minmax(0,1fr) repeat(3,44px)}
+  #manageModal .hub-backup select{grid-column:1/-1;grid-row:1}
+  #manageModal .hub-backup span:before{content:'备线 '}
+  #manageModal .hub-field .select{max-width:76%}
+}
+@media(max-height:559px) {
+  #manageModal.has-hub .modal-box.wide{height:auto}
+}

@@ -25,12 +25,13 @@ const meta = {
   features: ["search", "categories"]
 };
 
-function adapter(SITE, probing = false) {
+function adapter(SITE, probing = false, rules = {}) {
+  const timeoutMs = rules.timeoutMs || 10000;
   async function request(path, post = false) {
-    const options = { timeoutMs: post ? 10000 : 6000, redirect: "manual" };
+    const options = { timeoutMs: post ? timeoutMs : Math.min(6000, timeoutMs), redirect: "manual" };
     if (post) Object.assign(options, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     // 目录页偶有连接中断。只在网络层失败时重试一次，不重复提交播放请求。
-    if (probing) options.timeoutMs = 4500;
+    if (probing) options.timeoutMs = Math.min(4500, timeoutMs);
     let res;
     try { res = await fetch(SITE + path, options); }
     catch (err) {
@@ -299,13 +300,13 @@ function adapter(SITE, probing = false) {
 }
 
 var spider = adapter(DEFAULT_SITE);
-spider.via = function (site, method, args) {
-  return adapter(site, method === "probe" || method === "probeList")[method](...args);
+spider.via = function (site, method, args, rules) {
+  return adapter(site, method === "probe" || method === "probeList", rules)[method](...args);
 };
 
 // 主站和永久发布页分开请求。即使主站 DNS 或固定映射失效，也能从另一个域名取得候选。
-async function publishedText(url, limit) {
-  const res = await fetch(url, { redirect: "manual", timeoutMs: 4000 });
+async function publishedText(url, limit, rules) {
+  const res = await fetch(url, { redirect: "manual", timeoutMs: Math.min(4000, rules.timeoutMs || 4000) });
   check(res.ok, "线路公告请求失败", "HTTP_" + res.status);
   check(res.url === url, "线路公告地址不匹配");
   const text = await res.text();
@@ -313,9 +314,9 @@ async function publishedText(url, limit) {
   return text;
 }
 
-async function mainRoutes() {
-  const url = DEFAULT_SITE + "/go-home/";
-  const doc = html.parse(await publishedText(url, 256 * 1024));
+async function mainRoutes(rules) {
+  const url = (rules.primary || DEFAULT_SITE) + "/go-home/";
+  const doc = html.parse(await publishedText(url, 256 * 1024, rules));
   const canonical = Array.from(doc.find("link")).find(tag => tag.attr("rel") === "canonical");
   check(canonical?.attr("href") === url, "线路公告与主站不符");
   const found = new Set();
@@ -343,13 +344,13 @@ function literals(text, declaration, format) {
   return values.map(item => item.slice(1, -1));
 }
 
-async function independentRoutes() {
-  const origin = "https://huangtaodj.pages.dev/";
-  const page = await publishedText(origin, 32 * 1024);
+async function independentRoutes(rules) {
+  const origin = (rules.publisher || "https://huangtaodj.pages.dev") + "/";
+  const page = await publishedText(origin, 32 * 1024, rules);
   check(/<title>黄桃短剧\|最新地址/.test(page), "独立发布页名称不符");
   const script = /<script\b[^>]*\bsrc=["'](publish\.js(?:\?\d{1,16})?)["']/i.exec(page);
   if (!script) return [];
-  const data = await publishedText(origin + script[1], 64 * 1024);
+  const data = await publishedText(origin + script[1], 64 * 1024, rules);
   const prefixes = literals(data, /^var\s+subdomains\s*=\s*\[([^\]]+)\]\s*;/gm, /^(['"])[a-z]{3,5}\1$/);
   const domains = literals(data, /^var\s+urls\s*=\s*\[([^\]]+)\]\s*;/gm, /^(['"])[a-z0-9]{6,32}\.cc\1$/);
   if (!prefixes.length) return [];
@@ -361,10 +362,10 @@ async function independentRoutes() {
 const verifiedCandidates = [
   "https://80b43f.ddlyhntpnlk.cc", "https://thu.sezbfidww.cc", "https://thu.fqbsvqpl.cc"
 ];
-spider.officialRoutes = async function () {
-  const results = await Promise.allSettled([mainRoutes(), independentRoutes()]);
+spider.officialRoutes = async function (rules = {}) {
+  const results = await Promise.allSettled([mainRoutes(rules), independentRoutes(rules)]);
   if (results.every(r => r.status === "rejected" &&
       ["HTTP_0", "TIMEOUT", "HTTP_500", "HTTP_502", "HTTP_503", "HTTP_504"].includes(r.reason?.code)))
-    return verifiedCandidates.slice();
+    return rules.backups || verifiedCandidates.slice();
   return [...new Set(results.flatMap(r => r.status === "fulfilled" ? r.value : []))].slice(0, 5);
 };
