@@ -2,9 +2,9 @@
   "id": "hema",
   "name": "河马剧场",
   "kind": "js",
-  "version": "2.0.0",
-  "minAppVersion": "2.6.0",
+  "version": "2.0.1",
+  "minAppVersion": "2.6.1",
   "maxAppVersion": "2.99.99",
   "adult": false,
-  "changelog": "启用独立适配层，沿用河马剧场的分类、详情与播放接口。"
+  "changelog": "支持独立更新海报字段、图床及请求头规则。保留原有剧号和分集校验。"
 }

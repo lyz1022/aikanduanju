@@ -99,3 +99,23 @@ test("发布检查拒绝个人路径、凭据、目录链接和未知适配文�
   fs.symlinkSync(path.join(hub, "hongguo"), path.join(hub, "unexpected"));
   assert.throws(plan, /未声明/);
 });
+
+test("独立发行海报规则必须升级最低应用版本、签名及源版本，不允许挟带请求头",t=>{
+  const {hub,publish,edit,verify,plan}=fixture(t);
+  edit("huangtao",{minAppVersion:"2.6.0",version:"2.0.0"});
+  const first=publish();
+  const file=path.join(hub,"huangtao","poster.json");
+  const poster=JSON.parse(fs.readFileSync(file));
+  poster.priority="original";
+  fs.writeFileSync(file,JSON.stringify(poster));
+  assert.throws(plan,/最低应用版本/);
+  edit("huangtao",{minAppVersion:"2.6.1",version:"2.0.1"});
+  fs.writeFileSync(file,JSON.stringify({...poster,headers:{Authorization:"test"}}));
+  assert.throws(plan);
+  fs.writeFileSync(file,JSON.stringify(poster));
+  const second=publish({source:"huangtao"});
+  assert.deepEqual(second,verify());
+  assert.equal(first.sources.filter(old=>second.sources.find(row=>row.sha256===old.sha256)).length,8);
+  const pkg=second.sources.find(s=>s.id==="huangtao");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(hub,"stable/packages",pkg.sha256+".json"))).poster,poster);
+});

@@ -2,9 +2,9 @@
   "id": "huangtao",
   "name": "黄桃短剧（原黄豆 · 18+）",
   "kind": "js",
-  "version": "2.0.0",
-  "minAppVersion": "2.6.0",
+  "version": "2.0.1",
+  "minAppVersion": "2.6.1",
   "maxAppVersion": "2.99.99",
   "adult": true,
-  "changelog": "支持单独更新黄桃的主备线路、公布页和媒体域名规则。"
+  "changelog": "支持签名海报规则、原图与缩略图选择、图片地址轮换和解码验证。"
 }

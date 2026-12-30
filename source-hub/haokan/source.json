@@ -2,9 +2,9 @@
   "id": "haokan",
   "name": "百度好看短剧",
   "kind": "js",
-  "version": "2.0.0",
-  "minAppVersion": "2.6.0",
+  "version": "2.0.1",
+  "minAppVersion": "2.6.1",
   "maxAppVersion": "2.99.99",
   "adult": false,
-  "changelog": "在独立适配层检查剧目可用性接口，保留现有分集与播放逻辑。"
+  "changelog": "支持独立更新海报字段、图床及请求头规则。保留原有剧号和分集校验。"
 }

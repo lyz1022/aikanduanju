@@ -1,0 +1,21 @@
+{
+  "mode": "direct",
+  "families": [
+    "youlishipin.com",
+    "heytapimage.com"
+  ],
+  "hosts": [],
+  "fields": [
+    "coverImageUrl",
+    "vod_pic"
+  ],
+  "thumbnails": [],
+  "priority": "original",
+  "baseHost": "",
+  "pathPrefix": "",
+  "pathSuffix": "",
+  "replacements": [],
+  "referer": "none",
+  "accept": "default",
+  "agent": "default"
+}

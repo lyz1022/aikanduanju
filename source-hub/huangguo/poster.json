@@ -1,0 +1,29 @@
+{
+  "mode": "capture",
+  "families": [
+    {
+      "original": "pic",
+      "thumbnail": "new2",
+      "suffix": "cn",
+      "rotate": true,
+      "hosts": [
+        "hfdqcn",
+        "xafakw"
+      ]
+    }
+  ],
+  "links": [
+    "hg-drama-card__cover-link",
+    "hg-rank-item__cover"
+  ],
+  "attribute": "data-src",
+  "results": "hg-search-results",
+  "card": "hg-drama-card",
+  "title": "hg-drama-card__title",
+  "signature": "auth_key",
+  "thumbnailPath": "",
+  "thumbnailSuffix": ".webp",
+  "priority": "thumbnail",
+  "referer": "site",
+  "accept": "default"
+}

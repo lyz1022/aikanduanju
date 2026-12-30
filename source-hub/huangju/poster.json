@@ -1,0 +1,23 @@
+{
+  "mode": "direct",
+  "families": [
+    "huangju.net"
+  ],
+  "hosts": [],
+  "fields": [
+    "coverUrl",
+    "cover",
+    "coverWide",
+    "coverHUrl",
+    "vod_pic"
+  ],
+  "thumbnails": [],
+  "priority": "original",
+  "baseHost": "",
+  "pathPrefix": "",
+  "pathSuffix": "",
+  "replacements": [],
+  "referer": "none",
+  "accept": "default",
+  "agent": "default"
+}

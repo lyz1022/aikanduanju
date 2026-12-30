@@ -1,5 +1,7 @@
 // 本机离线签发。CI 只运行 verify，不读取、创建或上传签名私钥。
 import fs from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { posterDefaults } from "../../server/sources/poster-rules.mjs";
 import path from "node:path";
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -8,7 +10,7 @@ import { parseArgs } from "node:util";
 import { HUB_PUBLIC_KEY } from "../../server/sources/hub-public-key.mjs";
 import {
   HUB_ADAPTER_IDS, HUB_RULE_IDS, HUB_MAX_PACKAGE_BYTES, HUB_MAX_MANIFEST_BYTES, composeHubScript,
-  hubPayloadBytes, validateHubSources, verifyHubManifest, verifyHubPackage,
+  compareHubVersions, hubPayloadBytes, validateHubSources, verifyHubManifest, verifyHubPackage,
 } from "../../server/sources/hub-package.mjs";
 
 const script = fileURLToPath(import.meta.url);
@@ -64,6 +66,13 @@ function readSource(root, id) {
   if (hasRules) {
     files.push("rules.json");
     source.rules = readJson(path.join(dir, "rules.json"));
+  }
+  if (regularIds.includes(id) && fs.readdirSync(dir).includes("poster.json")) {
+    files.push("poster.json");
+    const poster = readJson(path.join(dir, "poster.json"));
+    // 旧清单保持逐字节稳定。只有和镜像内置值完全相同的模板才可与旧版并存。
+    if (compareHubVersions(meta.minAppVersion,"2.6.1") >= 0) source.poster = poster;
+    else assert(isDeepStrictEqual(poster,posterDefaults(id)), "修改海报规则请提高源版本及最低应用版本至 2.6.1 或以上");
   }
   if (meta.kind === "js") {
     const file = HUB_ADAPTER_IDS.includes(id) ? "adapter.js" : "source.js";

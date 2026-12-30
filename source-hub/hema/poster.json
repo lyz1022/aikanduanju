@@ -1,0 +1,20 @@
+{
+  "mode": "direct",
+  "families": [
+    "zqkanshu.com"
+  ],
+  "hosts": [],
+  "fields": [
+    "coverWap",
+    "vod_pic"
+  ],
+  "thumbnails": [],
+  "priority": "original",
+  "baseHost": "",
+  "pathPrefix": "",
+  "pathSuffix": "",
+  "replacements": [],
+  "referer": "none",
+  "accept": "default",
+  "agent": "default"
+}

@@ -1,0 +1,22 @@
+{
+  "mode": "direct",
+  "families": [
+    "qpic.cn"
+  ],
+  "hosts": [],
+  "fields": [
+    "new_pic_vt",
+    "big_horizontal_pic_url",
+    "new_pic_hz",
+    "vod_pic"
+  ],
+  "thumbnails": [],
+  "priority": "original",
+  "baseHost": "",
+  "pathPrefix": "",
+  "pathSuffix": "",
+  "replacements": [],
+  "referer": "none",
+  "accept": "default",
+  "agent": "default"
+}

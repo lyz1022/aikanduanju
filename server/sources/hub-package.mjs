@@ -2,6 +2,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { Script } from "node:vm";
 import { isArchivedSource } from "../source-archive.mjs";
 import { normalizePlatformRules } from "./platform-rules.mjs";
+import { validatePosterRules } from "./poster-rules.mjs";
 import { validateMeta } from "./runtime.mjs";
 
 export const HUB_BASE = "https://raw.githubusercontent.com/lyz1022/aikanduanju/main/source-hub/stable/";
@@ -153,8 +154,14 @@ export function verifyHubPackage(raw, entry) {
   const bytes = bounded(raw, HUB_MAX_PACKAGE_BYTES);
   check(bytes.length === entry.bytes && digest(bytes) === entry.sha256, "DIGEST", "源包大小或摘要与签名清单不符");
   const pkg = parse(bytes);
-  exact(pkg, ["schema", ...META, "rules", ...(entry.kind === "js" ? ["code"] : [])]);
+  const hasPoster = plain(pkg) && Object.hasOwn(pkg, "poster");
+  exact(pkg, ["schema", ...META, "rules", ...(hasPoster ? ["poster"] : []), ...(entry.kind === "js" ? ["code"] : [])]);
   check(pkg.schema === 1 && META.every(key => pkg[key] === entry[key]), "METADATA", "源包身份与签名清单不符");
+  if (hasPoster) {
+    check(compareHubVersions(entry.minAppVersion,"2.6.1") >= 0,"VERSION","海报规则须标明最低适配版本 2.6.1");
+    try { validatePosterRules(entry.id,pkg.poster); }
+    catch { check(false,"RULES","海报规则与平台或支持范围不符"); }
+  }
   const hasRules = HUB_RULE_IDS.includes(entry.id) || ["huangguo", "huangtao"].includes(entry.id);
   check(plain(pkg.rules) && (hasRules || Object.keys(pkg.rules).length === 0), "RULES", "此源不支持这些规则");
   if (hasRules) {
@@ -184,6 +191,17 @@ export function composeHubScript(pkg, builtinCode = "") {
   const code = [
     "var spider = (function () {",
     "const identity = Object.freeze(" + meta + ");",
+    // 只投影本次签名声明的图片字段。原始记录和上游请求参数均不离开隔离进程。
+    "const projectPoster = (raw) => {",
+    "  const paths = "+JSON.stringify(pkg.poster?.mode==="direct" ? [...pkg.poster.fields,...pkg.poster.thumbnails] : [])+";",
+    "  const fields={};",
+    "  for(const path of paths){",
+    "    let value=raw;",
+    "    for(const key of path.split('.')) value=value&&typeof value==='object'&&Object.hasOwn(value,key)?value[key]:undefined;",
+    "    if(typeof value==='string' && value && value.length<=8192) fields[path]=value;",
+    "  }",
+    "  return Object.keys(fields).length ? {posterFields:fields} : {};",
+    "};",
     "const target = (function () {", base, "\nreturn spider;\n})();",
     "(function (spider) { 'use strict';", pkg.code, "\n})(target);",
     "Object.assign(target.meta || target, identity);",

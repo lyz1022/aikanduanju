@@ -1,0 +1,23 @@
+{
+  "mode": "direct",
+  "families": [
+    "byteimg.com",
+    "fqnovelpic.com"
+  ],
+  "hosts": [],
+  "fields": [
+    "series_cover",
+    "img",
+    "cover",
+    "vod_pic"
+  ],
+  "thumbnails": [],
+  "priority": "original",
+  "baseHost": "",
+  "pathPrefix": "",
+  "pathSuffix": "",
+  "replacements": [],
+  "referer": "none",
+  "accept": "default",
+  "agent": "default"
+}
