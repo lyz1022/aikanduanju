@@ -1,0 +1,18 @@
+{
+  "source": "huangju",
+  "timeoutMs": 10000,
+  "api": "https://api.huangju.net",
+  "media": "https://video.huangju.net",
+  "paths": {
+    "charts": "/api/theater-list",
+    "categories": "/categories",
+    "series": "/dramas",
+    "play": "/play"
+  },
+  "fields": {
+    "items": "items",
+    "episodes": "episodes",
+    "cover": "coverUrl",
+    "description": "description"
+  }
+}

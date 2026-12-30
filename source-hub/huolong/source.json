@@ -1,0 +1,10 @@
+{
+  "id": "huolong",
+  "name": "腾讯火龙漫剧",
+  "kind": "rules",
+  "version": "2.0.0",
+  "minAppVersion": "2.6.0",
+  "maxAppVersion": "2.99.99",
+  "adult": false,
+  "changelog": "支持腾讯火龙漫剧目录、搜索、详情路径与客户端版本规则更新。"
+}

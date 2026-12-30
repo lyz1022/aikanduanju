@@ -1,0 +1,10 @@
+{
+  "id": "huangguo",
+  "name": "黄果 AI 短剧（18+）",
+  "kind": "js",
+  "version": "2.0.0",
+  "minAppVersion": "2.6.0",
+  "maxAppVersion": "2.99.99",
+  "adult": true,
+  "changelog": "支持单独更新黄果的主备线路、公布页和媒体域名规则。"
+}

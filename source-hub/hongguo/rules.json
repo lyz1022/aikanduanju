@@ -1,0 +1,18 @@
+{
+  "source": "hongguo",
+  "timeoutMs": 20000,
+  "site": "https://hongguoduanju.com",
+  "paths": {
+    "category": "/category",
+    "detail": "/detail",
+    "search": "/search",
+    "premiere": "/rank/subscribe-drama"
+  },
+  "fields": {
+    "category": "category_page",
+    "items": "recommendList",
+    "detail": "detail_page",
+    "search": "search_page",
+    "results": "searchList"
+  }
+}

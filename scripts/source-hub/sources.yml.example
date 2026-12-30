@@ -1,0 +1,55 @@
+name: Verify source hub
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - source-hub/**
+      - scripts/source-hub/**
+      - server/sources/hub-package.mjs
+      - server/sources/hub-public-key.mjs
+      - server/sources/platform-rules.mjs
+      - sources/builtin/**
+      - server/tests/hub-package.test.mjs
+      - server/tests/hub-release.test.mjs
+      - .github/workflows/sources.yml
+  pull_request:
+    paths:
+      - source-hub/**
+      - scripts/source-hub/**
+      - server/sources/hub-package.mjs
+      - server/sources/hub-public-key.mjs
+      - server/sources/platform-rules.mjs
+      - sources/builtin/**
+      - server/tests/hub-package.test.mjs
+      - server/tests/hub-release.test.mjs
+      - .github/workflows/sources.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify signed bundle and compare prior release
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -eu
+          if [ -n "$BASE_SHA" ]; then
+            node scripts/source-hub/release.mjs verify --base "$BASE_SHA"
+          else
+            node scripts/source-hub/release.mjs verify
+          fi
+      - name: Exercise signatures, compatibility, immutable packages and source workers
+        run: node --test server/tests/hub-package.test.mjs server/tests/hub-release.test.mjs

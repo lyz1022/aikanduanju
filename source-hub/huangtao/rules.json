@@ -1,0 +1,32 @@
+{
+  "source": "huangtao",
+  "primary": "https://aihuangdou.com",
+  "backups": [
+    "https://80b43f.ddlyhntpnlk.cc",
+    "https://thu.sezbfidww.cc",
+    "https://thu.fqbsvqpl.cc"
+  ],
+  "publisher": "https://huangtaodj.pages.dev",
+  "trusted": [
+    "https://aihuangdou.com",
+    "https://80b43f.ddlyhntpnlk.cc",
+    "https://thu.sezbfidww.cc",
+    "https://thu.fqbsvqpl.cc"
+  ],
+  "publishers": [
+    "https://huangtaodj.pages.dev"
+  ],
+  "timeoutMs": 10000,
+  "autoSwitch": true,
+  "autoReturn": true,
+  "cdn": {
+    "manifests": [
+      "yd-ymwq-hls.bustvg.cn"
+    ],
+    "families": [
+      "bnghgs.cn",
+      "efzstic.cn"
+    ],
+    "detectRotation": true
+  }
+}

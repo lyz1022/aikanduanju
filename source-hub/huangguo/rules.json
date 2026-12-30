@@ -1,0 +1,30 @@
+{
+  "source": "huangguo",
+  "primary": "https://d99c8.fsiczmhnrk.cc",
+  "backups": [
+    "https://0fc7.cauwveawp.cc",
+    "https://6fca.urmzmurai.cc"
+  ],
+  "publisher": "https://hgai60.com",
+  "trusted": [
+    "https://d99c8.fsiczmhnrk.cc",
+    "https://0fc7.cauwveawp.cc",
+    "https://6fca.urmzmurai.cc"
+  ],
+  "publishers": [
+    "https://hgai60.com"
+  ],
+  "timeoutMs": 10000,
+  "autoSwitch": true,
+  "autoReturn": true,
+  "cdn": {
+    "manifests": [
+      "yd-lphu-hls.bustvg.cn"
+    ],
+    "families": [
+      "bnghgs.cn",
+      "efzstic.cn"
+    ],
+    "detectRotation": true
+  }
+}

@@ -1,0 +1,1 @@
+{"schema":1,"id":"hema","name":"河马剧场","kind":"js","version":"2.0.0","minAppVersion":"2.6.0","maxAppVersion":"2.99.99","adult":false,"changelog":"启用独立适配层，沿用河马剧场的分类、详情与播放接口。","rules":{},"code":"// 河马剧场。仅在源工作进程内执行，后续可在此替换 spider 的方法。\nif (typeof spider.category !== \"function\" || typeof spider.detail !== \"function\") {\n  throw new Error(\"此版本缺少河马剧场需要的内置接口\");\n}\n"}

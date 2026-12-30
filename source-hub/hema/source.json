@@ -1,0 +1,10 @@
+{
+  "id": "hema",
+  "name": "河马剧场",
+  "kind": "js",
+  "version": "2.0.0",
+  "minAppVersion": "2.6.0",
+  "maxAppVersion": "2.99.99",
+  "adult": false,
+  "changelog": "启用独立适配层，沿用河马剧场的分类、详情与播放接口。"
+}

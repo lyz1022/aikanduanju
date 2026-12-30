@@ -1,0 +1,1 @@
+{"schema":1,"id":"qimao","name":"七猫短剧","kind":"js","version":"2.0.0","minAppVersion":"2.6.0","maxAppVersion":"2.99.99","adult":false,"changelog":"启用七猫独立适配层，保留内置连接与初始化逻辑。","rules":{},"code":"// 七猫短剧。仅在源工作进程内执行，后续可在此替换 spider 的方法。\nif (typeof spider.init !== \"function\") {\n  throw new Error(\"此版本缺少七猫短剧需要的内置接口\");\n}\n"}

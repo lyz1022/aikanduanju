@@ -1,0 +1,10 @@
+{
+  "id": "hongguo",
+  "name": "红果短剧",
+  "kind": "rules",
+  "version": "2.0.0",
+  "minAppVersion": "2.6.0",
+  "maxAppVersion": "2.99.99",
+  "adult": false,
+  "changelog": "支持红果分类、搜索、详情和首播预约的路径与字段映射更新。"
+}

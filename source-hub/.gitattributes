@@ -1,0 +1,6 @@
+# 已签名的字节不做检出换行转换。
+stable/** -text
+*/adapter.js text eol=lf
+*/source.js text eol=lf
+*/rules.json text eol=lf
+*/source.json text eol=lf

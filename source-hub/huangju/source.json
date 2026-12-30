@@ -1,0 +1,10 @@
+{
+  "id": "huangju",
+  "name": "剧果（18+）",
+  "kind": "rules",
+  "version": "2.0.0",
+  "minAppVersion": "2.6.0",
+  "maxAppVersion": "2.99.99",
+  "adult": true,
+  "changelog": "支持剧果分类、剧目、播放路径与字段映射更新。"
+}

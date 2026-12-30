@@ -1,0 +1,10 @@
+{
+  "id": "xifan",
+  "name": "西饭短剧",
+  "kind": "js",
+  "version": "2.0.0",
+  "minAppVersion": "2.6.0",
+  "maxAppVersion": "2.99.99",
+  "adult": false,
+  "changelog": "启用西饭独立适配层，保留内置连接与初始化逻辑。"
+}

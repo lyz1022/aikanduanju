@@ -1,0 +1,17 @@
+{
+  "source": "huolong",
+  "timeoutMs": 9000,
+  "api": "https://pbaccess.video.qq.com",
+  "paths": {
+    "catalog": "/trpc.multi_vector_layout.mvl_controller.MVLPageHTTPService/getMVLPage",
+    "detail": "/trpc.universal_backend_service.union_extra_data.UnionExtraData/FillUnionInfo",
+    "search": "/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch"
+  },
+  "fields": {
+    "groups": "modules.normal.cards",
+    "cards": "children_list.poster_card.cards",
+    "details": "cover_infos"
+  },
+  "clientVersion": "8.2.95",
+  "searchVersion": "26022601"
+}
