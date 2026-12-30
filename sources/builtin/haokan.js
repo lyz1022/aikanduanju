@@ -52,7 +52,9 @@ function card(row) {
   const state = old && Date.now()-old.at < 3600000 && Number(old.episodes_num) === count ? old.is_end : null;
   const done = state === 1 ? true : state === 0 ? false : null;
   return {
-    vod_id:row.playlet_id, vod_name:clean(row.playlet_title), vod_pic:row.playlet_poster || "",
+    vod_id:row.playlet_id, vod_name:clean(row.playlet_title),
+    ...(typeof projectPoster==="function" ? projectPoster(row) : {}),
+    vod_pic:row.playlet_poster || "",
     vod_content:clean(row.description), vod_total:count, vod_finished:done,
     vod_remarks:count+"集"+(done === true ? " · 已完结" : done === false ? " · 更新中" : ""),
     tags:old?.tags || [], heat:clean(row.hot_value || old?.hot_value)

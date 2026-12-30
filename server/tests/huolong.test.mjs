@@ -9,7 +9,7 @@ import {createHuolongRuntime} from "../sources/huolong.mjs";
 import {createDownloads} from "../downloads.mjs";
 
 const item={id:"mzc0034rxymihvg",title:"样片",vids:["f33810ascu7","b3381wyqzei","v3381krpmez"],tags:["都市"]};
-async function fixture(t,fn) {
+async function fixture(t,fn,sourceHealth) {
   const dir=await mkdtemp(path.join(tmpdir(),"huolong-"));
   let current=item, at=Date.now();
   const cat={
@@ -17,7 +17,7 @@ async function fixture(t,fn) {
     async list(){return {items:[item]};}, async search(){return {items:[current]};}
   };
   const media={resolve:fn,close(){}};
-  const open=()=>createHuolongRuntime(dir,{catalog:cat,media,now:()=>at});
+  const open=()=>createHuolongRuntime(dir,{catalog:cat,media,now:()=>at,sourceHealth});
   const r=open();
   t.after(async()=>{r.dispose();await rm(dir,{recursive:true,force:true});});
   return {open,r,change(x){current=x;},expire(){at+=6*3600000;}};
@@ -113,4 +113,54 @@ test("火龙网络中断只重试失败集，检查全部通过之前不发布",
   assert.equal(r.status().count,0);
   await until(()=>r.status().count===1);
   assert.deepEqual(seen,[1,3,3,2]);
+});
+
+test("火龙历史候选只给完整且有效的目录副本，不能沿用旧许可",async t=>{
+  const seen=[];
+  let blocked=false;
+  const {r,open,expire}=await fixture(t,async ({number,orderedVids},options)=>{
+    assert.deepEqual(orderedVids,item.vids);
+    seen.push([number,!!options?.probe]);
+    if(blocked) throw Object.assign(new Error("https://private.invalid/?token=SECRET"),
+      {code:"RESTRICTED",probeReason:"preview"});
+    return {playlist:"#EXTM3U\nhttps://v.gtimg.com/1.ts\n#EXT-X-ENDLIST\n",codec:"h264"};
+  });
+  assert.deepEqual(r.verifiedSamples(),[]);
+  await r.call("home");
+  await until(()=>r.status().count===1);
+  const copy=open();
+  t.after(()=>copy.dispose());
+  const rows=copy.verifiedSamples();
+  assert.deepEqual(rows,[{id:item.id,title:item.title,vids:item.vids}]);
+  assert.deepEqual(copy.verifiedSamples(0),[]);
+  rows[0].vids.length=0;
+  rows[0].title="错误";
+  assert.deepEqual(copy.verifiedSamples(1)[0].vids,item.vids);
+  assert.equal(copy.verifiedSamples()[0].title,item.title);
+  assert.deepEqual(seen,[[1,true],[3,true],[2,true]]);
+  const key=item.id+":"+item.vids[1];
+  await r.call("play",["",key]);
+  await r.call("play",["",key,true]);
+  assert.deepEqual(seen.slice(-2),[[2,false],[2,false]]);
+  blocked=true;
+  await assert.rejects(r.call("play",["",key,true]),e=>e.code==="NOT_FOUND" && e.probeReason==="preview" &&
+    !/SECRET|https:/.test(e.message));
+  assert.deepEqual(r.verifiedSamples(),[]);
+  expire();
+  assert.deepEqual(copy.verifiedSamples(),[]);
+});
+
+test("火龙身份冲突不反复请求、不计入来源故障，失败原因只允许固定文案",async t=>{
+  let calls=0, failures=0;
+  const {r}=await fixture(t,async()=>{
+    calls++;
+    throw Object.assign(new Error("https://private.invalid/?token=SECRET"),{code:"UPSTREAM",probeReason:"identity"});
+  },{sample(){return {success(){},failure(){failures++;}};},scheduled(){}});
+  await r.call("home");
+  await until(()=>!r.status().pending);
+  assert.equal(calls,1);
+  assert.equal(failures,0);
+  assert.equal(r.status().count,0);
+  assert.match(r.logs.join(""),/身份/);
+  assert.doesNotMatch(r.logs.join(""),/token|SECRET|https:/);
 });

@@ -59,7 +59,7 @@ test('结构化分类经 vendor → rankCard → catalog 保留唯一分级标�
   const convert=vm.runInNewContext(piece(vendor,'function itemToCard(', 'function categoryData(')+
     piece(vendor,'function rankItemToCard(', 'async function rankPayload(')+
     piece(provider,'const rankCard =','// 并发抓四条榜')+'(row)=>rankCard(rankItemToCard(row))',
-    {isMature,str:v=>String(v||''),cleanUrl:v=>String(v||''),normalizeCoverUrl:v=>v});
+    {posterRules:null,isMature,str:v=>String(v||''),cleanUrl:v=>String(v||''),normalizeCoverUrl:v=>v});
   const base={seriesId:'2',title:'样本二'};
   for(const evidence of [{classificationTags:[{label:'１８＋'}]},
     {category_list:[{name:'18+'}]},{video_data:{series_id:'2',series_name:'样本二'},classificationTags:[{name:'18+'}]}]){

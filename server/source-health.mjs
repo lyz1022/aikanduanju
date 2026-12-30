@@ -4,15 +4,15 @@ import {acquire, createBreaker, reportOk, reportReject} from "./breaker.mjs";
 
 // 只登记现有适配器支持的检查，不根据来源名称猜测能力。没有观测时四段都为未知。
 const capabilities = {
-  hongguo: { check:"header", autoRoute:false, poster:null },
-  haokan: { check:"catalog", autoRoute:false, poster:null },
-  hema: { check:"catalog", autoRoute:false, poster:null },
+  hongguo: { check:"header", autoRoute:false, poster:"direct" },
+  haokan: { check:"catalog", autoRoute:false, poster:"direct" },
+  hema: { check:"catalog", autoRoute:false, poster:"direct" },
   huangguo: { check:"catalog", autoRoute:true, poster:"capture" },
   huangtao: { check:"catalog", autoRoute:true, poster:"capture" },
-  huangju: { check:"catalog", autoRoute:false, poster:null },
-  huolong: { check:"catalog", autoRoute:false, poster:null },
-  qimao: { check:"catalog", autoRoute:false, poster:null },
-  xifan: { check:"catalog", autoRoute:false, poster:null },
+  huangju: { check:"catalog", autoRoute:false, poster:"direct" },
+  huolong: { check:"catalog", autoRoute:false, poster:"direct" },
+  qimao: { check:"catalog", autoRoute:false, poster:"direct" },
+  xifan: { check:"catalog", autoRoute:false, poster:"direct" },
 };
 const phases = ["catalog", "poster", "stream", "disk"];
 const routes = new Map([["official","官方高清"], ["web","官网兼容"], ["app","应用兼容"],
@@ -52,6 +52,10 @@ const reasons = new Map([
   ["poster_size","海报文件或尺寸过大"], ["poster_format","海报格式不兼容或内容损坏"],
   ["poster_missing","官网未提供对应海报"], ["poster_network","海报服务器连接失败"],
 ]);
+const posterCodes = new Set(["timeout","limited","denied","poster","poster_size","poster_format","poster_missing","poster_network"]);
+export function posterFailureText(code) {
+  return posterCodes.has(code) ? reasons.get(code) : "";
+}
 const posterReasons = new Map([
   ["TOO_BIG","poster_size"], ["CODEC_UNSUPPORTED","poster_format"],
   ["NOT_FOUND","poster_missing"], ["SOURCE_LOAD","poster_network"],
@@ -65,6 +69,7 @@ function reason(error, phase) {
   if (code === "HTTP_429" || code === "RATE_LIMITED") return "limited";
   if (code === "HTTP_403") return "denied";
   if (phase === "poster" && posterReasons.has(code)) return posterReasons.get(code);
+  if (phase === "poster" && networkErrors.has(code)) return "poster_network";
   if (phase === "stream" || phase === "catalog") {
     if (routeReasons.has(code)) return code;
     if (networkReasons.has(code)) return networkReasons.get(code);
@@ -76,7 +81,7 @@ function reason(error, phase) {
 function describeRoute(report) {
   const status = value => ["ok","failed"].includes(value) ? value : "unknown";
   const cause = code => code === "ROUTE_SAMPLE" ? "可核验样本不足" : routeReasons.get(code) || null;
-  const stamp = value => Number.isSafeInteger(value) && value>0 && value<=8.64e15 ? value : null;
+  const stamp = value => validStamp(value) ? value : null;
   return {
     active:report.active, current:status(report.current), candidate:status(report.candidate),
     cause:cause(report.cause), candidateCause:cause(report.candidateCause), checkedAt:Date.now(),
@@ -116,12 +121,18 @@ function prepare(db) {
       source TEXT, phase TEXT, status TEXT, success_at INTEGER, failure_at INTEGER, reason TEXT,
       fails INTEGER, open_until INTEGER, cooldown INTEGER, incident TEXT, PRIMARY KEY(source,phase)
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS source_poster_probe (
+      source TEXT PRIMARY KEY, status TEXT, checked_at INTEGER, next_at INTEGER,
+      samples INTEGER, reason TEXT, incident TEXT
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS source_health_events (
       seq INTEGER PRIMARY KEY, type TEXT, source TEXT, phase TEXT, incident TEXT, at INTEGER, UNIQUE(incident,type)
     );
   `);
   return {
     restore:db.prepare("SELECT * FROM source_health_state"),
+    posters:db.prepare("SELECT * FROM source_poster_probe"),
+    savePoster:db.prepare("INSERT OR REPLACE INTO source_poster_probe VALUES(?,?,?,?,?,?,?)"),
     totals:db.prepare(`SELECT phase, SUM(total) samples, SUM(good) good FROM source_health_minutes
       WHERE source=? AND minute>? AND minute<=? GROUP BY phase`),
     minutes:db.prepare(`INSERT INTO source_health_minutes VALUES(?,?,?,?,?)
@@ -134,6 +145,9 @@ function prepare(db) {
     events:db.prepare("SELECT * FROM source_health_events WHERE seq>? ORDER BY seq LIMIT 500"),
   };
 }
+
+const validStamp = value=>Number.isSafeInteger(value) && value>0 && value<=8.64e15;
+const validCount = value=>Number.isInteger(value) && value>=0 && value<=3;
 
 export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_HEALTH !== "0", log=console.warn}={}) {
   if (!enabled) return null;
@@ -150,6 +164,17 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
   try {
     db ??= new DatabaseSync(":memory:");
     sql = prepare(db);
+    for (const row of sql.posters.all()) {
+      const state = sources.get(row.source);
+      if (!state || !["ok","failed","insufficient"].includes(row.status) || !validStamp(row.checked_at)) continue;
+      state.poster = {
+        status:row.status, checkedAt:row.checked_at,
+        nextAt:validStamp(row.next_at) && row.next_at>row.checked_at ? row.next_at : null,
+        samples:validCount(row.samples) ? row.samples : 0,
+        reason:posterFailureText(row.reason) ? row.reason : "",
+        incident:/^[a-f0-9-]{36}$/.test(row.incident) ? row.incident : "",
+      };
+    }
     for (const row of sql.restore.all()) {
       const state = sources.get(row.source);
       if (!state || !phases.includes(row.phase)) continue;
@@ -184,6 +209,14 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
     notify(waiting,"source_health_wake_failed",pump=>pump());
   }
 
+  function expireMinutes() {
+    const now=minute();
+    if (now >= expired + 60) {
+      sql.expire.run(now - 1440);
+      expired=now;
+    }
+  }
+
   // 普通样本每分钟合并一次，事故状态变化和回执同步提交。查询把待写增量计入总数，
   // 不必在冷启动读取 24 小时明细，也不为每个分集改写一遍数据库。
   function flush(event) {
@@ -197,17 +230,16 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
         for (const phase of phases) {
           const stage = state.stages[phase], gate = stage.breaker;
           if (!stage.minutes.size) continue;
-          for (const [at, counts] of stage.minutes) sql.minutes.run(source, phase, at, counts.total, counts.good);
+          for (const [at, counts] of stage.minutes) {
+            if (at > minute()-1440) sql.minutes.run(source, phase, at, counts.total, counts.good);
+          }
           sql.save.run(source, phase, stage.status, stage.lastSuccessAt || 0, stage.lastFailureAt || 0,
             stage.lastFailure || "", gate?.fails || 0, gate?.openUntil || 0, gate?.cooldown || 0,
             gate?.openUntil ? state.incident : "");
           stage.minutes.clear();
         }
       }
-      if (minute() >= expired + 60) {
-        expired = minute();
-        sql.expire.run(expired - 1440);
-      }
+      expireMinutes();
       if (event) event.seq = sql.emit.run(event.type,event.source,event.phase,event.incident,event.at).lastInsertRowid;
       db.exec("RELEASE health_batch");
       dirty.clear();
@@ -236,6 +268,47 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
     } catch {
       log(JSON.stringify({event:"source_primary_record_failed"}));
     }
+  }
+
+  // 抽检器已按剧号去重，首个成功即停。普通浏览请求只记样本，不能开启或关闭抽检告警。
+  // 排期、已确认事故和投递回执在同一事务提交，写入失败也不能影响取流熔断器。
+  function reportPosterProbe(source,{ok,error,at=Date.now(),nextAt,samples}={}) {
+    const state=sources.get(source), previous=state?.poster;
+    if (closed || !state || !validStamp(at) || at<=(previous?.checkedAt || 0) || !validCount(samples) ||
+        ![true,false,null].includes(ok) || ok===false && samples!==3 || ok===true && !samples) return false;
+    const status=ok===null ? "insufficient" : ok ? "ok" : "failed";
+    const current=previous?.incident || "";
+    const incident=ok===false ? current || randomUUID() : ok ? "" : current;
+    const event=current===incident ? null : {
+      type:incident ? "poster.down" : "poster.recovered", source, phase:"poster", at, incident:incident || current
+    };
+    const successes=Number(ok===true);
+    const failure=samples>successes ? reason(error,"poster") : "";
+    const record={status,checkedAt:at,nextAt:validStamp(nextAt) && nextAt>at ? nextAt : null,samples,
+      reason:ok===false ? failure : ok===null && current ? previous.reason : "", incident};
+    const stage=state.stages.poster;
+    const observed={status:ok ? "ok" : "failed",lastSuccessAt:ok ? at : stage.lastSuccessAt,
+      lastFailureAt:failure ? at : stage.lastFailureAt,lastFailure:failure || stage.lastFailure};
+    try {
+      db.exec("SAVEPOINT poster_probe");
+      sql.savePoster.run(source,status,at,record.nextAt,samples,record.reason,incident);
+      if (samples) {
+        sql.minutes.run(source,"poster",Math.floor(at/60000),samples,successes);
+        sql.save.run(source,"poster",observed.status,observed.lastSuccessAt || 0,observed.lastFailureAt || 0,
+          observed.lastFailure || "",0,0,0,"");
+      }
+      if (event) event.seq=sql.emit.run(event.type,source,"poster",event.incident,at).lastInsertRowid;
+      expireMinutes();
+      db.exec("RELEASE poster_probe");
+    } catch {
+      try { db.exec("ROLLBACK TO poster_probe; RELEASE poster_probe"); } catch {}
+      log(JSON.stringify({event:"source_poster_record_failed"}));
+      return false;
+    }
+    state.poster=record;
+    if (samples) Object.assign(stage,observed,{version:stage.version+1});
+    if (event) notify(listeners,"source_health_delivery_failed",listener=>listener({...event}));
+    return true;
   }
 
   // 只在调度器遇到排队任务时约一次原队列复查。到时由尚有资格的第一个任务验证，
@@ -294,6 +367,11 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
     }
     return {
       capabilities:{...capabilities[source]},
+      incidentOpen:!!state.incident,
+      posterProbe:state.poster ? {
+        status:state.poster.status,incidentOpen:!!state.poster.incident,samples:state.poster.samples,
+        checkedAt:state.poster.checkedAt,nextAt:state.poster.nextAt,lastFailure:posterFailureText(state.poster.reason)||null,
+      } : null,
       stages:Object.fromEntries(phases.map(k=>[k, describe(state.stages[k], totals.get(k))])),
       route:state.route || null, switchReason:state.switchReason || null,
       ...(capabilities[source].autoRoute && {routeCheck:state.routeCheck ? {...state.routeCheck} : null}),
@@ -371,7 +449,9 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
   }
 
   return {
-    snapshot, sample, episode, blocked,
+    snapshot, sample, episode, blocked, reportPosterProbe,
+    posterIncidentOpen(source) { return !closed && !!sources.get(source)?.poster?.incident; },
+    posterNextAt(source) { return closed ? null : sources.get(source)?.poster?.nextAt ?? null; },
     routeCheck(source, report) {
       const state = sources.get(source);
       if (closed || !state || !capabilities[source].autoRoute || !["primary","backup"].includes(report?.active)) return;
@@ -396,6 +476,9 @@ export function createSourceHealth({db, threshold=3, enabled=process.env.SOURCE_
       return sql.events.all(after).map(row=>{
         // 补投时只附加仍属原事故的原因。已解除的旧记录不套用新一轮故障。
         const state = sources.get(row.source);
+        if (withReason && row.type === "poster.down" && row.incident && row.incident === state?.poster?.incident &&
+            posterFailureText(state.poster.reason))
+          return {...row, reason:state.poster.reason};
         const stage = state?.stages[row.phase];
         if (withReason && row.type === "source.down" && row.incident && row.incident === state?.incident &&
             stage?.breaker?.openUntil && sourceFailureText(stage.lastFailure))

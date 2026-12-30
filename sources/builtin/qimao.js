@@ -192,6 +192,7 @@ function toItem(vod) {
   return {
     vod_id: id,
     vod_name: cleanText(vod.title) || ("短剧 " + id),
+    ...(typeof projectPoster==="function" ? projectPoster(vod) : {}),
     vod_pic: text(vod.image_link),
     vod_remarks: remarks.join(" · ")
   };
@@ -332,6 +333,7 @@ async function detail(id) {
     list: [{
       vod_id: playletId,
       vod_name: cleanText(data.title) || ("短剧 " + playletId),
+      ...(typeof projectPoster==="function" ? projectPoster(data) : {}),
       vod_pic: text(data.image_link),
       vod_content: cleanText(data.intro),
       vod_remarks: remarks.join(" · "),

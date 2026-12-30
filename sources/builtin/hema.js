@@ -36,6 +36,7 @@ function card(book) {
   return {
     vod_id: String(book.bookId),
     vod_name: book.bookName,
+    ...(typeof projectPoster==="function" ? projectPoster(book) : {}),
     vod_pic: cover?.protocol === "https:" && !cover.username && !cover.password ? cover.href : "",
     vod_content: book.introduction || "",
     vod_tag: tags.join("/"),

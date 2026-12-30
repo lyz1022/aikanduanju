@@ -14,7 +14,7 @@ const builtinDir = fileURLToPath(new URL("../../sources/builtin",import.meta.url
 const disabledSources = "duanju-one,heitao,jinguoduanju,xingya,yeguo,huangdou";
 const hour=3600000;
 const success={catalog:true,detail:true,stream:true};
-function fixture(t) {
+function fixture(t,appVersion="2.6.0") {
   const dir = mkdtempSync(path.join(tmpdir(),"aikan-signed-"));
   const keys=generateKeyPairSync("ed25519");
   const requests=[], events=[], probes=[], files=new Map(), incidents=new Set();
@@ -26,7 +26,7 @@ function fixture(t) {
     const sources=[];
     for (const pkg of packages.values()) {
       const raw=Buffer.from(JSON.stringify(pkg)+"\n");
-      const {schema,code,rules,...meta}=pkg;
+      const {schema,code,rules,poster,...meta}=pkg;
       const entry={...meta,sha256:createHash("sha256").update(raw).digest("hex"),bytes:raw.length};
       files.set(hubPackageUrl(entry),raw);
       sources.push(entry);
@@ -40,7 +40,7 @@ function fixture(t) {
   let mgr;
   function open() {
     mgr?.close();
-    mgr=new SourceManager({builtinDir,dataDir:dir,disabledSources,hub:{version:"2.6.0",factory:initial,
+    mgr=new SourceManager({builtinDir,dataDir:dir,disabledSources,hub:{version:appVersion,factory:initial,
       publicKey:keys.publicKey,now:()=>state.now,idle:()=>state.idle,
       fetch:async (url,limit,etag)=>{
         requests.push(url);
@@ -291,4 +291,112 @@ test("状态损坏停止写入，不覆盖已有文件，不影响出厂来源",
   assert.equal(f.view().status,"failed");
   assert.equal(f.manager.get("qimao").version,"2.0.0");
   assert.equal(readFileSync(f.hub.file,"utf8"),'{"schema":1,"rows":{"qimao":null}}');
+});
+
+test("首次到期判定跨越毫秒时同批检查所有自动来源，次轮不重复",async t=>{
+  const f=fixture(t);
+  const ids=f.hub.ids();
+  assert.equal(ids.length,9);
+  f.hub.now=()=>++f.state.now;
+  const before=f.state.now;
+  await f.hub.tick();
+  assert.deepEqual(f.requests,[HUB_MANIFEST_URL]);
+  const started=f.hub.state.lastCheckAt;
+  assert.ok(started>before);
+  for(const id of ids){
+    const row=f.view(id);
+    assert.equal(row.lastCheckAt,started);
+    assert.equal(row.nextCheckAt,started+24*hour);
+  }
+  await f.hub.tick();
+  assert.equal(f.requests.length,1);
+});
+
+test("2.6.1 新图床先验图，故障不切换，更新后独立海报告警触发回退并且不阻断播放",async t=>{
+  const f=fixture(t,"2.6.1");
+  const id="huangguo";
+  const prior=f.manager.get(id).poster;
+  assert.equal(prior.mode,"capture");
+  const poster={...prior,priority:"original"};
+  f.publish(2,{[id]:{version:"2.0.1",minAppVersion:"2.6.1",poster}});
+  await f.act("check",id);
+  assert.equal((await f.act("apply",id)).results[0].status,"failed");
+  assert.match(f.view(id).lastError,/海报/);
+  assert.deepEqual(f.manager.get(id).poster,prior);
+  f.state.probe=async spec=>({...success,poster:spec.entry.poster.priority==="original"});
+  assert.equal((await f.act("apply",id)).results[0].status,"updated");
+  f.open();
+  assert.deepEqual(f.manager.get(id).poster,poster);
+  const health=f.manager.health;
+  assert.ok(health.reportPosterProbe(id,{ok:false,at:f.state.now,nextAt:f.state.now+hour,samples:3,error:{code:"TIMEOUT"}}));
+  assert.equal(health.incidentOpen(id),false);
+  delete f.hub.abnormal;
+  assert.equal(f.view(id).nextCheckAt,f.state.now+hour/2);
+  f.state.idle=false;
+  await f.hub.tick();
+  assert.equal(f.view(id).version,"2.0.1");
+  f.state.idle=true;
+  await f.hub.tick();
+  assert.deepEqual(f.manager.get(id).poster,prior);
+  assert.equal(f.view(id).mode,"pinned");
+  assert.equal(f.view("huangtao").mode,"auto");
+});
+
+test("样本不足保留当前版本和健康状态，通知只含原因，重启后可重试并轮换复核",async t=>{
+  const f=fixture(t,"2.6.2");
+  const id="huolong";
+  const rows=[{id:"private-sample-id"},{id:"other-sample-id"}];
+  let deny=true;
+  f.state.probe=async ({samples})=>{
+    await samples.verify(rows,async()=>{
+      if(deny) throw Object.assign(new Error("sensitive-media-url"),{code:"RESTRICTED"});
+    });
+    return {...success,poster:true};
+  };
+  f.publish(2,{huolong:{version:"2.0.1"}});
+  await f.act("check",id);
+  for(let i=0;i<2;i++)assert.equal((await f.act("apply",id)).results[0].status,"insufficient");
+  const pending=f.view(id);
+  assert.equal(pending.status,"insufficient");
+  assert.equal(pending.version,"2.0.0");
+  assert.equal(pending.abnormal,false);
+  assert.equal(pending.probe.skipped,2);
+  assert.equal(pending.probe.action,"apply");
+  assert.equal(pending.probe.reason,"permission");
+  assert.equal(pending.lastError,"");
+  assert.equal(f.events.length,1);
+  assert.equal(f.events[0].reason,"insufficient");
+  assert.equal(f.events[0].probeReason,"permission");
+  assert.equal(f.events[0].version,"2.0.1");
+  assert.equal(pending.log[0].version,"2.0.1");
+  assert.equal(pending.nextCheckAt,f.state.now+24*hour);
+  f.open();deny=false;
+  assert.equal((await f.act("apply",id)).results[0].status,"updated");
+  assert.equal(f.view(id).version,"2.0.1");
+  f.open();
+  assert.equal(f.view(id).probe.poolSize,1);
+  assert.equal((await f.act("test",id,{settings:{}})).results[0].status,"passed");
+  assert.equal(f.view(id).probe.reused,1);
+  assert.equal(f.view(id).probe.action,"test");
+  await f.act("rollback",id,{version:"2.0.0"});
+  assert.equal(f.view(id).probe,null);
+  assert.doesNotMatch(JSON.stringify([f.view(id),f.events]),/sensitive-media-url|sample-id|samplePool/);
+  assert.doesNotMatch(readFileSync(f.hub.file,"utf8"),/sensitive-media-url|sample-id/);
+});
+
+test("更换待更新包的摘要后，不把上次样本不足的结论挂在新包上",async t=>{
+  const f=fixture(t,"2.6.2");
+  f.state.probe=async ({samples})=>{
+    await samples.verify([],async()=>{ throw new Error(); });
+  };
+  f.publish(2,{qimao:{version:"2.0.1"}});
+  await f.act("check");
+  await f.act("apply");
+  assert.equal(f.view().probe.status,"insufficient");
+  await f.act("check");
+  assert.equal(f.view().status,"insufficient");
+  f.publish(3,{qimao:{version:"2.0.2"}});
+  await f.act("check");
+  assert.equal(f.view().status,"available");
+  assert.equal(f.view().probe,null);
 });

@@ -2,7 +2,8 @@
 // 收件人及可见范围在每次读取和打开时重新核实。网页只能提交阅读动作。
 import {createHash} from 'node:crypto';
 import {fail} from './errors.mjs';
-import {sourceFailureText} from './source-health.mjs';
+import {sourceFailureText,posterFailureText} from './source-health.mjs';
+import {isProbeReason,probeText} from './sources/probe-reasons.mjs';
 
 const access=new Map([
   ['reservation','watch'],['date','watch'],['released','watch'],['download','watch'],['filled','watch'],
@@ -23,8 +24,12 @@ function options(p){
 }
 function fields(e){
   const row={};
+  if(e.kind==='source'&&e.poster===true&&!e.primaryReturn)row.poster=true;
+  if(e.kind==='hub'&&['failed','insufficient'].includes(e.reason)&&isProbeReason(e.probeReason))
+    row.probeReason=e.probeReason;
+  const cause=row.poster?posterFailureText:sourceFailureText;
   for(const k of ['source','seriesId','groupId','title','previousText','releaseText','taskId','reason','change','name']){
-    if(k==='reason'&&e.kind==='source'&&(e.recovered||e.primaryReturn||!sourceFailureText(e.reason)))continue;
+    if(k==='reason'&&e.kind==='source'&&(e.recovered||e.primaryReturn||!cause(e.reason)))continue;
     if(clean(e[k]))row[k]=clean(e[k]);
   }
   for(const k of ['count','season','nextCheckAt','at'])if(number(e[k]))row[k]=e[k];
@@ -77,6 +82,10 @@ function storageText(e,view,resolved){
 function priority(e,view,resolved){
   if(e.kind==='hub')return {level:['failed','reverted'].includes(e.reason)?'warning':'info',category:'数据源更新'};
   if(e.primaryReturn)return {level:'info',category:'已切回主站'};
+  if(e.kind==='source'&&e.poster){
+    if(e.recovered||resolved)return {level:'info',category:e.recovered?'海报已恢复':'已解除'};
+    return {level:'error',category:'海报异常'};
+  }
   if(e.kind==='premiere'&&['review','canceled'].includes(e.reason))
     return {level:'warning',category:e.reason==='review'?'预约待核实':'已取消上线'};
   if(e.kind==='storage'||e.kind==='source'){
@@ -112,11 +121,20 @@ function describe(e,view,resolved){
     case 'attention':return season+(e.reason==='metadata'?'资料待补':'分集下载未完成')+' · '+retry;
     case 'hub':{
       const labels={available:'有新的来源版本',updated:'来源已更新',installed:'来源已安装',failed:'来源更新失败，保留原版本',rollback:'已手动回退',reverted:'检测到异常，已回退并固定版本'};
+      const version=e.change?' · '+e.change:'';
+      const cause=isProbeReason(e.probeReason)?' · '+probeText(e.probeReason):'';
+      if(e.reason==='insufficient')return '可验证样本不足，保留当前版本'+
+        (e.probeReason==='samples'?'':cause)+'。请稍后重试'+version;
       const label=Object.hasOwn(labels,e.reason)?labels[e.reason]:'来源版本变更';
-      return label+(e.change?' · '+e.change:'');
+      return label+(e.reason==='failed'?cause:'')+version;
     }
     case 'source':{
       if(e.primaryReturn)return '主站验证通过，已从备用线路切回主站';
+      if(e.poster){
+        if(e.recovered)return '海报抽检通过，图片已能正常加载';
+        if(resolved)return '此前海报加载异常，现已恢复';
+        return '3 部不同短剧的海报均未加载成功 · '+(posterFailureText(e.reason)||'海报获取失败');
+      }
       if(e.recovered)return '来源已恢复';
       const cause=sourceFailureText(e.reason);
       if(resolved)return '此前'+(cause||'来源暂不可用')+'，现已恢复';
@@ -177,11 +195,12 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     const subject=kind==='premiere'&&data.reason==='candidate'?data.premiereRef:data.seriesId;
     if(!['source','storage','hub'].includes(kind)&&(!data.source||!subject))invalid();
     const object=[owner,data.source,subject,data.season];
-    const channel=['attention','download','filled'].includes(kind)?'task':kind;
+    // 海报和取流的恢复记录必须独立，旧版无事件摘要的恢复通知也只匹配原来的来源。
+    const channel=data.poster?'poster':['attention','download','filled'].includes(kind)?'task':kind;
     const stream=hash([channel,...object,input.origin]);
     const incident=['storage','source'].includes(kind)?[input.incident,data.primaryReturn?'primary':!!data.recovered]:null;
     // 来源异常与恢复按同一事故关联。故障阶段可能改变，旧版也没有原因字段。
-    const topicFor=state=>hash([kind,...object,state,kind==='source'?null:data.reason,kind==='files'||kind==='filled'?version:null]);
+    const topicFor=state=>hash([data.poster?'poster':kind,...object,state,kind==='source'?null:data.reason,kind==='files'||kind==='filled'?version:null]);
     const topic=topicFor(incident);
     // 只存原故障的主题摘要。备份可能在同一轮连续改变失败原因，成功回执对应整轮。
     if(incident&&input.incident&&data.recovered&&data.reason!=='backup')

@@ -12,6 +12,7 @@ import { playableDirectory, standaloneTotal } from "./episode-numbers.mjs";
 import { detailFailure } from "./availability.mjs";
 import { createPremiereIndex, searchPremiereHints } from "./hongguo-premiere-index.mjs";
 import { firstTitleKey } from "./hongguo-reminder.mjs";
+import { directPosterUrl } from "./sources/poster-direct-rules.mjs";
 import { createCardMetaStore, mergeCardMetadata, normalizeCoverUrl } from "./card-meta.mjs";
 import { createOfficial, dataDir } from "./official.mjs";
 import { createDeviceStore } from "./device.mjs";
@@ -663,7 +664,7 @@ async function appSeriesDirectory(rawId, fresh = false) {
 }
 
 const builtInPages = hongguoPages(platformDefaults("hongguo"), api);
-let publicPages = builtInPages;
+let publicPages = builtInPages, posterRules;
 function buildPremiereIndex(pages) {
   return createPremiereIndex(pages.premiere, {
     searchHints: async keyword=>(await appSearch(keyword,1)).premiereHints || [],
@@ -673,11 +674,12 @@ function buildPremiereIndex(pages) {
 let premiereIndex = buildPremiereIndex(publicPages);
 
 // 切换公开目录快照，不修改 vendor 内的 App 设备或播放通道。旧请求仍持有自己的解析器。
-export function setHongguoRules(raw) {
+export function setHongguoRules(raw, poster) {
   const rules = normalizePlatformRules("hongguo", raw);
   const builtin = JSON.stringify(rules) === JSON.stringify(platformDefaults("hongguo"));
   const pages = builtin ? builtInPages : hongguoPages(rules, createVendor(hongguoTransport(rules)));
   publicPages = pages;
+  posterRules = poster;
   premiereIndex = buildPremiereIndex(pages);
   provider.clearCache();
 }
@@ -685,12 +687,21 @@ export function setHongguoRules(raw) {
 export async function probeHongguoRules(raw, options = {}) {
   const rules = normalizePlatformRules("hongguo", raw);
   const client = createVendor(hongguoTransport(rules, options));
-  return probeHongguoPages(hongguoPages(rules,client), client, rules, options.signal);
+  return probeHongguoPages(hongguoPages(rules,client), client, rules, options.signal, options.samples,async result=>{
+    if (options.poster && result.posterRow) {
+      const row = result.posterRow;
+      result.posterItem = {id:row.series_id, title:row.series_name, cover:normalizeCoverUrl(
+        directPosterUrl("hongguo",options.poster,row,api.itemToCard(row).img))};
+    }
+    delete result.posterRow;
+    await options.validate?.(result);
+  });
 }
 
 // 只用同一条片单内的官方字段，不能用上传时间、更新时间或本机首次看到的时间代替。
 function listingCard(raw) {
   const row=api.itemToCard(raw),series=raw?.video_data??raw;
+  if(posterRules) row.img=directPosterUrl("hongguo",posterRules,series,row.img);
   if(row.url&&String(series?.series_id)===row.url){
     const seconds=String(series.first_visible_time??"");
     if(/^[1-9]\d{9}$/.test(seconds)&&Number(seconds)*1000<=Date.now())row.publishedAt=Number(seconds)*1000;
@@ -705,7 +716,7 @@ const card = (row) => ({
   ...(row.totalEpisodes&&{totalEpisodes:row.totalEpisodes}),
   id: String(row.url),
   title: String(row.title || "").trim(),
-  cover: normalizeCoverUrl(row.img || ""),
+  cover: normalizeCoverUrl(posterRules ? directPosterUrl("hongguo",posterRules,row,row.img) : row.img || ""),
   description: row.content || "",
   badge: row.desc || "",
   tags: row.tname || "",
@@ -741,7 +752,7 @@ const rankCard = (row) => ({
   ...(isMature(row) && {adult:true}),
   id: String(row.url || ""),
   title: String(row.title || ""),
-  cover: normalizeCoverUrl(row.img || ""),
+  cover: normalizeCoverUrl(posterRules ? directPosterUrl("hongguo",posterRules,row,row.img) : row.img || ""),
   remarks: row.desc || "",
   description: row.content || "",
   tags: row.tname || "",
@@ -902,7 +913,7 @@ export const provider = {
     try {
       const rows = await publicPages.search(keyword,page);
       if (Array.isArray(rows))
-        return { items: cards(rows.map(api.itemToCard)), page, channel: "ssr" };
+        return { items: cards(rows.map(listingCard)), page, channel: "ssr" };
     } catch {
       /* 搜索页已 CSR 化，SSR 兜底通常不可用 */
     }
@@ -976,7 +987,7 @@ export const provider = {
     if (seriesResult.status === "rejected" && seriesResult.reason?.code === "BAD_INPUT")
       throw seriesResult.reason;
     const publication=publicationFields(seriesResult.value,sid);
-    const websiteCard = series ? { ...card(api.itemToCard(series)), id: sid,
+    const websiteCard = series ? { ...card(listingCard(series)), id: sid,
       ...(publication?.score && {score:publication.score}),
       ...(publication?.year && {year:publication.year}),
       completionBadge: String(actual.episode_right_text || ""),

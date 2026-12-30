@@ -22,9 +22,12 @@ health.sample(id,"catalog").failure({code:"TIMEOUT",message:"https://secret.inva
 health.sample(id,"stream").success("web");
 health.scheduled(id,Date.now()+60_000);
 const now=Date.now();
+health.reportPosterProbe(id,{ok:true,at:now,samples:1,nextAt:now+3600000});
 const backup={active:"backup",current:"ok",candidate:"unknown",lastSwitchAt:now-7200000,
   primaryCheckedAt:now-60000,primaryNextCheckAt:now+3540000};
 const notice={kind:"source",id:1,category:"已切回主站",level:"info",title:"模拟来源",at:now,read:false};
+const posterDown={...notice,id:2,category:"海报异常",level:"error"};
+const posterRecovered={...notice,id:3,category:"海报已恢复"};
 let checks=0;
 const catalog={async health(source){
   checks++;
@@ -49,7 +52,7 @@ try{
       const url=new URL(route.request().url());
       if (url.origin!==origin) return route.abort();
       if (url.pathname==="/api/inbox") return route.fulfill({json:{scope:"guest",
-        prefs:{quiet:{enabled:false},muted:[]},items:url.searchParams.get("adult")==="1"?[notice]:[]}});
+        prefs:{quiet:{enabled:false},muted:[]},items:url.searchParams.get("adult")==="1"?[notice,posterDown,posterRecovered]:[]}});
       if (url.pathname.startsWith("/api/")&&!url.pathname.startsWith("/api/sources"))
         return route.fulfill({json:{items:[],classes:[]}});
       return route.continue();
@@ -67,7 +70,7 @@ try{
     await summary.press("Enter");
     const panel=row.locator(".src-report");
     const text=await panel.innerText();
-    for (const value of ["目录","取流","海报","落盘","未知","最近成功","请求超时","下次检查","官网兼容","切换原因","首块校验"])
+    for (const value of ["目录","取流","海报","海报抽检 · 通过 · 1 部","上次抽检","下次抽检","落盘","未知","最近成功","请求超时","下次检查","官网兼容","切换原因","首块校验"])
       assert.ok(text.includes(value),value);
     assert.doesNotMatch(text,/secret|SECRET|https?:/);
     assert.doesNotMatch(text,/主站复检|上次切换/);
@@ -117,9 +120,11 @@ try{
     }
     await page.locator('#btnManageClose').click();
     await page.locator('#btnInbox').dispatchEvent('click');
-    assert.equal(await page.locator('#inboxList [data-level="info"] .inbox-kind').innerText(),"已切回主站");
+    await page.locator('#inboxFeed').waitFor({state:'visible'});
+    assert.deepEqual(await page.locator('#inboxList [data-level="info"] .inbox-kind').allInnerTexts(),["已切回主站","海报已恢复"]);
     await page.locator('#inboxImportant').click();
-    assert.equal(await page.locator('#inboxList li').count(),0);
+    assert.equal(await page.locator('#inboxList li').count(),1);
+    assert.equal(await page.locator('#inboxList [data-level="error"] .inbox-kind').innerText(),"海报异常");
     assert.deepEqual(errors,[]);
     console.log(width+"px 来源管理、隐藏范围、键盘展开、自检刷新、主站复检和通知分类通过");
     await page.close();

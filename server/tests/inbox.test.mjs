@@ -185,3 +185,22 @@ test("来源版本通知限定管理员，受分级开关影响，与平台故�
   assert.ok(f.list(1).items.find(i=>i.subtitle.includes("2.0.1")&&i.category==="数据源更新"));
   assert.ok(f.list(1,true).items.some(i=>i.subtitle.includes("异常")&&i.level==="warning"));
 });
+
+test('源包样本不足为普通提示，已确认失败为重要提醒，仅管理员可读取固定原因',t=>{
+  const f=setup(t);
+  f.inbox.record(event('hub',1,{reason:'insufficient',probeReason:'permission',change:'2.0.1'}));
+  f.inbox.record(event('hub',2,{reason:'failed',probeReason:'poster_format',change:'2.0.1',adult:true}));
+  f.inbox.record(event('hub',3,{reason:'failed',seriesId:'1003',probeReason:'私人剧名和链接 https://private.invalid'}));
+  f.restart();
+  const hidden=f.list(1).items;
+  assert.equal(hidden.length,2);
+  assert.equal(hidden[1].level,'info');
+  assert.match(hidden[1].subtitle,/样本不足.*保留.*访问.*重试.*2\.0\.1/);
+  assert.doesNotMatch(hidden[1].subtitle,/失败|来源异常/);
+  assert.equal(hidden[0].level,'warning');
+  assert.doesNotMatch(JSON.stringify(f.db.prepare('SELECT payload FROM inbox_event').all()),/私人剧名|private\.invalid/);
+  const all=f.list(1,true).items;
+  assert.equal(all[1].level,'warning');
+  assert.match(all[1].subtitle,/更新失败.*海报格式.*2\.0\.1/);
+  for(const uid of [0,2])assert.deepEqual(f.list(uid,true).items,[]);
+});

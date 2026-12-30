@@ -57,12 +57,12 @@ export function nfo(detail, seriesName, season, previous = "") {
   return (previous ? previous.slice(0, -end.length) : start) + fields.join("") + end;
 }
 
-async function externalImage(href, request, signal = AbortSignal.timeout(12000)) {
+async function externalImage(href, request, signal = AbortSignal.timeout(12000), image) {
   signal.throwIfAborted();
-  const u = new URL(href);
+  const u = new URL(image?.href||href);
   if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw new Error("invalid image URL");
-  const res = await request(u.href, { signal, timeoutMs: 8000, allowPrivate: false,
-    headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", accept: "image/*", "accept-encoding": "identity" } });
+  const res = await request(u.href, { signal, timeoutMs: 8000, allowPrivate: false, ...(image && {strictGlobal:true}),
+    headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", accept: "image/*", "accept-encoding": "identity", ...image?.headers } });
   if (!res.ok) { res.discard?.(); throw new Error("image unavailable"); }
   return readResponseLimited(res, { signal, maxBytes: MAX_IMAGE, timeoutMs: 8000 });
 }
@@ -71,7 +71,7 @@ async function posterImage(detail, catalog, request, fresh=false, signal) {
   // 站内封面按来源与作品 ID 查询，不把来源返回的相对地址交给通用 HTTP 客户端。
   const { source, cover } = detail;
   const id = detail.seriesId || detail.id;
-  if (cover && !cover.startsWith("/api/cover?")) return externalImage(cover, request, signal);
+  if (cover && !cover.startsWith("/api/cover?")) return externalImage(cover, request, signal, catalog?.imageRequest?.(cover,source));
   const result = fresh ? await catalog.cover(source, String(id), {fresh,title:detail.title}) : await catalog.cover(source, String(id));
   return result.jpeg || externalImage(result.href, request, signal);
 }

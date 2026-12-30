@@ -1,6 +1,7 @@
 // 剧果公开目录与访客播放。会话只留在宿主内存里，既不下发到浏览器也不传给 JS 源。
 import { randomUUID } from "node:crypto";
 import { safeFetch } from "../net.mjs";
+import { attachHuangjuProbeOrder } from "./probe-episode.mjs";
 import { fail } from "../errors.mjs";
 import { withTimeout } from "../util.mjs";
 import { readResponseLimited } from "./runtime.mjs";
@@ -90,7 +91,9 @@ function lookupSession(sessions, key, target) {
   };
 }
 
-function card(row, rules) {
+import {directPosterUrl} from "./poster-direct-rules.mjs";
+
+function card(row, rules, poster) {
   valid(typeof row?.slug === "string" && row.slug.length > 0, "作品编号异常");
   const id = row.slug + "-" + row.id;
   valid(BOOK.test(id) && typeof row.title === "string" && row.title.trim() && Number.isSafeInteger(row.id), "作品字段异常");
@@ -102,7 +105,7 @@ function card(row, rules) {
   const description = [readPlatformField(row, rules.fields.description), row.summary].find(text =>
     typeof text === "string" && text.trim() && text.trim() !== row.title.trim());
   return {
-    vod_id: id, vod_name: String(row.title), vod_pic: cover,
+    vod_id: id, vod_name: String(row.title), vod_pic: poster ? directPosterUrl("huangju",poster,rules.fields.cover==="coverUrl" ? row : {...row,coverUrl:readPlatformField(row,rules.fields.cover) || row.coverUrl},cover) : cover,
     fanart: [row.coverWide, row.coverHUrl].find(v => v && v !== cover && URL.canParse(v) && isMedia(new URL(v), rules.media)) || "",
     vod_tag: [...new Set([row.category?.name, ...tags].filter(Boolean))].join("/"),
     vod_content: description || "",
@@ -115,7 +118,7 @@ function card(row, rules) {
   };
 }
 
-function topicCards(html, rules) {
+function topicCards(html, rules, poster) {
   const canonical = /<link\b[^>]*rel="canonical"[^>]*href="([^"]+)"/i.exec(html);
   valid(canonical?.[1] === SITE + "/topic/" + TOPIC, "专题地址不匹配");
   const items = new Map();
@@ -126,13 +129,13 @@ function topicCards(html, rules) {
     const total = /(?:^|\D)([1-9]\d{0,5})\s*集/.exec(body.replace(/<[^>]+>/g, " "))?.[1];
     const title = name.replace(/&(amp|quot|#x27|lt|gt);/g, (_, key) =>
       ({ amp: "&", quot: '"', "#x27": "'", lt: "<", gt: ">" })[key]);
-    items.set(id, card({ slug, id: Number(id), title, coverUrl: src.replace(/&amp;/g, "&"), totalEpisodes: Number(total) }, rules));
+    items.set(id, card({ slug, id: Number(id), title, coverUrl: src.replace(/&amp;/g, "&"), totalEpisodes: Number(total) }, rules, poster));
   }
   valid(items.size > 0, "官网未提供可识别的专题内容");
   return [...items.values()];
 }
 
-export function createHuangjuRuntime(request = safeFetch, {rules:input, isolated = false, signal} = {}) {
+export function createHuangjuRuntime(request = safeFetch, {rules:input, poster, isolated = false, signal} = {}) {
   const rules = normalizePlatformRules("huangju", input);
   const {api:API, paths, fields, timeoutMs} = rules;
   // 候选自检不占用、淘汰正式会话。热更新前已签发的短期会话仅对原媒体域有效。
@@ -172,7 +175,7 @@ export function createHuangjuRuntime(request = safeFetch, {rules:input, isolated
     const n = Number(page);
     valid(Number.isSafeInteger(n) && n >= 1 && n <= MAX_PAGE, "页码无效", "BAD_INPUT");
     if (tid === "topic:" + TOPIC && !keyword) {
-      const list = n === 1 ? topicCards((await read(SITE + "/topic/" + TOPIC)).text, rules) : [];
+      const list = n === 1 ? topicCards((await read(SITE + "/topic/" + TOPIC)).text, rules, poster) : [];
       return { page: n, pagecount: 1, hasMore: false, list };
     }
     // 官网剧场为推荐、热播、新剧榜返回含海报和简介的完整卡片，分类和搜索走另一分页协议。
@@ -199,15 +202,15 @@ export function createHuangjuRuntime(request = safeFetch, {rules:input, isolated
       items.every(row => Number.isSafeInteger(row?.id) && row.id > 0), "首页榜单数据无效");
     const pages = Math.min(MAX_PAGE, Math.ceil(data.total / size));
     const list = items.map((row, i) => chart
-      ? { ...card(row, rules), bang: CHARTS.get(tid), rank: (n - 1) * size + i + 1 }
-      : card(row, rules));
+      ? { ...card(row, rules, poster), bang: CHARTS.get(tid), rank: (n - 1) * size + i + 1 }
+      : card(row, rules, poster));
     return { list, page: n, pagecount: pages, hasMore: n < pages && list.length > 0 };
   }
 
   async function series(id) {
     valid(BOOK.test(id), "剧目编号无效", "BAD_INPUT");
     const { data } = await api(paths.series + "/" + id);
-    const item = card(data, rules);
+    const item = card(data, rules, poster);
     const rows = readPlatformField(data, fields.episodes);
     valid(item.vod_id === id && Array.isArray(rows), "详情不匹配");
     // 在过滤访问权限前统计，重复编号与重复 ID 的所有候选都不用于播放。
@@ -268,6 +271,7 @@ export function createHuangjuRuntime(request = safeFetch, {rules:input, isolated
     },
     async detail(id) {
       const { item, episodes } = await series(id);
+      if (isolated) attachHuangjuProbeOrder(item,id,episodes);
       item.vod_play_from = "剧果公开分集";
       item.vod_play_url = episodes.map(ep => "第" + ep.epNo + "集$" + id + ":" + ep.id).join("#");
       return { list: [item] };

@@ -6,14 +6,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import {randomUUID} from "node:crypto";
 import {fail} from "../errors.mjs";
 import {createHuolongCatalog} from "./huolong-catalog.mjs";
-import {createHuolongMedia} from "./huolong-media.mjs";
+import {createHuolongMedia,huolongTitleReason} from "./huolong-media.mjs";
+import {probeReason,probeText} from "./probe-reasons.mjs";
 
 const HOUR = 3600000;
 const SAME = (a,b) => a && b && a.id === b.id && a.title === b.title &&
   a.vids.length === b.vids.length && a.vids.every((v,i)=>b.vids[i]===v);
 function valid(item) {
-  return item && /^[a-zA-Z0-9]{15}$/.test(item.id) && typeof item.title==="string" && item.title.trim() &&
-    Array.isArray(item.vids) && item.vids.length && item.vids.every(v=>/^[a-zA-Z0-9]{11}$/.test(v)) &&
+  return item && typeof item.id==="string" && /^[a-zA-Z0-9]{15}$/.test(item.id) && !huolongTitleReason(item.title) &&
+    Array.isArray(item.vids) && item.vids.length && Array.from(item.vids).every(v=>typeof v==="string" && /^[a-zA-Z0-9]{11}$/.test(v)) &&
     new Set(item.vids).size===item.vids.length;
 }
 function vod(item) {
@@ -21,7 +22,7 @@ function vod(item) {
   return {vod_id:item.id,vod_name:item.title,vod_pic:item.cover,vod_content:item.desc,tags:item.tags,
     vod_total:n,vod_finished:item.finished, vod_remarks:n+"集"+(item.finished===true?" · 已完结":item.finished===false?" · 更新中":"")};
 }
-export function createHuolongRuntime(dataDir,{rules,catalog=createHuolongCatalog(undefined,{rules}),media=createHuolongMedia({rules}),now=Date.now,sourceHealth}={}) {
+export function createHuolongRuntime(dataDir,{rules,poster,catalog=createHuolongCatalog(undefined,{rules,poster}),media=createHuolongMedia({rules}),now=Date.now,sourceHealth}={}) {
   const file=path.join(dataDir,"huolong-verified.json");
   const stopping=new AbortController();
   const verified=new Map(), queue=new Map(), cooldown=new Map(), views=new Map(), sessions=new Map();
@@ -105,8 +106,11 @@ export function createHuolongRuntime(dataDir,{rules,catalog=createHuolongCatalog
         return;
       } catch (error) {
         // 仅短暂的网络/服务错误重试。授权、集号或清单异常不能放宽。
-        if (attempt>=2 || !["UPSTREAM","BUSY","TIMEOUT"].includes(error.code)) {
-          if(!closed && !job.cancel) sample?.failure(error);
+        const reason=probeReason(error);
+        if (attempt>=2 || !["UPSTREAM","BUSY","TIMEOUT"].includes(error.code) ||
+            !["network","timeout","unknown"].includes(reason)) {
+          if (!closed && !job.cancel && !["permission","preview","identity","episode"].includes(reason))
+            sample?.failure(error);
           throw error;
         }
         log(item.id+" 第 "+(i+1)+" 集请求中断，重试 "+(attempt+1)+"/2");
@@ -142,9 +146,10 @@ export function createHuolongRuntime(dataDir,{rules,catalog=createHuolongCatalog
     } catch(e) {
       if (closed || job.cancel) return;
       invalidate(item.id);
-      const denied=e.code==="RESTRICTED";
+      const reason=probeReason(e), denied=e.code==="RESTRICTED" || ["permission","preview","identity","episode"].includes(reason);
       cooldown.set(item.id,now()+(denied?6*HOUR:10*60000));
-      log(item.id+(job.done<order.length?" 第 "+(order[job.done]+1)+" 集":" 目录复核")+(denied?"未开放，跳过":"验证中断，稍后重查"));
+      log(item.id+(job.done<order.length?" 第 "+(order[job.done]+1)+" 集":" 目录复核")+
+        " · "+probeText(reason)+(denied?"，已跳过":"，稍后重查"));
     } finally {
       active=null;
       schedule(1000);
@@ -168,6 +173,13 @@ export function createHuolongRuntime(dataDir,{rules,catalog=createHuolongCatalog
   }
   // 只读取已取得的官方榜位。分类页末尾补入的可播放剧目不能当作上榜。
   const isVerified=id=>!closed&&!!current(String(id));
+  // 只提供近期完整片单的副本作预检候选。调用方仍须从当前官方目录重新核验，不复用播放资格。
+  function verifiedSamples(limit=3) {
+    if (closed || !Number.isSafeInteger(limit) || limit<1) return [];
+    return available().filter(row=>valid(row) && row.checked===row.vids.length && Number.isSafeInteger(row.checkedAt))
+      .sort((a,b)=>b.checkedAt-a.checkedAt).slice(0,Math.min(limit,6))
+      .map(({id,title,vids})=>({id,title,vids:[...vids]}));
+  }
   function featuredRanks(){
     const ranks={hot:new Map(),new:new Map()};
     for(const tid of ["hot","new"]){
@@ -254,14 +266,14 @@ export function createHuolongRuntime(dataDir,{rules,catalog=createHuolongCatalog
   async function play(key,download) {
     const [id,vid,...extra]=String(key).split(":");
     const item=current(id),i=item?.vids.indexOf(vid)??-1;
-    if(i<0 || extra.length) throw fail("NOT_FOUND","此集未通过免费校验，请刷新片单");
+    if(i<0 || extra.length) throw Object.assign(fail("NOT_FOUND","此集未通过免费校验，请刷新片单"),{probeReason:"episode"});
     let resolved;
     try {resolved=await media.resolve({id,title:item.title,vid,number:i+1,orderedVids:item.vids});}
     catch(e){
       if(e.code==="RESTRICTED") {
         invalidate(id);
         cooldown.set(id,now()+6*HOUR);
-        throw fail("NOT_FOUND","火龙暂未开放完整正片");
+        throw Object.assign(fail("NOT_FOUND","火龙暂未开放完整正片"),{probeReason:probeReason(e)});
       }
       throw e;
     }
@@ -316,7 +328,7 @@ export function createHuolongRuntime(dataDir,{rules,catalog=createHuolongCatalog
     if(method==="play") return play(second,third===true);
     throw fail("BAD_INPUT","不支持此操作");
   }
-  return {call,startChecks,logs,status,isVerified,featuredRanks,playlist,segment,dispose(){
+  return {call,startChecks,logs,status,isVerified,verifiedSamples,featuredRanks,playlist,segment,dispose(){
     sourceHealth?.scheduled("huolong",null);
     closed=true; stopping.abort(); clearTimeout(timer);clearTimeout(refreshJob);clearInterval(refreshTimer);
     queue.clear();sessions.clear();return media.close();

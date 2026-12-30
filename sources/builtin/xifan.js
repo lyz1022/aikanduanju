@@ -70,6 +70,7 @@ function toItem(vod) {
   return {
     vod_id: id + "#" + text(vod.source),
     vod_name: cleanText(vod.title) || ("短剧 " + id),
+    ...(typeof projectPoster==="function" ? projectPoster(vod) : {}),
     vod_pic: text(vod.coverImageUrl),
     vod_remarks: remarks.join(" · ")
   };
@@ -203,6 +204,7 @@ async function detail(id) {
     list: [{
       vod_id: raw,
       vod_name: cleanText(data.title) || ("短剧 " + duanjuId),
+      ...(typeof projectPoster==="function" ? projectPoster(data) : {}),
       vod_pic: text(data.coverImageUrl),
       vod_content: cleanText(data.desc),
       vod_remarks: remarks.join(" · "),

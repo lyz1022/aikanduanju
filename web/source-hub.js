@@ -23,13 +23,16 @@ window.createSourceHub = function ({
   };
   const activity = {
     ...labels, mode:'更改更新方式', updated:'更新成功', installed:'安装成功',
-    reverted:'异常自动回退', failed:'更新失败'
+    reverted:'异常自动回退', failed:'更新失败', insufficient:'样本不足'
   };
-  const tabs = [['all','全部'],['available','可更新'],['abnormal','异常'],['disabled','已停用']];
+  const tabs = [['all','全部'],['available','可更新'],['insufficient','待核验'],['abnormal','异常'],['disabled','已停用']];
   let filter = 'all', expanded = '', section = 'update', draft = null;
   const writable = () => globalThis.aikanFamily?.can('admin') !== false && (state.managementEnabled || state.tokenRequired);
   const disabled = s => !!s.disabled;
-  const abnormal = s => !disabled(s) && (s.abnormal || !!s.lastError || ['failed','incompatible'].includes(s.status));
+  const posterDown = s => s.health?.posterProbe?.incidentOpen;
+  const insufficient = s => !disabled(s) && s.probe?.status==='insufficient';
+  const abnormal = s => !disabled(s) && (s.abnormal || posterDown(s) ||
+    s.status!=='insufficient' && (!!s.lastError || ['failed','incompatible'].includes(s.status)));
   const available = s => s.installed && !disabled(s) && s.updateAvailable && s.compatible !== false;
   const applicable = s => available(s) && s.mode !== 'pinned' && s.status !== 'checking';
   const when = ts => ts ? new Date(ts).toLocaleString('zh-CN', {
@@ -89,11 +92,12 @@ window.createSourceHub = function ({
       const tally=action==='check' ? '发现更新 '+count('available')+' 个' : '已更新 '+count('updated')+' 个';
       status('共处理 '+results.length+' 个来源，'+tally+
         (count('waiting')?'，等待空闲 '+count('waiting')+' 个':'')+(count('skipped')?'，跳过 '+count('skipped')+' 个':'')+
+        (count('insufficient')?'，样本不足 '+count('insufficient')+' 个':'')+
         (failed.length?'，异常 '+failed.length+' 个':''),failed.length>0);
       return;
     }
     const result=results.find(r=>r.id===s.id) || results[0];
-    const fallback={available:'有新版本可用',waiting:'等待空闲',updated:'已更新',incompatible:'与当前应用版本不兼容',
+    const fallback={insufficient:'可验证样本不足，本次未更改配置或版本，请稍后重试',available:'有新版本可用',waiting:'等待空闲',updated:'已更新',incompatible:'与当前应用版本不兼容',
       saved:'已保存更新方式',configure:'已保存配置',defaults:'已恢复默认设置',installed:'已安装',enable:'已启用',disable:'已停用',
       rollback:'已回退并固定版本',reset:'已恢复内置版本并固定',failed:'操作失败',skipped:'操作已跳过，请核对版本和更新方式',
       idle:action==='check'?'未发现更新':'', 'not-modified':'已是最新版本'};
@@ -118,7 +122,7 @@ window.createSourceHub = function ({
       if (!r.ok || !r.hub?.enabled) throw new Error('来源状态未返回，请重新打开查看');
       page.hub=r.hub;
       const results=r.results || [];
-      const success=!results.some(item=>['failed','incompatible','error','skipped','waiting'].includes(item.status));
+      const success=!results.some(item=>['failed','incompatible','error','skipped','waiting','insufficient'].includes(item.status));
       if (success && ['configure','defaults','reset','rollback','apply','disable','enable'].includes(action)) draft=null;
       summary(action,s,results);
       // 安装、启停后重新取授权范围。更新和回退也可能改变名称，平台菜单应读取切换后的实际清单。
@@ -149,7 +153,7 @@ window.createSourceHub = function ({
     legacy.disabled=true;
     const hub=page.hub, sources=hub.sources, ids=new Set(sources.map(s=>s.id));
     const custom=state.sources.filter(s=>!ids.has(s.id));
-    const groups={all:[...sources,...custom],available:sources.filter(available),
+    const groups={all:[...sources,...custom],available:sources.filter(available),insufficient:sources.filter(insufficient),
       abnormal:[...sources,...custom].filter(abnormal),disabled:sources.filter(disabled)};
     const scroll=list.scrollTop;
     const scope=$('updateScope');
@@ -158,6 +162,8 @@ window.createSourceHub = function ({
     scope.append(node('span','hub-sync','GitHub · '+when(hub.lastCheckAt)));
     filters.replaceChildren();
     for (const [id,name] of tabs) {
+      // 没有抽检报告的旧服务仍保留原来的四项筛选。
+      if (id==='insufficient' && !groups[id].length && filter!==id) continue;
       const tab=button(name,()=>{
         if (id===filter) return;
         filter=id; expanded=''; draft=null; status(''); list.scrollTop=0;
@@ -173,7 +179,7 @@ window.createSourceHub = function ({
       list.append(ids.has(s.id) ? rowFor(s) : sourceRow(s,state.source));
     }
     if (!list.children.length) list.append(node('p','hub-empty',{
-      all:'暂无可管理的数据源',available:'暂时没有可用更新',abnormal:'当前没有异常来源',disabled:'没有已停用的数据源'
+      all:'暂无可管理的数据源',available:'暂时没有可用更新',insufficient:'当前没有待核验的来源',abnormal:'当前没有异常来源',disabled:'没有已停用的数据源'
     }[filter]));
     list.scrollTop=scroll;
     const check=command('check',null,'检查全部');
@@ -196,9 +202,12 @@ window.createSourceHub = function ({
     info.append(name,node('span','srcid',s.id));
     const current=state.source===s.id && s.installed && !s.disabled;
     if (current) info.append(tag('使用中','on'));
-    const issue=s.compatible===false?'版本不兼容':s.status==='failed'?'更新失败':s.abnormal?'来源异常':s.lastError?'检查异常':'';
+    const sourceDown=s.abnormal && (!posterDown(s) || s.health.incidentOpen);
+    const issue=s.compatible===false?'版本不兼容':s.status==='failed'?'更新失败':sourceDown?'来源异常':s.lastError && s.status!=='insufficient'?'检查异常':'';
     const note=s.disabled?'已停用':issue || (s.status==='waiting'?'等待空闲':s.status==='checking'?'检查中':!s.installed?'可安装':'');
     if (note) info.append(tag(note,!s.disabled && issue?'warn':'hub-note'));
+    if (!s.disabled && posterDown(s)) info.append(tag('海报异常','warn'));
+    if (insufficient(s)) info.append(tag('样本不足','hub-pending'));
     const meta=node('div','srctags');
     meta.append(tag(s.installed?ver(s.version):ver(s.availableVersion),'ver'));
     if (available(s)) meta.append(tag('→ '+ver(s.availableVersion),'hub-new'));
@@ -270,6 +279,31 @@ window.createSourceHub = function ({
     }
     return box;
   }
+  function probeReport(content,s) {
+    const p=s.probe;
+    if (s.disabled || !writable() || !['passed','insufficient','failed'].includes(p?.status)) return;
+    const title=p.action==='test'?'线路试连':p.action==='configure'?'配置核验':
+      p.action==='apply'?'源包更新预检':p.action==='install'?'源包安装预检':'最近验证';
+    const outcome=p.status==='passed'?'通过':p.status==='insufficient'?'样本不足':'未通过';
+    const box=node('section','hub-probe');
+    box.dataset.status=p.status;
+    const head=node('div','hub-probe-heading');
+    head.append(node('strong','',title+' · '+outcome));
+    if (p.at) head.append(node('time','',when(p.at)));
+    box.append(head);
+    // 只取服务端生成的说明和计数，不渲染样本、原始错误或具体请求。
+    if (p.message) box.append(node('p','hub-probe-message',p.message));
+    const counts=[];
+    for (const [key,label] of [['samples','本次检查'],['skipped','跳过'],['reused','复核旧样本'],['poolSize','近 7 天已核实']]) {
+      if (Number.isSafeInteger(p[key]) && p[key]>=0) counts.push(node('span','',label+' '+p[key]+' 部'));
+    }
+    if (counts.length) {
+      const stats=node('div','hub-probe-stats');
+      stats.append(...counts);
+      box.append(stats);
+    }
+    content.append(box);
+  }
   function overview(content,s) {
     const add=(text,cls='')=>content.append(node('p',cls,text));
     if (s.installed) {
@@ -283,8 +317,9 @@ window.createSourceHub = function ({
       content.append(label);
       add(modes[s.mode][1]);
       add('上次检查 '+when(s.lastCheckAt)+(page.hub.scheduler && s.nextCheckAt?' · 下次 '+when(s.nextCheckAt):''));
-      if (s.lastError) add(s.lastError,'hub-error');
+      if (s.lastError && s.status!=='insufficient' && s.lastError!==s.probe?.message) add(s.lastError,'hub-error');
     }
+    probeReport(content,s);
     if (s.changelog) add('更新说明 · '+s.changelog,'hub-notes');
     if (s.compatible===false) add('此版本不兼容当前应用。'+(s.minAppVersion?'支持的应用版本为 '+ver(s.minAppVersion)+(s.maxAppVersion?' 至 '+ver(s.maxAppVersion):' 及以上'):''),'hub-error');
     if (s.installed && !s.disabled && applicable(s)) {
@@ -426,7 +461,9 @@ window.createSourceHub = function ({
     }
     if (s.custom) actions.append(command('defaults',s,null,{},'清除「'+s.name+'」本机配置，使用当前版本的默认值？'));
     actions.append(submit('test'),submit('configure'));
-    form.append(actions); content.append(form);
+    form.append(actions);
+    content.append(form);
+    if (['test','configure'].includes(s.probe?.action)) probeReport(content,s);
   }
   return {render,reset};
 };

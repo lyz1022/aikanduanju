@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 import { deflateSync } from "node:zlib";
 import { render, extractPosterCandidates, pageUrl } from "../poster-browser.mjs";
 import { createCovers } from "../covers.mjs";
+import { captureDefaults } from "../sources/poster-capture-rules.mjs";
 const site = new URL(pageUrl("huangguo","/ai-duanju/"));
 const base = "https://pic.moving.cn";
 const original = [base+"/a.jpg?auth_key=demo",base+"/b.png"];
@@ -163,5 +164,47 @@ try {
     assert.equal(requested.filter(u=>u===site.origin+"/search/video/"+encodeURIComponent("测试 第三季")+"/").length,1);
     assert.equal(requested.filter(u=>u===latestURL).length,result===wrap(latestCard)?1:0);
   }
-  console.log("黄果及黄桃模拟目录通过。已验证压缩图优先、3.5 MB 原图回退、单剧补档、隐藏分类、错误分流和地址限制。");
+  for (const source of ["huangguo","huangtao"]) {
+    const doc = new URL(pageUrl(source,"/ai-duanju/"));
+    const rules = {...captureDefaults(source), links:["cover-new"],attribute:"data-image",priority:"original",
+      referer:"image",accept:"modern",signature:"sig",thumbnailPath:"/size",thumbnailSuffix:".png",
+      families:[{original:"img",thumbnail:"thumb",suffix:"com",hosts:["initial"],rotate:true}]};
+    const original="https://img.relocated.com/card.jpg?sig=demo", small="https://thumb.relocated.com/size/card.jpg.png";
+    const cdn='define({"webp":{"enabled":true,"base":"https://thumb.relocated.com","hosts":["img.relocated.com"]}});';
+    const basepath = source==="huangguo" ? "video" : "drama";
+    const html='<a class="cover-new" href="/'+basepath+'/23/"><img width="160" height="200" data-image="'+original+'"></a>';
+    const script=`(async()=>{const img=document.images[0];let res;
+      try { res=await fetch("${small}"); } catch { res=await fetch(img.dataset.image); }
+      img.src=URL.createObjectURL(await res.blob());
+    })();`;
+    const file=(body,contentType)=>({body:Buffer.from(body),contentType});
+    for (const failure of [false,true]) {
+      const calls=[],done=[];
+      const request=async (url,referer,signal,strict,raw,accept)=>{
+        if(url===doc.href)return file(html+'<script src="/static/changed.js"></script>',"text/html");
+        if(url===doc.origin+"/cdn-config.js")return file(cdn,"application/javascript");
+        if(url===doc.origin+"/static/changed.js")return file(script,"application/javascript");
+        calls.push([url,referer,strict,raw,accept]);
+        if(failure && raw)throw new Error("missing original");
+        return file(image,"image/png");
+      };
+      await render(browser,source,doc.href,(id,b)=>done.push([id,b.toString("hex",0,3)]),request,
+        undefined,"23",undefined,rules,undefined,true);
+      const expected=[original,...(failure?[small]:[])];
+      assert.deepEqual(calls,expected.map(url=>[url,new URL(url).origin+"/",true,url===original,"image/avif,image/webp,image/jpeg,image/png"]));
+      assert.deepEqual(done,[["23","ffd8ff"]]);
+    }
+    // 原生 src 图片同样要求正确的剧号、配置配对和浏览器像素解码。
+    const direct = {...rules,attribute:"src",referer:"none",accept:"image"};
+    const requests=[],decoded=[];
+    await render(browser,source,doc.href,id=>decoded.push(id),async(url,ref,signal,strict,raw,accept)=>{
+      if(url===doc.href)return file(html.replace("data-image=","src="),"text/html");
+      if(url===doc.origin+"/cdn-config.js")return file(cdn,"application/javascript");
+      requests.push([url,ref,accept]);
+      return file(image,"image/png");
+    },undefined,"23",undefined,direct,undefined,true);
+    assert.deepEqual(decoded,["23"]);
+    assert.ok(requests.length && requests.every(([url,ref,accept])=>url===original && !ref && accept==="image/*"));
+  }
+  console.log("黄果及黄桃模拟目录通过。已验证图床轮换、海报选择器、请求头、两种优先级与回退、3.5 MB 原图、单剧补档、隐藏分类、错误分流和地址限制。");
 } finally {await browser.close()}

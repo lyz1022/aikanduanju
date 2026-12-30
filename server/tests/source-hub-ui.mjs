@@ -29,13 +29,17 @@ function directory(){
         {version:'2.6.0',changelog:'修复线路选择'},{version:'2.5.0',builtin:true}],...extra};
   };
   return {enabled:true,scheduler:true,intervalHours:24,abnormalMinutes:30,lastCheckAt:now,sources:[
-    source('hongguo','红果短剧'),
+    source('hongguo','红果短剧',{status:'insufficient',probe:{action:'apply',status:'insufficient',reason:'preview',
+      samples:6,skipped:6,reused:0,poolSize:2,at:now,message:'可验证样本不足（仅提供预告或试看），当前版本不变。请稍后重试。',
+      rawError:'https://private.invalid/path?token=SECRET',title:'保密剧名'}}),
     source('hema','河马剧场',{status:'available',updateAvailable:true,availableVersion:'2.6.2',changelog:'修复首页 <script>unsafe()</script>'}),
-    source('huangguo','分级站点',{adult:true,abnormal:true,custom:true}),
+    source('huangguo','分级站点',{adult:true,abnormal:true,custom:true,health:{...health,incidentOpen:false,
+      posterProbe:{status:'failed',incidentOpen:true,checkedAt:now,nextAt:now+3600000,samples:3,lastFailure:'海报获取失败'}}}),
     source('niuniu','已归档'),
     source('reviewed','新来源',{installed:false,version:'',versions:[],changelog:'新增已审核来源'}),
     source('disabled','离线站点',{disabled:true}),
-    source('broken','目录异常',{status:'failed',lastError:'未通过校验'}),
+    source('broken','目录异常',{status:'failed',lastError:'未通过校验',
+      probe:{action:'apply',status:'failed',reason:'timeout',at:now,message:'请求超时，请检查线路后重试。'}}),
     source('future','需要升级应用',{status:'incompatible',compatible:false,updateAvailable:true})
   ]};
 }
@@ -64,6 +68,11 @@ async function exercise(width,height,adult,role='admin'){
       if (offline) return route.fulfill({status:503,json:{error:'暂时不可用'}});
       const s=hub.sources.find(s=>s.id===id);
       if (action==='mode') s.mode=body.mode;
+      if (action==='test') {
+        s.probe={action:'test',status:'passed',reason:'',samples:1,skipped:0,reused:1,poolSize:3,at:now,
+          message:'样本验证通过，已复核历史样本。'};
+        s.status='passed';
+      }
       if (action==='disable') s.disabled=true;
       if (action==='enable') s.disabled=false;
       if (action==='install') s.installed=true;
@@ -130,7 +139,7 @@ async function exercise(width,height,adult,role='admin'){
   const layout=async name=>{
     const issues=await panel.evaluate(root=>{
       const bad=[];
-      for (const e of root.querySelectorAll('.modal-box,.srclist,.hub-tabs,.hub-row,.hub-panel,.hub-field,.hub-backup,.modal-actions,.hub-prompt,.hub-actions,button')){
+      for (const e of root.querySelectorAll('.modal-box,.srclist,.hub-tabs,.hub-row,.hub-panel,.hub-field,.hub-backup,.modal-actions,.hub-prompt,.hub-actions,.hub-probe,.hub-probe-heading,.hub-probe-stats,button')){
         const box=e.getBoundingClientRect();
         if (!box.width) continue;
         if (e.scrollWidth>e.clientWidth+1 || box.left<0 || box.right>innerWidth || (e.tagName==='BUTTON' && box.height<43))
@@ -149,7 +158,29 @@ async function exercise(width,height,adult,role='admin'){
   assert(!await panel.locator('#updateAllSources').isVisible());
   assert.equal(await panel.locator('.hub-row .src-report').count(),adult?5:4);
   await layout('overview');
+  assert.equal(await panel.locator('.hub-tabs .hub-tab').evaluateAll(tabs=>new Set(tabs.map(t=>t.offsetTop)).size),1);
+  await filter('insufficient').click();
+  assert.equal(await panel.locator('.hub-row').count(),1);
+  const waiting=row('hongguo');
+  await waiting.locator('.hub-manage').click();
+  assert.match(await waiting.innerText(),/源包更新预检 · 样本不足/);
+  assert.match(await waiting.innerText(),/仅提供预告或试看.*当前版本不变/);
+  assert.deepEqual(await waiting.locator('.hub-probe-stats span').allTextContents(),['本次检查 6 部','跳过 6 部','复核旧样本 0 部','近 7 天已核实 2 部']);
+  assert.doesNotMatch(await waiting.innerText(),/来源异常|更新失败|私人|保密剧名|SECRET|private.invalid/);
+  await layout('insufficient');
   await filter('abnormal').click();assert.equal(await panel.locator('.hub-row').count(),adult?3:2);
+  assert.equal(await waiting.count(),0);
+  await row('broken').locator('.hub-manage').click();
+  assert.match(await row('broken').innerText(),/源包更新预检 · 未通过/);
+  await layout('failed');
+  if (adult) {
+    const poster=row('huangguo');
+    assert.match(await poster.innerText(),/海报异常/);
+    assert.doesNotMatch(await poster.innerText(),/来源异常/);
+    await poster.locator('.src-report summary').click();
+    assert.match(await poster.innerText(),/海报抽检 · 异常 · 3 部[\s\S]*上次抽检[\s\S]*海报获取失败[\s\S]*下次抽检/);
+    await layout('poster');
+  }
   await filter('disabled').click();assert.equal(await row('disabled').count(),1);
   await filter('available').click();assert.equal(await row('hema').count(),1);
   await row('hema').locator('.hub-manage').click();
@@ -157,6 +188,7 @@ async function exercise(width,height,adult,role='admin'){
   assert.equal(await panel.locator('script').count(),0);
   await layout('settings');
   const source=row('hema');
+  assert.equal(await source.locator('.hub-probe').count(),0);
   await source.getByRole('button',{name:'自检'}).click();
   await source.locator('.srchealth.ok').waitFor();
   await source.getByRole('button',{name:'运行日志'}).click();
@@ -202,6 +234,10 @@ async function exercise(width,height,adult,role='admin'){
   assert.equal(await row('hongguo').locator('[aria-label=主站]').count(),0);
   await cmd(row('hongguo'),'test').click();await expectWrite('test','hongguo');
   assert.deepEqual(writes.at(-1).settings,{timeoutMs:9000,localFirst:true});
+  assert.equal(await filter('insufficient').count(),0);
+  assert.match(await waiting.innerText(),/线路试连 · 通过/);
+  assert.doesNotMatch(await waiting.innerText(),/源包更新预检|样本不足/);
+  await layout('tested');
   await cmd(row('reviewed'),'install').click();await confirm();await expectWrite('install','reviewed');
   await source.locator('.hub-manage').click();
   await cmd(source,'disable').click();await confirm();await expectWrite('disable','hema');

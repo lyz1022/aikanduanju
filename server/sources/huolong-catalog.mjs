@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { safeFetch } from "../net.mjs";
 import { fail } from "../errors.mjs";
 import { readResponseLimited } from "./runtime.mjs";
+import { huolongTitleReason, huolongLimitReason } from "./huolong-media.mjs";
 
 import { normalizePlatformRules, readPlatformField } from "./platform-rules.mjs";
 
@@ -22,19 +23,21 @@ const filters = [
     .flatMap(([key,options]) => Object.entries(options).map(([i,name])=>[key+"-"+i,name,key+"="+i,key]))
 ];
 
-function candidate(id,row) {
+import {directPosterUrl} from "./poster-direct-rules.mjs";
+
+function candidate(id,row,poster) {
   if (!row || row.is_free !== true || row.pay_status !== "0" || row.positive_trailer !== "1" ||
       row.type_name !== "动漫" || (row.cover_id && row.cover_id !== id) || row.pay_for_knowledge_id?.length ||
       row.vip_ids?.length || row.pay_status_exchange) return null;
   const title = clean(row.title), vids = arr(row.video_ids);
-  if (!title || /预告片|先导片|花絮|试看/.test(title) || !vids.length ||
+  if (huolongTitleReason(title) || huolongLimitReason(row) || !vids.length ||
       String(vids.length) !== row.episode_all || String(vids.length) !== row.video_num ||
       vids.some(x => !vid(x)) || new Set(vids).size !== vids.length) return null;
   const tags = [...arr(row.tag), ...arr(row.topic_info?.poi_info).flatMap(p=>arr(p?.poi_name))];
   const cover = [row.new_pic_vt,row.big_horizontal_pic_url,row.new_pic_hz]
     .find(x=>typeof x==="string" && /^https:\/\/[a-z0-9.-]+\.qpic\.cn\//i.test(x)) || "";
   // episode_all 也可能是连载中已上线的集数，不能凭其相等触发自动合并。
-  return {id,title,cover,desc:clean(row.description)||clean(row.second_title),
+  return {id,title,cover:poster ? directPosterUrl("huolong",poster,row,cover) : cover,desc:clean(row.description)||clean(row.second_title),
     tags:[...new Set(tags.map(clean).filter(Boolean))],vids,
     finished:typeof row.is_finished === "boolean" ? row.is_finished : null};
 }
@@ -53,7 +56,7 @@ function searchIds(data) {
   return [...result];
 }
 
-export function createHuolongCatalog(request = safeFetch, {rules, signal} = {}) {
+export function createHuolongCatalog(request = safeFetch, {rules, poster, signal} = {}) {
   const {api, paths, fields, timeoutMs, clientVersion, searchVersion} = normalizePlatformRules("huolong", rules);
   const CATALOG = api + paths.catalog + "?vversion_platform=2&video_appid=3000010";
   const DETAIL = api + paths.detail + "?video_appid=3000010&vversion_platform=2&vversion_name=" + clientVersion;
@@ -69,7 +72,7 @@ export function createHuolongCatalog(request = safeFetch, {rules, signal} = {}) 
     });
     if (!res.ok) {
       res.discard?.();
-      throw fail("UPSTREAM","腾讯火龙目录 HTTP "+res.status);
+      throw Object.assign(fail("UPSTREAM","腾讯火龙目录 HTTP "+res.status),{httpStatus:res.status});
     }
     const raw=await readResponseLimited(res,{maxBytes:4*1024*1024,timeoutMs,signal});
     let doc;
@@ -86,7 +89,7 @@ export function createHuolongCatalog(request = safeFetch, {rules, signal} = {}) 
       const rows=readPlatformField(await post(DETAIL,{cids:batch,appid:"10001"}),fields.details);
       if (!rows || typeof rows!=="object") throw fail("UPSTREAM","腾讯火龙详情格式异常");
       for (const id of batch) {
-        const item=candidate(id,rows[id]);
+        const item=candidate(id,rows[id],poster);
         known.delete(id);
         if (!item) continue;
         known.set(id,item.title);

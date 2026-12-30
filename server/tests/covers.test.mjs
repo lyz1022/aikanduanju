@@ -168,7 +168,7 @@ test("普通来源稳定排在 18+ 之前，全部源置顶，首次进入选中
   const js=readFileSync(new URL("../../web/app.js",import.meta.url),"utf8");
   const options=[];
   const select={set textContent(_){options.length=0;},appendChild:o=>options.push(o),insertBefore:o=>options.unshift(o)};
-  const ctx={api:async()=>data,$:()=>select,state:{},document:{documentElement:{dataset:{},classList:{toggle(){}}},createElement:()=>({})},sourceLabel:id=>id,syncSourceLabel(){}};
+  const ctx={retryChangedPosters(){},api:async()=>data,$:()=>select,state:{},document:{documentElement:{dataset:{},classList:{toggle(){}}},createElement:()=>({})},sourceLabel:id=>id,syncSourceLabel(){}};
   vm.runInNewContext(js.slice(js.indexOf("function accountsOnly()"),js.indexOf("function syncSourceLabel()")),ctx);
   await ctx.loadSources();
   assert.deepEqual(options.map(o=>o.value),["__all","hongguo","hema","huangguo","huangtao"]);

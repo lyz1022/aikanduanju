@@ -1,4 +1,5 @@
 // 红果规则仅适配公开网页。App 目录、分季、登录态、签名与播放授权始终交给原有实现。
+import { ProbeSamples, sampleError } from "./probe-samples.mjs";
 import { fail } from "../errors.mjs";
 import { safeFetch } from "../net.mjs";
 import { readResponseLimited } from "./runtime.mjs";
@@ -38,7 +39,7 @@ export function hongguoTransport(rules, {request = safeFetch, signal} = {}) {
     }
     if (res.status !== 200 || res.url !== target.href) {
       res.discard?.();
-      if (search && res.status === 444 && res.url === target.href) throw Object.assign(invalid(), {httpStatus:444});
+      if (res.url === target.href && (res.status!==444 || search)) throw Object.assign(invalid(), {httpStatus:res.status});
       throw invalid();
     }
     const data = await readResponseLimited(res, {maxBytes:8 * 1024 * 1024, signal, timeoutMs});
@@ -70,7 +71,7 @@ export function hongguoPages(rules, client) {
       const detail = readPlatformField(data?.loaderData, fields.detail);
       const series = detail?.seriesDetail?.video_data || detail?.seriesDetail;
       // 保留剧号不符的独立错误，不能把它和临时网络失败混为一谈。
-      if (series && series.series_id !== id) throw fail("BAD_INPUT","来源返回的剧号不匹配");
+      if (series && series.series_id !== id) throw Object.assign(fail("BAD_INPUT","来源返回的剧号不匹配"),{probeReason:"identity"});
       return detail;
     },
     async search(keyword, page) {
@@ -85,24 +86,25 @@ export function hongguoPages(rules, client) {
   };
 }
 
-export async function probeHongguoPages(pages, client, rules, signal) {
+export async function probeHongguoPages(pages, client, rules, signal, samples=new ProbeSamples("hongguo"), validate) {
   const {rows} = await pages.category("tab=1&sort_type=1", 1);
   if (!Array.isArray(rows)) throw invalid();
-  for (const row of rows.slice(0,3)) {
-    signal?.throwIfAborted();
-    const series = row?.video_data ?? row;
-    const id = series?.series_id;
-    if (typeof id !== "string" || !/^[1-9]\d{9,29}$/.test(id)) continue;
+  const candidates=rows.map(row=>row?.video_data ?? row).map(series=>({id:series?.series_id,series}));
+  return samples.verify(candidates,async ({id,series})=>{
+    if (!/^[1-9]\d{9,29}$/.test(id)) throw sampleError("identity");
     const page = await pages.detail(id);
     const item = page?.seriesDetail;
     const data = item?.video_data ?? item;
     if (page?.isSuccess !== true || !data || data.series_id !== id ||
-        !data.series_name?.trim() || data.series_name !== series.series_name) continue;
+        !data.series_name?.trim() || data.series_name !== series.series_name) throw sampleError("identity");
     const vids = item.vid_list ?? data.vid_list;
     const accessible = item.accessible_episode_cnt ?? data.accessible_episode_cnt;
+    if ([series,item,data].some(v=>v.preview || v.reservationOnly)) throw sampleError("preview");
+    if ([series,item,data].some(v=>v.is_paid || v.isPaid) ||
+        (accessible != null && !/^[1-9]\d*$/.test(String(accessible)))) throw sampleError("permission");
     if (!Array.isArray(vids) || !/^v1_[a-zA-Z0-9_-]{20,40}$/.test(vids[0]) ||
-        (accessible != null && !/^[1-9]\d*$/.test(String(accessible))) ||
-        data.is_paid || data.isPaid || data.preview || data.reservationOnly) continue;
+        new Set(vids).size!==vids.length) throw sampleError("episode");
+    samples.phase="search";
     const searchChanged = rules.paths.search !== defaults.paths.search ||
       rules.fields.search !== defaults.fields.search || rules.fields.results !== defaults.fields.results;
     let search = "verified";
@@ -120,10 +122,12 @@ export async function probeHongguoPages(pages, client, rules, signal) {
       }
     }
     signal?.throwIfAborted();
+    samples.phase="stream";
     const stream = await client.webPlayStream(vids[0]);
     const url = new URL(stream.url);
     if (url.protocol !== "https:" || url.password || url.username || url.port || url.hash) throw invalid();
-    return {catalog:true, detail:true, stream:true, search, url:url.href, headers:{"User-Agent":stream.ua, Referer:stream.referer}};
-  }
-  throw invalid();
+    const candidate={catalog:true, detail:true, stream:true, search, posterRow:series, url:url.href, headers:{"User-Agent":stream.ua, Referer:stream.referer}};
+    await validate?.(candidate);
+    return candidate;
+  },signal);
 }

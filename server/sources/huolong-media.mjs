@@ -4,43 +4,45 @@ import { existsSync } from "node:fs";
 import { safeFetch } from "../net.mjs";
 import { normalizePlatformRules } from "./platform-rules.mjs";
 import { fail } from "../errors.mjs";
+import { probeReason } from "./probe-reasons.mjs";
 import { readResponseLimited } from "./runtime.mjs";
 
 const origin = "https://m.manju.v.qq.com";
 const share = "https://acc.kairos.qq.com/trpc.kairos.share.ShareService/GetShareInfo";
 const playback = "https://vd6.l.qq.com/proxyhttp";
-const restricted = () => fail("RESTRICTED", "火龙暂未提供完整的游客正片");
-const unavailable = () => fail("UPSTREAM", "火龙正片暂时无法验证");
+const restricted = reason => Object.assign(fail("RESTRICTED", "火龙暂未提供完整的游客正片"),{probeReason:reason});
+const unavailable = reason => Object.assign(fail("UPSTREAM", "火龙正片暂时无法验证"),{probeReason:reason});
 
 function mediaUrl(href, base) {
-  if (typeof href !== "string" || !href || href.length > 8192 || /[\s\\]/.test(href)) throw restricted();
-  if (!URL.canParse(href, base)) throw restricted();
+  if (typeof href !== "string" || !href || href.length > 8192 || /[\s\\]/.test(href)) throw restricted("playlist");
+  if (!URL.canParse(href, base)) throw restricted("playlist");
   const u = new URL(href, base);
   if (u.protocol !== "https:" || u.port || u.username || u.password || u.hash ||
-      !/\.(?:gtimg\.com|smtcdns\.com|tc\.qq\.com)$/.test(u.hostname)) throw restricted();
+      !/\.(?:gtimg\.com|smtcdns\.com|tc\.qq\.com)$/.test(u.hostname)) throw restricted("playlist");
   return u.href;
 }
 
 // 仅重建简单的未加密 TS 点播清单，不透传未知指令或由清单嵌入的额外资源。
 export function parseHuolongPlaylist(raw, base, duration) {
-  if (typeof raw !== "string" || raw.length > 512000) throw restricted();
+  if (typeof raw !== "string" || raw.length > 512000) throw restricted("playlist");
   const lines = raw.trim().split(/\r?\n/);
   if (lines.shift() !== "#EXTM3U" || lines.pop() !== "#EXT-X-ENDLIST" ||
-      !Number.isFinite(duration) || duration <= 0) throw restricted();
+      !Number.isFinite(duration) || duration <= 0) throw restricted("playlist");
+  if (lines.some(line=>/^#EXT-X-(?:SESSION-)?KEY:/.test(line))) throw restricted("encrypted");
   const segments = new Set(), body = [];
   let total = 0, max = 0;
   for (let i = 0; i < lines.length; i++) {
     if (!lines[i] || /^#EXT-X-(?:(?:VERSION|TARGETDURATION|MEDIA-SEQUENCE):\d+|PLAYLIST-TYPE:VOD)$/.test(lines[i])) continue;
     const seconds = Number(/^#EXTINF:(\d+(?:\.\d+)?),/.exec(lines[i])?.[1]);
-    if (!Number.isFinite(seconds) || seconds <= 0) throw restricted();
+    if (!Number.isFinite(seconds) || seconds <= 0) throw restricted("playlist");
     const url = mediaUrl(lines[++i], base);
-    if (!new URL(url).pathname.endsWith(".ts") || segments.has(url)) throw restricted();
+    if (!new URL(url).pathname.endsWith(".ts") || segments.has(url)) throw restricted("playlist");
     segments.add(url);
     total += seconds;
     max = Math.max(max, seconds);
     body.push("#EXTINF:" + seconds + ",", url);
   }
-  if (!segments.size || Math.abs(total - duration) > 0.7) throw restricted();
+  if (!segments.size || Math.abs(total - duration) > 0.7) throw restricted("playlist");
   return { segments:[...segments], playlist:[
     "#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:" + Math.ceil(max),
     "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD", ...body, "#EXT-X-ENDLIST", ""
@@ -50,8 +52,11 @@ export function parseHuolongPlaylist(raw, base, duration) {
 async function read(url, signal, maxBytes, timeoutMs, options = {}) {
   const res = await safeFetch(url, { ...options, redirect:"manual", signal,
     timeoutMs, allowPrivate:false, strictGlobal:true });
+  if (!res.ok) {
+    res.discard?.();
+    throw unavailable(probeReason({httpStatus:res.status}, options.headers?.Range ? "segment" : options.method ? "stream" : "playlist"));
+  }
   const bytes = await readResponseLimited(res,{maxBytes,signal,timeoutMs});
-  if (!res.ok) throw unavailable();
   return { body:bytes, headers:res.headers, status:res.status };
 }
 
@@ -99,7 +104,8 @@ async function probeSegments(segments, signal, timeoutMs) {
       const size = Number(range?.[2]);
       if (status !== 206 || !Number.isSafeInteger(size) || size < 188 || size % 188 !== 0 ||
           Number(range[1]) !== body.length - 1 || body.length !== Math.min(length,size) ||
-          body[0] !== 0x47 || (body[3] & 0xc0)) throw unavailable();
+          body[0] !== 0x47) throw unavailable("segment");
+      if (body[3] & 0xc0) throw unavailable("encrypted");
       if (!index) codec = tsCodec(body);
     }
   }
@@ -121,7 +127,7 @@ async function launch() {
 }
 
 async function officialPage(browser, sample, signal, files, timeoutMs) {
-  const {id,vid,title} = sample;
+  const {id,vid} = sample;
   const href = origin + "/z/kairos/share/index.html?cid=" + id + "&vid=" + vid;
   signal.throwIfAborted();
   const ctx = await browser.newContext({serviceWorkers:"block",acceptDownloads:false});
@@ -130,7 +136,7 @@ async function officialPage(browser, sample, signal, files, timeoutMs) {
   try {
     const {promise,resolve,reject} = Promise.withResolvers();
     signal.throwIfAborted();
-    let granted = false, media, count = 0;
+    let granted, media, count = 0;
     await ctx.routeWebSocket("**/*",ws=>ws.close());
     await ctx.route("**/*", async route=>{
       const deny = () => route.abort().catch(()=>{});
@@ -162,14 +168,14 @@ async function officialPage(browser, sample, signal, files, timeoutMs) {
         }
         if (api) {
           const data = JSON.parse(file.body.toString("utf8"));
+          if (!data || typeof data!=="object" || Array.isArray(data)) throw unavailable("format");
           if (path===share) {
-            if (data.can_play===false) throw restricted();
-            if (data.can_play!==true || data.cid_title!==title) throw unavailable();
-            granted = true;
+            checkShare(data,sample);
+            granted = {can_play:data.can_play,cid_title:data.cid_title,cid:data.cid,vid:data.vid};
           } else if (data.vinfo) {
             media = typeof data.vinfo==="string" ? JSON.parse(data.vinfo) : data.vinfo;
           }
-          if (granted && media) resolve(media);
+          if (granted && media) resolve({media,granted});
         }
         await route.fulfill({body:file.body,contentType:file.headers.get("content-type")||"application/octet-stream",
           headers:{"access-control-allow-origin":origin,"access-control-allow-credentials":"true"}});
@@ -181,7 +187,7 @@ async function officialPage(browser, sample, signal, files, timeoutMs) {
     const page = await ctx.newPage();
     ctx.on("page",other=>{if(other!==page)other.close().catch(()=>{});});
     signal.throwIfAborted();
-    ctx.once("close",()=>reject(unavailable()));
+    ctx.once("close",()=>reject(unavailable(signal.aborted ? "timeout" : "network")));
     page.goto(href,{waitUntil:"domcontentloaded",timeout:14000}).catch(reject);
     return await promise;
   } finally {
@@ -190,20 +196,87 @@ async function officialPage(browser, sample, signal, files, timeoutMs) {
   }
 }
 
-export function checkHuolongInfo(data,{id,vid,number,orderedVids}) {
+// 只识别明确的内容限制。分集标题也不得以“第 N 集”结尾掩盖试看、花絮或付费提示。
+export function huolongTitleReason(value) {
+  if (typeof value !== "string" || !value.trim() || value.length > 512 ||
+      /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(value)) return "format";
+  const title = value.normalize("NFKC").replace(/\s/g,"");
+  if (/预告|預告|先导片|先導片|花絮|片花|宣传片|彩蛋|番外|预览|试看|試看|试播|試播|精彩片段|trailer|preview|teaser/i.test(title)) return "preview";
+  if (/收费|收費|付费|付費|购买解锁|会员专享|会员专属|vip/i.test(title)) return "permission";
+  return "";
+}
+
+export function huolongLimitReason(data) {
+  const enabled = value => value === true || value === 1 || value === "1";
+  if (enabled(data?.is_preview) || enabled(data?.is_trailer) || enabled(data?.is_trial)) return "preview";
+  if (data?.can_play === false || data?.is_free === false || enabled(data?.is_paid) ||
+      enabled(data?.need_pay) || enabled(data?.is_locked) || enabled(data?.is_vip) ||
+      (data?.pay_status != null && ![0,"0"].includes(data.pay_status))) return "permission";
+  return "";
+}
+
+function checkShare(granted,{id,title,vid}) {
+  const restriction = huolongLimitReason(granted);
+  if (restriction) throw restricted(restriction);
+  if (granted?.can_play !== true) throw unavailable("permission");
+  if (granted.cid_title !== title || (granted.cid != null && granted.cid !== id)) throw unavailable("identity");
+  if (granted.vid != null && granted.vid !== vid) throw unavailable("episode");
+}
+
+function validOrder({number,vid,orderedVids}) {
+  return Number.isSafeInteger(number) && number > 0 && Array.isArray(orderedVids) &&
+    number <= orderedVids.length && orderedVids[number-1] === vid &&
+    new Set(orderedVids).size === orderedVids.length &&
+    Array.from(orderedVids).every(v=>typeof v === "string" && /^[a-zA-Z0-9]{11}$/.test(v));
+}
+
+function matchesEpisode(ti,{title,number,orderedVids},granted) {
+  // 旧片单的纯数字必须严格等于补零后的位次，不能靠提取任意数字或去空白推断。
+  const padded = String(number).padStart(String(orderedVids?.length || 0).length, "0");
+  if (/^[0-9]+$/.test(ti)) return orderedVids?.length >= 10 && ti === padded;
+
+  // 官方分集别名可能与正名不同。标准尾缀仍支持别名，但题名前已有冲突的季集标识时拒绝。
+  const marker = "第"+number+"集";
+  const prefix = title && [title,"《"+title+"》"].find(name=>ti.startsWith(name));
+  const rest = prefix ? ti.slice(prefix.length).replace(/^[ ·:：—_-]+/u,"") : ti;
+  if (ti.endsWith(marker)) {
+    const before = rest.slice(0,-marker.length).normalize("NFKC").replace(/\s/g,"");
+    return !/[0-9]|[零〇一二两三四五六七八九十百千万]+[季集话話期部]|第[上下前后末终最]+[季集话話]/u.test(before);
+  }
+
+  // 新格式要求完整目录、游客分享页核准的剧名和播放响应中的剧号、视频 ID 同时匹配。
+  // 只接受有明确集号的整段标题；标题只有剧名时还要求独立分享页逐项回显两个 ID。
+  if (!granted || !orderedVids || !prefix || !title.trim()) return false;
+  if (ti === prefix) return granted.cid != null && granted.vid != null &&
+    !/\p{N}|^[零〇一二两三四五六七八九十百千万]+$|第[零〇一二两三四五六七八九十百千万]+[集话話期]/u.test(title.normalize("NFKC"));
+  const m = /^第([0-9]+)(?:集|话|話)(?:[ ·:：—_-]+([\p{Script=Han}，。！？、]+))?$/u.exec(rest);
+  if (!m || (m[1] !== String(number) && m[1] !== padded)) return false;
+  return !m[2] || !/[第季集话話期部]/.test(m[2]);
+}
+
+export function checkHuolongInfo(data,sample,granted) {
+  const {id,vid,title,number,orderedVids} = sample;
   const v = data?.vl?.vi?.[0];
-  if (!v || data.code!=="0.0") throw unavailable();
-  // 部分正式片仅以 01、02 … 30 为题。仅当已核实的完整目录按同一顺序指向此视频，
-  // 且整个标题精确等于以总集数位数补零的当前集号，才认可这种格式。禁止截取标题里的数字。
-  const numbered = Array.isArray(orderedVids) && orderedVids.length >= 10 &&
-    Number.isSafeInteger(number) && number > 0 && number <= orderedVids.length &&
-    orderedVids[number-1] === vid && new Set(orderedVids).size === orderedVids.length &&
-    orderedVids.every(v=>typeof v === "string" && /^[a-zA-Z0-9]{11}$/.test(v)) &&
-    v.ti === String(number).padStart(String(orderedVids.length).length, "0");
-  if (v.cid!==id || v.vid!==vid || (!numbered && !String(v.ti).endsWith("第"+number+"集")) ||
-      data.em!==0 || Number(data.exem)!==0 || v.drm!==0 || String(v.enc)!=="0" || v.st!==2 ||
-      !(Number(data.preview)>=Math.floor(Number(v.td)))) throw restricted();
-  return {duration:Number(v.td), url:mediaUrl(v.ul?.ui?.[0]?.url), raw:v.ul?.m3u8};
+  const restriction = huolongLimitReason(data) || huolongLimitReason(v);
+  if (!v || data.code!=="0.0") throw unavailable(restriction || "format");
+  if (granted !== undefined) checkShare(granted,sample);
+  if (restriction) throw restricted(restriction);
+  if (data.em!==0 || ![0,"0"].includes(data.exem) || v.st!==2) throw restricted("permission");
+  if (v.drm!==0 || ![0,"0"].includes(v.enc)) throw restricted("encrypted");
+  if (v.cid!==id || typeof id!=="string" || !/^[a-zA-Z0-9]{15}$/.test(id)) throw restricted("identity");
+  if (v.vid!==vid || typeof vid!=="string" || !/^[a-zA-Z0-9]{11}$/.test(vid) ||
+      !Number.isSafeInteger(number) || number<1 || (orderedVids!==undefined && !validOrder(sample)))
+    throw restricted("episode");
+  const reason = huolongTitleReason(v.ti) || (title !== undefined && huolongTitleReason(title));
+  if (reason) throw restricted(reason);
+  const evidence = Array.isArray(data.vl.vi) && data.vl.vi.length===1 ? granted : null;
+  if (!matchesEpisode(v.ti,sample,evidence)) throw restricted("episode");
+  const seconds = value => typeof value === "number" ? value :
+    typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN;
+  const duration = seconds(v.td), preview = seconds(data.preview);
+  if (!Number.isFinite(duration) || duration<=0) throw restricted("format");
+  if (!Number.isFinite(preview) || preview<=0 || preview<Math.floor(duration)) throw restricted("preview");
+  return {duration, url:mediaUrl(v.ul?.ui?.[0]?.url), raw:v.ul?.m3u8};
 }
 
 export function createHuolongMedia({rules} = {}) {
@@ -223,7 +296,11 @@ export function createHuolongMedia({rules} = {}) {
   async function resolve(sample,{probe=false}={}) {
     if (typeof sample?.id !== "string" || typeof sample.vid !== "string" ||
         !/^[a-zA-Z0-9]{15}$/.test(sample.id) || !/^[a-zA-Z0-9]{11}$/.test(sample.vid) ||
-        !Number.isSafeInteger(sample.number) || sample.number<1 || !sample.title) throw restricted();
+        typeof sample.title !== "string" || !sample.title.trim()) throw restricted("identity");
+    const titleReason = huolongTitleReason(sample.title);
+    if (titleReason) throw restricted(titleReason);
+    if (!Number.isSafeInteger(sample.number) || sample.number<1 ||
+        (sample.orderedVids !== undefined && !validOrder(sample))) throw restricted("episode");
     if (closed || waiting.length >= 6) throw busy();
     if (active.size < 2) return run(sample,probe);
     const task = {...Promise.withResolvers(),sample,probe};
@@ -247,15 +324,18 @@ export function createHuolongMedia({rules} = {}) {
         const reset = ()=>{if(instance===started)instance=null;};
         started.then(b=>b.once("disconnected",reset),reset);
       }
-      const info = await officialPage(await instance,sample,signal,files,timeoutMs);
-      const {url,raw,duration} = checkHuolongInfo(info,sample);
+      const {media,granted} = await officialPage(await instance,sample,signal,files,timeoutMs);
+      const {url,raw,duration} = checkHuolongInfo(media,sample,granted);
       const text = raw || (await read(url,signal,512000,timeoutMs)).body.toString("utf8");
       const {playlist,segments} = parseHuolongPlaylist(text,url,duration);
       const codec = await probeSegments(probe ? segments : segments.slice(0,1),signal,timeoutMs);
       return {playlist,duration,codec};
     } catch(e) {
-      if (e.code==="RESTRICTED") throw e;
-      throw unavailable();
+      if (e.code==="RESTRICTED") throw restricted(probeReason(e));
+      if (signal.aborted) throw unavailable("timeout");
+      if (e instanceof SyntaxError || e.code==="TOO_BIG") throw unavailable("format");
+      const reason = probeReason(e);
+      throw unavailable(reason==="unknown" ? "network" : reason);
     } finally {
       clearTimeout(timeout);
       controller.abort();

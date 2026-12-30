@@ -4,6 +4,7 @@ import { firstTitleKey } from "./hongguo-reminder.mjs";
 import { checkNumberedLine, episodeNumber, markGaps, verifyNumbers } from "./episode-gaps.mjs";
 import { verifyArchivedOrder } from "./episode-numbers.mjs";
 import { suggestSeries } from "./library.mjs";
+import {withPoster, imageRequest} from "./sources/poster-rules.mjs";
 import { createCovers } from "./covers.mjs";
 import { createHash } from "node:crypto";
 import { fail } from "./errors.mjs";
@@ -362,7 +363,7 @@ export function createCatalog({ provider, sources, observeDirectory }) {
   // 仅在同一作品 ID、总数一致时采用片单证据，绝不用相似的剧名推断。
   const completedCards = new Map();
   function sourceItems(entry, rows) {
-    const items = (Array.isArray(rows) ? rows : []).map(raw => covers.attach(entry, normVod(raw), raw)).filter(Boolean);
+    const items = (Array.isArray(rows) ? rows : []).map(raw => covers.attach(entry, withPoster(entry,raw,normVod(raw)), raw)).filter(Boolean);
     if (entry.id === "qimao" && entry.builtin) {
       for (const item of items) {
         completedCards.delete(item.id);
@@ -1077,7 +1078,7 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     if (verifyIdentity && String(pick(vod.vod_id,vod.id,vod.vid)) !== String(id))
       throw fail("BAD_INPUT","来源返回的剧号不匹配");
     if(String(pick(vod.vod_id,vod.id,vod.vid))===String(id))confirm?.();
-    covers.attach(entry, norm, vod);
+    covers.attach(entry, withPoster(entry,vod,norm), vod);
     let lines = splitPlayUrl(vod.vod_play_url, vod.vod_play_from);
     const checked = checkNumberedLine(entry, String(id), vod, lines);
     const info = officialDetails(entry, String(id), vod, lines[0]?.episodes.length || 0);
@@ -1410,7 +1411,8 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     const homes = homeCache.size;
     homeCache.clear();
     completedCards.clear();
-    covers.clear();
+    if (changedSource) covers.invalidate(changedSource);
+    else covers.clear();
     const recommend = recommendGood ? 1 : 0;
     recommendGood = null;
     return { homes, recommend };
@@ -1542,5 +1544,5 @@ export function createCatalog({ provider, sources, observeDirectory }) {
     return verifyArchivedOrder(id, entries);
   }
 
-  return { home, category, search, searchTitles, searchAll, recommend, detail, confirmSeasonOrder, legacyMigrationDetail, loadSeasons, loadSeasonCalendar, cover: covers.get, clearPosterCache: covers.clear, play, playFallback, health, warmup, clearCache };
+  return { home, category, search, searchTitles, searchAll, recommend, detail, confirmSeasonOrder, legacyMigrationDetail, loadSeasons, loadSeasonCalendar, cover: covers.get, invalidatePosters:covers.invalidate, imageRequest:(url,id)=>imageRequest(sources,url,id), clearPosterCache: covers.clear, play, playFallback, health, warmup, clearCache };
 }

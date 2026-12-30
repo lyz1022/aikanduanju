@@ -282,3 +282,29 @@ test("红果只允许同站默认分类规范跳转，拒绝变更查询、跨�
     assert.deepEqual(calls,[url]);
   }
 });
+
+test("2.6.1 同一候选通过播放仍须返回能解码的海报",async()=>{
+  const candidate=spec("hema","js",{},script("hema").replace('vod_id:"1",vod_name:', 'vod_id:"1",vod_pic:"https://seoali.zqkanshu.com/p.png",vod_name:'));
+  candidate.entry.poster=JSON.parse(readFileSync(new URL("../../source-hub/hema/poster.json",import.meta.url)));
+  let images=0;
+  await assert.rejects(probeHubSource(candidate,{request:async(url,opts)=>{
+    if (url.includes("zqkanshu")) {
+      images++;
+      return reply(url,"no image",200,{"content-type":"image/png"});
+    }
+    return sample(url,opts);
+  }}),{code:"POSTER_PROBE"});
+  assert.equal(images,1);
+});
+
+test("首个候选违反公网策略时立即终止，不能用下一部覆盖安全拒绝",async()=>{
+  const many=script("hema").replace('vod_name:"测试"}]', 'vod_name:"测试"},{vod_id:"2",vod_name:"测试"}]')
+    .replace('detail(){return {list:[{vod_id:"1"', 'detail(id){return {list:[{vod_id:id')
+    .replace('"第1集$ep"', '"第1集$"+id')
+    .replace('play(){return {url:', 'play(_,id){return {url:id==="1"?"https://127.0.0.1/blocked":');
+  let calls=0;
+  await assert.rejects(probeHubSource(spec("hema","js",{},many),{request:async(url,opts)=>{
+    calls++;return sample(url,opts);
+  }}),{probeReason:"protected"});
+  assert.equal(calls,0);
+});

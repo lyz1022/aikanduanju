@@ -6,7 +6,7 @@
 FROM node:22.22.2-trixie-slim@sha256:55931e785da6feb47a9ed9ee54093b7710f3cbab9962708e5c4c9b5318c66451
 
 # 应用版本仅用于显示。
-ARG APP_VERSION=2.6.0
+ARG APP_VERSION=2.6.2
 LABEL org.opencontainers.image.title="爱看短剧" \
       org.opencontainers.image.source="https://github.com/lyz1022/aikanduanju" \
       org.opencontainers.image.version="${APP_VERSION}" \

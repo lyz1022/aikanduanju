@@ -4322,6 +4322,8 @@
       img.onerror = null;
       img.setAttribute('aria-busy', 'true');
       if (!retain) set(titlePoster(title));
+      if (img.retryEpoch && url.startsWith('/api/media?') && slowPoster(url))
+        url+='&ps='+encodeURIComponent(img.posterPlatform)+'&pe='+img.retryEpoch;
       const target = authUrl(url);
       queuePoster(img, target, function (ok, timedOut) {
         if (img.posterGeneration !== generation) return;
@@ -4369,7 +4371,7 @@
     return '';
   }
   // 每个候选至多走一遍。先查本地，显式原图的缓存及直连也不可用时，才向本站核对同任务的海报。
-  function itemPoster(img,src,title,source,id,tags,remoteCover,background,reuse=false){
+  function itemPoster(img,src,title,source,id,tags,remoteCover,background,reuse=false,epoch=0){
     const owner=posterViewer(),allow=canFillCover(source,id);
     const remote=allow?remotePoster(remoteCover,source,id):'';
     const local=localPosterPath.exec(src);
@@ -4379,6 +4381,27 @@
     if (!primary && allow && /^(huangguo|huangtao)$/.test(source) && /^[1-9]\d{0,19}$/.test(id))
       primary='/api/cover?source='+source+'&id='+id;
     img.posterSource=src||'';
+    // 只给可重新取图的卡片保留重试入口。已显示的海报不清空，切换账号或回收节点后旧任务作废。
+    if (!reuse) {
+      img.posterPlatform=source;
+      img.retryEpoch=epoch;
+      img.posterRevision=typeof posterRevisions==='undefined'?null:posterRevisions.get(source);
+      img.retryPoster=allow ? async function(revision) {
+        const generation=img.posterGeneration;
+        const valid=()=>img.isConnected && img.posterFailed && img.posterGeneration===generation &&
+          owner===posterViewer() && canFillCover(source,id);
+        if (!valid()) return;
+        let current=primary;
+        if (!local && (!primary || /^https?:\/\//i.test(primary))) {
+          try {
+            const next=await api('/api/detail',{source,id});
+            if (next?.source===source && String(next.id)===String(id))
+              current=remotePoster(next.cover,source,id)||current;
+          } catch {}
+        }
+        if (valid()) itemPoster(img,current,title,source,id,tags,img.posterRemote,background,false,revision.epoch);
+      } : null;
+    }
     if(reuse){
       if(img.posterRemote===remote)return;
       img.posterRemote=remote;
@@ -5315,6 +5338,43 @@
     $('updateScope').textContent = note;
   }
 
+  // 只在当前页面存在失败图片时查版本。页面上的成功图、本地文件、其他来源都保持不动。
+  const posterRevisions=new Map();
+  function retryChangedPosters(list) {
+    const retry=new Map();
+    for (const row of list||[]) {
+      const version=row.version||'', epoch=row.posterEpoch||0;
+      const prior=posterRevisions.get(row.id);
+      if (!prior || prior.version!==version || prior.epoch!==epoch) posterRevisions.set(row.id,{version,epoch});
+      retry.set(row.id,posterRevisions.get(row.id));
+    }
+    const pending=Array.from(document.images||[]).filter(img=>img.posterFailed && img.retryPoster &&
+      retry.has(img.posterPlatform) && img.posterRevision!==retry.get(img.posterPlatform));
+    async function run() {
+      while(pending.length) {
+        const img=pending.shift();
+        const revision=retry.get(img.posterPlatform);
+        if (img.posterRevision===revision) continue;
+        img.posterRevision=revision;
+        await img.retryPoster?.(revision);
+      }
+    }
+    for (let i=0;i<2 && pending.length;i++) run().catch(()=>{});
+  }
+  let pollingPosters=false;
+  async function checkPosterChanges() {
+    if (pollingPosters || document.visibilityState==='hidden' ||
+        !Array.from(document.images||[]).some(img=>img.posterFailed && img.retryPoster)) return;
+    pollingPosters=true;
+    const owner=posterViewer();
+    try {
+      const r=await api('/api/sources');
+      if (owner===posterViewer()) retryChangedPosters(r.sources);
+    } catch {} finally {pollingPosters=false;}
+  }
+  setInterval(checkPosterChanges,60000);
+  document.addEventListener('visibilitychange',checkPosterChanges);
+
   function readUpdateList() {
     var seq = ++sourcePage.seq;
     return api('/api/sources',{health:1}).then(function (r) {
@@ -5322,6 +5382,7 @@
       sourcePage.scheduler = r.schedulerEnabled !== false;
       sourcePage.hub = r.hub?.enabled ? r.hub : null;
       state.sources = r.sources || [];
+      retryChangedPosters(state.sources);
       if (sourcePage.hub && state.source !== '__all' && !state.sources.some(s=>s.id===state.source)) {
         state.source = r.active || state.sources[0]?.id || '';
         if (sourcePage.origin?.mode === 'home') sourcePage.origin.refreshTaste = true;
@@ -5408,6 +5469,7 @@
   function loadSources() {
     return api('/api/sources').then(function (r) {
       state.sources = r.sources || [];
+      retryChangedPosters(state.sources);
       // 新页面默认打开红果；本页刷新源列表时保留刚刚切换的选择。
       var desired = state.source || 'hongguo';
       state.source = state.sources.some(function (s) { return s.id === desired; }) ?
@@ -10429,6 +10491,17 @@
       label.textContent = name + ' ' + rate(item) + ' · ' + item.samples + ' 次';
       cell.append(label, document.createElement('br'), '最近成功 ' + when(item.lastSuccessAt));
       if (item.lastFailure) cell.append(document.createElement('br'), '最近失败 ' + when(item.lastFailureAt) + ' · ' + item.lastFailure);
+      if (key === 'poster' && health.posterProbe) {
+        const probe = health.posterProbe;
+        const result = probe.status === 'ok' ? '通过' : probe.status === 'failed' ? '异常' :
+          probe.incidentOpen ? '样本不足，待复核' : '样本不足';
+        const checked = document.createElement('strong');
+        checked.textContent = '海报抽检 · ' + result + (probe.samples ? ' · ' + probe.samples + ' 部' : '');
+        cell.append(document.createElement('br'), checked, document.createElement('br'), '上次抽检 ' + when(probe.checkedAt));
+        if (probe.incidentOpen && probe.lastFailure && probe.lastFailure !== item.lastFailure)
+          cell.append(document.createElement('br'), '告警原因 ' + probe.lastFailure);
+        if (probe.nextAt) cell.append(document.createElement('br'), '下次抽检 ' + when(probe.nextAt));
+      }
       grid.appendChild(cell);
     }
     const note = document.createElement('p');

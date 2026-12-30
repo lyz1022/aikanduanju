@@ -114,7 +114,7 @@ function capturePoster(body, length, type, save) {
 }
 
 // 透传 Range 的视频代理：浏览器只连本站，避免 CORS 与防盗链。
-export async function proxyMedia(req, res, { url, referer, ua, sessionId, strictImage = false, savePoster = null, publicPoster = false }) {
+export async function proxyMedia(req, res, { url, referer, ua, sessionId, strictImage = false, savePoster = null, publicPoster = false, posterHeaders }) {
   const guest = guestSession(sessionId, url);
   const image = wantsImage(req, url);
   // 剧果访客会话只用于播放。同域图床报错不能阻断清单或分片。
@@ -125,6 +125,7 @@ export async function proxyMedia(req, res, { url, referer, ua, sessionId, strict
   const method = req.method === "HEAD" ? "HEAD" : "GET";
   const userAgent = cleanUa(ua);
   const headers = upstreamHeaders(referer, userAgent ? { "user-agent": userAgent } : null);
+  if (poster && posterHeaders) Object.assign(headers,posterHeaders);
   if (req.headers.range) headers.range = boundRange(req.headers.range);
 
   let upstream;
@@ -136,6 +137,7 @@ export async function proxyMedia(req, res, { url, referer, ua, sessionId, strict
       redirect: guest ? "manual" : "follow",
       timeoutMs: savePoster || publicPoster ? 6500 : 20000,
       ...(savePoster || publicPoster ? { allowPrivate: false } : {}),
+      ...(poster && posterHeaders ? { strictGlobal:true } : {}),
       message: "不允许代理内网地址（如确需内网媒体服务器，设置 ALLOW_PRIVATE_MEDIA=1）",
     });
   } catch (error) {

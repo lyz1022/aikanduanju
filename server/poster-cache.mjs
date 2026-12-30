@@ -23,7 +23,7 @@ function settings(input) {
 }
 
 // 按文件头及容器边界核对上游类型。拒绝 HTML、SVG、动画和明显截断的响应。
-function imageType(b) {
+export function imageType(b) {
   if (!Buffer.isBuffer(b) || b.length < 32 || b.length > MAX) return "";
   const tag = i => b.toString("latin1", i, i + 4);
   if (b.readUInt16BE(0) === 0xffd8 && b[2] === 255 && b.readUInt16BE(b.length-2) === 0xffd9) {

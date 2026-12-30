@@ -215,9 +215,11 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
         for(const event of events){
           mark=event.seq;
           if(last===undefined)continue; // 初次只建基准，既有事故不补发
-          if(!['source.down','source.recovered','source.primary'].includes(event.type))continue;
+          const poster=event.type==='poster.down'||event.type==='poster.recovered';
+          if(!poster&&!['source.down','source.recovered','source.primary'].includes(event.type))continue;
           const data={kind:'source',source:event.source,incident:event.incident,sequence:mark,version:String(mark),
-            at:event.at,reason:event.reason,recovered:event.type==='source.recovered',primaryReturn:event.type==='source.primary',
+            at:event.at,reason:event.reason,poster,recovered:event.type==='source.recovered'||event.type==='poster.recovered',
+            primaryReturn:event.type==='source.primary',
             adult:isMature({source:event.source},sources)};
           inbox.record(data);
           for(const {owner} of db.prepare(`SELECT DISTINCT owner FROM subscriptions WHERE owner>0 AND source=? AND ${subscriptionActiveSQL}=1`).all(event.source))

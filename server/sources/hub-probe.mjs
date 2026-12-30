@@ -2,11 +2,14 @@
 import {mkdtemp, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {checkPoster,posterItem} from "../poster-probes.mjs";
 import {fail} from "../errors.mjs";
 import {safeFetch, isPrivateHost} from "../net.mjs";
 import {withTimeout} from "../util.mjs";
 import {probeMp4Head} from "../mp4.mjs";
-import {checkNumberedLine} from "../episode-gaps.mjs";
+import {selectProbeEpisode,observeProbeOrder} from "./probe-episode.mjs";
+import {ProbeSamples,sampleError} from "./probe-samples.mjs";
+import {probeReason} from "./probe-reasons.mjs";
 import {splitPlayUrl, classifyUrl} from "../catalog.mjs";
 import {readResponseLimited, SourceRuntime, validateMeta} from "./runtime.mjs";
 import {OfficialRouteRuntime, verifyManifest} from "./official-routes.mjs";
@@ -18,10 +21,12 @@ import {normalizePlatformRules, officialSites} from "./platform-rules.mjs";
 const invalid = () => fail("UPSTREAM", "候选源未通过目录、详情或媒体首块核验");
 function check(value) { if (!value) throw invalid(); }
 
+function trusted(value) { if (!value) throw sampleError("protected"); }
+
 function publicUrl(raw, base) {
-  check(typeof raw === "string" && raw.length && raw.length <= 8192 && !/[\s\\]/.test(raw));
+  trusted(typeof raw === "string" && raw.length && raw.length <= 8192 && !/[\s\\]/.test(raw));
   const url = new URL(raw, base);
-  check(url.protocol === "https:" && !url.port && !url.username && !url.password && !url.hash &&
+  trusted(url.protocol === "https:" && !url.port && !url.username && !url.password && !url.hash &&
     !isPrivateHost(url.hostname));
   return url;
 }
@@ -32,7 +37,7 @@ function mediaHeaders(media) {
   for (const [key, value] of Object.entries(media.headers ?? media.header ?? {})) {
     const name = key.toLowerCase();
     if (!["user-agent", "referer"].includes(name)) continue;
-    check(typeof value === "string" && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value));
+    trusted(typeof value === "string" && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value));
     if (name === "referer") publicUrl(value);
     headers[name] = value;
   }
@@ -74,13 +79,14 @@ function qimaoSegments(url, lines, sample) {
   check(!pending && seen.size >= 2);
 }
 
-async function verifySample(media, {request, signal, timeoutMs}, guest, sample = {}) {
+async function verifySample(media, {request, signal, timeoutMs, samples}, guest, sample = {}) {
   const url = publicUrl(media.url);
   const headers = mediaHeaders(media);
   if (guest) headers.cookie = guest.cookie;
   const opts = {timeoutMs, signal, redirect:"manual", allowPrivate:false, strictGlobal:true};
   async function get(target, range) {
     signal.throwIfAborted();
+    samples.phase=range ? "segment" : "playlist";
     const options = {...opts, headers:range ? {...headers, range:"bytes=0-1023"} : headers};
     let res = await request(target.href, options);
     if (range && res.status === 302 && res.url === target.href && !guest && sample.source === "xifan") {
@@ -94,7 +100,7 @@ async function verifySample(media, {request, signal, timeoutMs}, guest, sample =
         (range && (!Number.isSafeInteger(Number(size?.[1])) || Number(size[1]) < 1024)) ||
         /^(?:text\/html|application\/(?:json|xml|problem\+json))/i.test(res.headers.get("content-type") || "")) {
       res.discard?.();
-      throw invalid();
+      throw Object.assign(invalid(),{httpStatus:res.status});
     }
     if (range && encrypted && !/^video\/mp2t(?:;|$)/i.test(res.headers.get("content-type") || "")) {
       res.discard?.();
@@ -111,7 +117,8 @@ async function verifySample(media, {request, signal, timeoutMs}, guest, sample =
     encrypted = lines.some(l=>l.startsWith("#EXT-X-KEY:"));
     if (encrypted) qimaoSegments(url,lines,sample);
     target = publicUrl(lines[index+1], url);
-    check(target.origin === url.origin && /\.(?:ts|m4s)$/i.test(target.pathname));
+    trusted(target.origin === url.origin);
+    check(/\.(?:ts|m4s)$/i.test(target.pathname));
     guest?.allowChild(target.href);
   }
   const data = await get(target,true);
@@ -123,6 +130,18 @@ async function verifySample(media, {request, signal, timeoutMs}, guest, sample =
   } else {
     const box = probeMp4Head(data);
     check(box.ok && (box.box === "ftyp" || (hls && ["styp","moof"].includes(box.box))));
+  }
+}
+
+async function requirePoster(context,row,site) {
+  const {entry,request,signal,verifyPoster}=context;
+  if (!entry.poster) return;
+  context.samples.phase="poster";
+  try {
+    await verifyPoster(entry,posterItem(entry,row),{site,request,signal});
+    context.posterVerified=true;
+  } catch (error) {
+    throw Object.assign(fail("POSTER_PROBE","海报取图或解码未通过"),{probeReason:probeReason(error,"poster")});
   }
 }
 
@@ -141,96 +160,120 @@ async function sampleRuntime(rt, entry, context) {
     rows = (await call("category", [String(first),1,false,{}]))?.list;
   }
   check(Array.isArray(rows) && rows.length);
-  const seen = new Set();
-  for (const row of rows) {
-    signal.throwIfAborted();
-    if (seen.size >= 3) break;
-    const id = String(row?.vod_id ?? "");
-    const title = row?.vod_name;
-    if (!id || typeof title !== "string" || !title.trim() || seen.has(id)) continue;
-    seen.add(id);
-    try {
-      const detail = await call("detail", [id]);
-      const item = detail?.list?.[0];
-      check(String(item?.vod_id) === id && item.vod_name?.trim() === title.trim());
-      const lines = splitPlayUrl(item.vod_play_url,item.vod_play_from);
-      check(!checkNumberedLine(entry,id,item,lines)?.conflict && lines[0]?.episodes?.length);
-      const ep = lines[0].episodes[0];
-      const result = await call("play", [lines[0].flag, ep.id, []]);
-      const media = typeof result === "string" ? {url:result} : result;
-      check(media?.url && [undefined,0,"0"].includes(media.parse) && !media.error);
-      if (rt instanceof OfficialRouteRuntime) {
-        check(await verifyManifest(media.url,rt.site,signal,request,{source:entry.id,rules:rt.rules}));
-      } else {
-        const guest = rt.guestSession?.(media.sessionId,media.url);
-        if (entry.id === "huangju") check(guest);
-        await verifySample(media,context,guest,{source:entry.id,id,episode:ep.id});
-      }
-      // 搜索索引可能滞后或不收录本剧，允许明确的空页，但不能接收错误响应。
-      const search = await call("search", [title,false,1]);
-      check(Array.isArray(search?.list) && !search.list.some(r=>String(r?.vod_id)===id && r.vod_name?.trim()!==title.trim()));
-      return;
-    } catch { signal.throwIfAborted(); }
-  }
-  throw invalid();
+  const {samples}=context;
+  return samples.verify(rows.map(row=>({row,id:String(row?.vod_id ?? "")})),async ({row,id})=>{
+    const title = row.vod_name;
+    if (typeof title !== "string" || !title.trim()) throw sampleError("identity");
+    const detail = await call("detail", [id]);
+    const item = detail?.list?.[0];
+    if (!item || String(item.vod_id)!==id || item.vod_name?.trim()!==title.trim()) throw sampleError("identity");
+    const lines = splitPlayUrl(item.vod_play_url,item.vod_play_from);
+    const {flag,episode:ep} = selectProbeEpisode(entry,id,item,lines);
+    samples.phase="stream";
+    const result = await call("play", [flag, ep.id, []]);
+    const media = typeof result === "string" ? {url:result} : result;
+    check(media?.url && [undefined,0,"0"].includes(media.parse) && !media.error);
+    if (rt instanceof OfficialRouteRuntime) {
+      samples.phase="playlist";
+      let cause;
+      if (!await verifyManifest(media.url,rt.site,signal,request,{source:entry.id,rules:rt.rules,failed:code=>{cause=code;}}))
+        throw sampleError(probeReason({code:cause},"playlist"));
+    } else {
+      const guest = rt.guestSession?.(media.sessionId,media.url);
+      if (entry.id === "huangju" && !guest) throw sampleError("permission");
+      await verifySample(media,context,guest,{source:entry.id,id,episode:ep.id});
+    }
+    samples.phase="search";
+    // 搜索索引可能滞后或不收录本剧，只允许明确的空页。
+    const search = await call("search", [title,false,1]);
+    check(Array.isArray(search?.list) && !search.list.some(r=>String(r?.vod_id)===id && r.vod_name?.trim()!==title.trim()));
+    await requirePoster(context,row,rt.site);
+  },signal);
 }
 
-// 火龙正式片单仍须通过原有逐集检查。候选验证不发布片单，仅比对完整目录并用官方播放器实读首集首片。
-async function sampleHuolong(rules, {request,signal}, media) {
-  const catalog = createHuolongCatalog(request,{rules,signal});
+// 火龙正式片单始终逐集检查。旧的整剧验证只影响候选顺序，使用新规则重取详情、游客凭据、清单与首片。
+async function sampleHuolong(rules, context, media, verified) {
+  const {request,signal,entry,samples}=context;
+  const catalog = createHuolongCatalog(request,{rules,signal,poster:entry.poster});
+  const same=(item,row)=>item && item.title===row.title && item.vids.length===row.vids.length &&
+    item.vids.every((vid,i)=>vid===row.vids[i]);
   const {items} = await catalog.list("new",1);
-  for (const row of items.slice(0,3)) {
-    signal.throwIfAborted();
-    try {
-      const item = await catalog.get(row.id);
-      check(item && item.title === row.title && item.vids.length === row.vids.length &&
-        item.vids.every((vid,i)=>vid === row.vids[i]));
-      const results = await catalog.search(item.title,1);
-      check(Array.isArray(results.items));
-      const first = await media.resolve({id:item.id,title:item.title,vid:item.vids[0],number:1,orderedVids:item.vids});
-      check(first?.playlist?.startsWith("#EXTM3U\n") && first.duration > 0);
-      return;
-    } catch { signal.throwIfAborted(); }
-  }
-  throw invalid();
+  const preferred=row=>verified.some(v=>v.id===row.id && same(v,row));
+  const order=rows=>rows.sort((a,b)=>Number(preferred(b))-Number(preferred(a)) ||
+    Number(b.finished===true)-Number(a.finished===true));
+  const hot=async ()=>{
+    try { return order((await catalog.list("hot",1)).items); }
+    catch (error) {
+      signal.throwIfAborted();
+      // 热榜只扩充可选剧目。请求受限或安全校验失败则立刻停止。
+      if (!items.length || ["limited","protected"].includes(probeReason(error))) throw error;
+      return [];
+    }
+  };
+  // 若上次通过的剧在热榜，先回到热榜查找。两榜均无此剧时不按旧标识构造详情地址。
+  const seekHot=samples.pool.length && !items.some(row=>samples.recognizes(row.id));
+  const candidates=seekHot ? [...order(items),...await hot()] : order(items);
+  return samples.verify(candidates,async row=>{
+    const item = await catalog.get(row.id);
+    if (!same(item,row)) throw sampleError(item ? "identity" : "samples");
+    samples.phase="search";
+    const results = await catalog.search(item.title,1);
+    check(Array.isArray(results.items));
+    samples.phase="stream";
+    const first = await media.resolve({id:item.id,title:item.title,vid:item.vids[0],number:1,orderedVids:item.vids});
+    if (!first?.playlist?.startsWith("#EXTM3U\n") || !(first.duration>0)) throw sampleError("playlist");
+    await requirePoster(context,row);
+  },signal,seekHot ? null : hot);
 }
 
-export async function probeHubSource({id,entry,rules = entry?.rules,code}, {request = safeFetch, createMedia = createHuolongMedia} = {}) {
+export async function probeHubSource({id,entry,rules = entry?.rules,code,samples=new ProbeSamples(id),verified=[]}, {request = safeFetch, createMedia = createHuolongMedia, verifyPoster = checkPoster} = {}) {
   check(entry?.builtin === true && entry.id === id);
   const controller = new AbortController();
   const timeoutMs = rules?.timeoutMs ?? 12000;
   check(Number.isSafeInteger(timeoutMs) && timeoutMs >= 2000 && timeoutMs <= 20000);
-  const context = {request,signal:controller.signal,timeoutMs};
+  const context = {request,samples,signal:controller.signal,timeoutMs,entry,poster:entry.poster,verifyPoster};
   const routed = Object.hasOwn(officialSites,id);
   let rt, media, dir, search;
   async function run() {
     if (id === "hongguo") {
       check(entry.type === "builtin" && !code);
       const {probeHongguoRules} = await import("../provider.mjs");
-      const first = await probeHongguoRules(rules,context);
+      const first = await probeHongguoRules(rules,{...context,validate:async candidate=>{
+        await verifySample(candidate,context);
+        await requirePoster(context,candidate.posterItem);
+      }});
       search = first.search;
-      return verifySample(first,context);
+      return;
     }
     if (id === "huolong") {
       check(entry.type === "native" && !code);
       const config = normalizePlatformRules(id,rules);
       media = createMedia({rules:config});
-      return sampleHuolong(config,context,media);
+      return sampleHuolong(config,context,media,verified);
     }
     if (id === "huangju") {
       check(entry.type === "native" && !code);
-      rt = createHuangjuRuntime(request,{rules, isolated:true, signal:controller.signal});
+      rt = createHuangjuRuntime(request,{rules,poster:entry.poster, isolated:true, signal:controller.signal});
     } else {
       check(entry.type === "js" && typeof code === "string");
       const {meta,problems} = validateMeta(code);
       check(!problems.length && meta.id === id && meta.version === entry.version);
-      const options = {meta:{...meta,hub:true,rules:rules || {timeoutMs}},code,rules,file:entry.file || id + ".js"};
+      const options = {meta:{...meta,builtin:entry.builtin,hub:true,rules:rules || {timeoutMs}},code,rules,file:entry.file || id + ".js"};
       if (routed) {
-        rt = new OfficialRouteRuntime({...options,dataDir:dir});
+        let cause;
+        const sourceHealth={sample(){},scheduled(){},routeCheck(_id,result){
+          cause=result.candidateCause || result.cause;
+        }};
+        rt = new OfficialRouteRuntime({...options,dataDir:dir,sourceHealth});
         rt.probeRequest = request;
-        check(await rt.checkRoutes());
+        rt.observeProbeOrder=observeProbeOrder;
+        if (!await rt.checkRoutes()) {
+          const reason=probeReason({code:cause},"catalog");
+          throw Object.assign(sampleError(reason),{insufficient:reason==="samples"});
+        }
       } else {
         rt = new SourceRuntime(options);
+        rt.observeProbeOrder=observeProbeOrder;
         rt.publicOnly = true;
       }
     }
@@ -239,10 +282,11 @@ export async function probeHubSource({id,entry,rules = entry?.rules,code}, {requ
   try {
     if (routed) dir = await mkdtemp(join(tmpdir(),"aikan-hub-probe-"));
     await withTimeout(run(), 90_000, "候选源核验超时");
-    return {catalog:true,detail:true,stream:true,...(search === "unverified" && {search})};
+    return {catalog:true,detail:true,stream:true,...(entry.poster && {poster:context.posterVerified===true}),...(search === "unverified" && {search})};
   } catch (error) {
-    if (error.code === "TIMEOUT") throw fail("TIMEOUT", "候选源核验超时");
-    throw invalid();
+    const err=error.code==="POSTER_PROBE" ? fail("POSTER_PROBE","海报取图或解码未通过") :
+      error.code==="TIMEOUT" ? fail("TIMEOUT", "候选源核验超时") : invalid();
+    throw Object.assign(err,{probeReason:probeReason(error,samples.phase),insufficient:error.insufficient===true});
   } finally {
     controller.abort();
     rt?.dispose();

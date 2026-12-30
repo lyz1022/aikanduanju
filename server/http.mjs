@@ -7,6 +7,7 @@ import {createWebScope} from './web-scope.mjs';
 import {televisionRoutes} from './tv-http.mjs';
 import http from "node:http";
 import { isMature } from "./recommend-pool.mjs";
+import {directPosterHostMatches} from "./sources/poster-direct-rules.mjs";
 import { displayRatings } from "./display-ratings.mjs";
 import { serveCompatibleSegment } from "./sources/huolong-compat.mjs";
 import { gzip } from "node:zlib";
@@ -502,12 +503,25 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
     };
   }
   // 与在线列表共用完整 URL 缓存键，包括签名及裁剪规格。只转发图片，不转发用户请求头。
-  async function publicImage(req,res,target,taskPoster=false){
-    const options={url:target,strictImage:true,publicPoster:taskPoster};
+  const posterRetries=new Map();
+  function retryFailedPoster(query,target) {
+    const id=query?.get("ps"), epoch=sources?.posterEpoch?.get(id);
+    if (!epoch || query.get("pe")!==String(epoch)) return false;
+    const rules=sources.get(id)?.poster;
+    if (rules?.mode!=="direct" || !directPosterHostMatches(id,rules,target)) return false;
+    let seen=posterRetries.get(id);
+    if (!seen) posterRetries.set(id,seen=new Set());
+    if (seen.size>=256 || seen.has(target)) return false;
+    seen.add(target);
+    return true;
+  }
+  async function publicImage(req,res,target,taskPoster=false,source,query){
+    const image=catalog?.imageRequest?.(target,source);
+    const options={url:image?.href||target,strictImage:true,publicPoster:taskPoster,posterHeaders:image?.headers};
     if(posterCache?.limitMB&&!req.headers.range&&req.method==='GET'){
-      const key='image:'+target;
+      const key='image:'+options.url;
       options.savePoster=cacheWriter(key);
-      const hit=await posterCache.get(key);
+      const hit=!retryFailedPoster(query,options.url) && await posterCache.get(key);
       if(hit)return sendCachedPoster(res,hit);
     }
     return proxyMedia(req,res,options);
@@ -545,7 +559,7 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       const {source,seriesId}=task;
       const url=imageAddress(task.cover);
       if(url){
-        try{return await publicImage(req,res,url,true);}
+        try{return await publicImage(req,res,url,true,source);}
         catch(e){
           if(res.headersSent||res.destroyed||e.code!=='UPSTREAM')throw e;
         }
@@ -1640,7 +1654,7 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       const options = { url: target, strictImage: q.get("poster") === "1", sessionId: q.get("hj"), referer: q.get("r") || "", ua: q.get("ua") || "" };
       // 仅公开、无会话、无自定义头的完整海报。保留查询串，避免裁剪规格或签名不同的图串用。
       if (options.strictImage && !options.sessionId && !options.referer && !options.ua)
-        return publicImage(req,res,target);
+        return publicImage(req,res,target,false,undefined,q);
       await proxyMedia(req, res, options);
     }],
     ["GET", /^\/api\/huolong\/([a-f0-9-]{36})\/(\d{1,7})\.ts$/, async ({ req, res, params }) => {
@@ -1951,5 +1965,12 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
   if (typeof serveStream.active === "function") server.activeStreams = serveStream.active;
   // 供 OTA 安全闸门统计「有没有下载任务在跑」。
   if (downloads) server.downloads = downloads;
+  server.postersChanged = id => {
+    posterGeneration++;
+    posterRetries.delete(id);
+    if (id==="hongguo") freshCovers.clear();
+    sources.posterEpoch ??= new Map();
+    sources.posterEpoch.set(id,Date.now());
+  };
   return server;
 }

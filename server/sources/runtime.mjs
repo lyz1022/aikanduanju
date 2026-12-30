@@ -609,6 +609,7 @@ export class SourceRuntime {
           const order = readSourceOrder(this.meta.id, response.url, text);
           if (order) pending[sourceOrder] = order;
         }
+        if (response.ok) pending.probeOrder?.observe(response.url,text);
         send({
           ok: true,
           result: {
@@ -678,6 +679,7 @@ export class SourceRuntime {
     try { result = JSON.parse(json); } catch { pending.resolve(json); return; }
     const vod = Array.isArray(result) ? result[0] : result?.list?.[0];
     if (pending[sourceOrder] && vod && typeof vod === "object") vod[sourceOrder] = pending[sourceOrder];
+    if (vod && typeof vod === "object") pending.probeOrder?.attach(vod);
     if (pending.routeCause && result?.streamError) result.routeCause = pending.routeCause;
     pending.resolve(result);
   }
@@ -734,6 +736,7 @@ export class SourceRuntime {
         inflightBytes: 0,
         fetches: new Set(),
       };
+      if (this.observeProbeOrder && this.meta?.builtin) pending.probeOrder=this.observeProbeOrder(this.meta.id,method,args);
       const timer = setTimeout(() => {
         const current = this.pendingCalls.get(id);
         if (!current) return;

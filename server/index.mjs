@@ -77,7 +77,8 @@ process.on('exit',releaseLock);
 const db = openDb(DATA_DIR);
 const factory = JSON.parse(fs.readFileSync(new URL("./sources/hub-factory.json",import.meta.url),"utf8"));
 const sources = new SourceManager({ builtinDir: BUILTIN_DIR, dataDir: DATA_DIR, db, hub:{version:pkg.version,factory} });
-setHongguoRules(sources.get("hongguo").rules);
+import {createPosterMonitor} from "./poster-probes.mjs";
+setHongguoRules(sources.get("hongguo").rules,sources.get("hongguo").poster);
 const posterCache = createPosterCache({ dir: path.join(DATA_DIR, "online-posters") });
 let television;
 const catalog = createCatalog({ provider, sources,observeDirectory:(s,id)=>television?.observeDirectory(s,id) });
@@ -188,9 +189,13 @@ sources.hub.writable=()=>!closing&&!releaseReview.held&&!maintenance?.closing&&!
 sources.hub.idle=()=>sources.hub.writable()&&!subscriptions.busy()&&!seasons.busy()&&!offline.busy()&&
   downloads.maintenanceIdle()&&!server.activeStreams?.()&&!playing.get(Date.now()-60000)&&
   ![...sources.runtimes.values()].some(rt=>rt.pendingCalls?.size);
+const posterMonitor=createPosterMonitor({sources,provider,writable:sources.hub.writable,
+  recovered:id=>{ catalog.invalidatePosters(id); server.postersChanged(id); }});
 sources.hub.changed=(id,rules)=>{
-  if(id==="hongguo")setHongguoRules(rules);
+  if(id==="hongguo")setHongguoRules(rules,sources.get(id)?.poster);
   catalog.clearCache(id);
+  posterMonitor.invalidate(id);
+  server.postersChanged(id);
 };
 sources.hub.notify=event=>noticeCenter.inbox.record({...event,kind:"hub",origin:"source-hub",
   sequence:event.at,change:event.version,version:event.reason+"-"+event.version+"-"+event.at});
@@ -240,6 +245,7 @@ function beginJobs(){
   // 首轮探针等预热跑完再开始，避免和推荐池抓取抢上游配额。
   // JS 源下载需要回连本站的媒体代理，等端口开始监听再派发。
   sources.startRouteChecks();
+  if (PLAYBACK_MONITOR) posterMonitor.start();
   downloads.startQueue();
   offline.start();
   seasons.start();
@@ -277,6 +283,7 @@ function shutdown(signal) {
   subscriptions.stop();
   seasons.stop();
   try { if (monitor) monitor.stop(); } catch {}
+  posterMonitor.stop();
   try { sources.close(); } catch {}
   // 先停止接收新连接；已经进入的请求也不能再派生新的转码/SDK 进程。
   try { server.close(); } catch {}

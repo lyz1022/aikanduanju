@@ -3,8 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fail } from "../errors.mjs";
-import { safeFetch } from "../net.mjs";
-import { readResponseLimited } from "./runtime.mjs";
+import { ProbeSamples, readProbe, sampleError } from "./probe-samples.mjs";
+import { posterDefaults } from "./poster-rules.mjs";
+import { fetchHub } from "./hub-fetch.mjs";
 import { HUB_PUBLIC_KEY } from "./hub-public-key.mjs";
 import {
   HUB_MANIFEST_URL, HUB_MAX_MANIFEST_BYTES, HUB_ADAPTER_IDS, HUB_RULE_IDS,
@@ -22,26 +23,11 @@ const protectedSource = message => { throw fail("PROTECTED", message); };
 const text = e => {
   if (String(e?.code).startsWith("HUB_")) return "来源包校验未通过，请检查签名、版本和内容";
   if (e?.code === "BAD_INPUT") return "配置与来源规则不兼容，请检查线路或恢复默认设置";
+  if (e?.code === "POSTER_PROBE") return "海报取图或解码未通过，保留当前版本";
   if (e?.code === "HUBNETWORK") return "无法读取 GitHub 上的数据源，请稍后重试";
   if (e?.code === "HUBSTORE") return "本机保存失败，未切换版本";
   return "来源试运行未通过，请检查目录、播放地址和首片";
 };
-
-async function fetchHub(url, limit, etag = "") {
-  const signal = AbortSignal.timeout(20000);
-  const headers = { "user-agent":"aikanduanju-source-hub", accept:"application/json" };
-  if (etag) headers["if-none-match"] = etag;
-  try {
-    const r = await safeFetch(url, {headers, signal, timeoutMs:15000, redirect:"manual", allowPrivate:false, strictGlobal:true});
-    if (r.status === 304 && etag) return {unchanged:true};
-    if (r.status !== 200 || r.url && r.url !== url) {
-      r.discard?.();
-      throw new Error();
-    }
-    const raw = await readResponseLimited(r, {maxBytes:limit, signal});
-    return {raw, etag:r.headers.get("etag") || ""};
-  } catch { throw fail("HUBNETWORK", "更新站请求失败"); }
-}
 
 function load(file) {
   try {
@@ -174,11 +160,20 @@ export class SourceHub {
   owns(id) { return supported.has(id) || !!this.latest(id) && !this.conflict(id); }
   conflict(id) { return !!this.base?.has(id) && !supported.has(id); }
   disabled(id) { return !!this.row(id).disabled && id !== "hongguo"; }
-  abnormal(id) { return !!this.manager.health?.incidentOpen?.(id); }
-  due(id) {
+  abnormal(id) { return !!(this.manager.health?.incidentOpen?.(id) || this.manager.health?.posterIncidentOpen?.(id)); }
+  regressions(id,watch) {
+    if (!watch || watch.until<=this.now()) return false;
+    // 旧观察记录只覆盖目录/播放；升级前已异常的阶段不拿来判断新版本回归。
+    if (!watch.baseline) return !!this.manager.health?.incidentOpen?.(id);
+    const {source,poster}=watch.baseline;
+    if (source && poster) return this.abnormal(id);
+    return source && !!this.manager.health?.incidentOpen?.(id) ||
+      poster && !!this.manager.health?.posterIncidentOpen?.(id);
+  }
+  due(id, now) {
     const row = this.row(id);
     if (this.disabled(id) || !["auto","notify"].includes(this.mode(id))) return 0;
-    if (!row.lastCheckAt) return this.now();
+    if (!row.lastCheckAt) return now ?? this.now();
     return row.lastCheckAt + (this.abnormal(id) ? FAST : DAY);
   }
 
@@ -194,6 +189,8 @@ export class SourceHub {
     const entry = {...base, id, builtin:true, type:base?.type || "js", hasCategories:true, file:base?.file || "",
       version:pkg?.version || base.version, name:adult && !/18[+＋]/.test(name) ? name+"（18+）" : name,
       adult, rules, hub:true, updateUrl:""};
+    if (supported.has(id) && compareHubVersions(this.version,"2.6.1") >= 0)
+      entry.poster=pkg?.poster ?? posterDefaults(id);
     delete entry.legacy;
     const code = entry.type !== "js" ? "" : pkg ?
       composeHubScript(pkg,base ? fs.readFileSync(base.file,"utf8") : "") : fs.readFileSync(base.file,"utf8");
@@ -240,11 +237,13 @@ export class SourceHub {
       versions.push({version:item.version,active:item.version===version,builtin:item===(factory||base),changelog:item.changelog||"内置版本"});
     }
     const lastError = this.state.locked ? "本机来源状态异常，已停止更新" : row.lastError || "";
+    const probe=readProbe(row,this.now());
     const status = this.checking.has(id) ? "checking" : lastError ? "failed" :
-      !compatible ? "incompatible" : row.pending ? "waiting" : updateAvailable ? "available" : row.status || "idle";
+      !compatible ? "incompatible" : row.pending ? "waiting" : probe?.status==="insufficient" ? "insufficient" :
+      updateAvailable ? "available" : (row.status==="insufficient" ? "idle" : row.status || "idle");
     return {id,name:current?.name||base?.name||latest.name,adult:latest?.adult??/18[+＋]/.test(base?.name),
       version,installed,disabled:this.disabled(id),availableVersion:latest?.version||"",updateAvailable,
-      compatible,changelog:latest?.changelog||"",mode:this.mode(id),status,lastError,
+      compatible,changelog:latest?.changelog||"",mode:this.mode(id),status,lastError,probe,
       lastCheckAt:row.lastCheckAt||0,nextCheckAt:installed ? this.due(id) : 0,abnormal:this.abnormal(id),
       versions,settings,defaults,custom:Object.keys(row.override||{}).length>0 || row.localFirst===false,
       capabilities:{routes:route(id),timeout:true,disable:id!=="hongguo"},health:this.manager.health?.snapshot(id)||null,
@@ -266,11 +265,11 @@ export class SourceHub {
       ...(row.log||[])].slice(0,20);
     this.commit({...this.state, rows:{...this.state.rows,[id]:row}});
   }
-  announce(id,reason) {
+  announce(id,reason,probeReason) {
     const row = this.row(id), latest = this.latest(id);
-    const version = reason==="available" ? latest?.version : this.manager.get(id)?.version || latest?.version;
+    const version = ["available","failed","insufficient"].includes(reason) ? latest?.version : this.manager.get(id)?.version || latest?.version;
     try {
-      this.notify({source:id,reason,version:version||"",at:this.now(),adult:latest?.adult??/18[+＋]/.test(this.base.get(id)?.name),
+      this.notify({source:id,reason,...(probeReason && {probeReason}),version:version||"",at:this.now(),adult:latest?.adult??/18[+＋]/.test(this.base.get(id)?.name),
         name:latest?.name||this.base.get(id)?.name,sequence:row.lastCheckAt});
     } catch { console.warn(JSON.stringify({event:"source_notice_failed",id})); }
   }
@@ -298,7 +297,9 @@ export class SourceHub {
       const pending = status!=="available" ? false :
         automatic && this.mode(id)==="auto" && !row.pending ? "auto" : row.pending;
       const notice = update && row.notified !== latest.sha256 && this.mode(id)==="notify";
-      rows[id] = {...row,lastCheckAt:at,lastError:"",status,pending,...(notice?{notified:latest.sha256}:{})};
+      const replaced=this.latest(id)?.sha256!==latest?.sha256 && ["apply","install"].includes(row.probe?.action);
+      rows[id] = {...row,lastCheckAt:at,lastError:"",status,pending,...(notice?{notified:latest.sha256}:{}),
+        ...(replaced && {probe:null,probeNotice:null})};
       if (notice) notices.push(id);
     }
     this.commit({...this.state,rows,lastCheckAt:at,manifest:raw,etag,lastError:""});
@@ -314,7 +315,9 @@ export class SourceHub {
     const digest = Object.hasOwn(patch,"active") ? patch.active : this.row(id).active;
     const version = versions.find(v=>v.record.digest===digest)?.pkg.version ||
       (!patch.official && this.legacy(id)?.version) || this.factory.get(id)?.version || this.base.get(id)?.version;
-    this.patch(id,{pending:false,lastError:"",status:"updated",...patch,versions:versions.map(v=>v.record)},action,version);
+    const stale=["rollback","reverted","reset","defaults"].includes(action);
+    this.patch(id,{pending:false,lastError:"",status:"updated",probeNotice:null,...(stale && {probe:null}),
+      ...patch,versions:versions.map(v=>v.record)},action,version);
     this.history.set(id,versions);
     try {
       this.manager.reloadHub(id);
@@ -330,14 +333,28 @@ export class SourceHub {
     if (["rollback","reverted","updated","installed"].includes(action)) this.announce(id,action);
     return {id,status:action};
   }
-  async verify(id,pkg,row) {
+  async verify(id,pkg,row,action) {
     const spec = this.build(id,pkg,row);
     const previous = this.manager.get(id)?.rules;
-    const report = await this.probe({...spec,previous});
-    if (!report?.catalog || !report.detail || !report.stream) throw fail("SOURCE_LOAD","试运行未通过");
-    if (report.search==="unverified" && (previous?.site!==spec.rules.site ||
-        previous?.paths?.search!==spec.rules.paths?.search || previous?.fields?.search!==spec.rules.fields?.search ||
-        previous?.fields?.results!==spec.rules.fields?.results)) throw fail("SOURCE_LOAD","搜索规则变动，需重新核验");
+    const samples = new ProbeSamples(id,row,this.now());
+    const verified = id==="huolong" ? this.manager.runtimes?.get(id)?.verifiedSamples?.() : undefined;
+    let report;
+    try {
+      report = await this.probe({...spec,previous,samples,verified});
+      if (!report?.catalog || !report.detail || !report.stream)
+        throw sampleError(!report?.catalog ? "catalog" : !report.detail ? "detail" : "stream");
+      if (spec.entry.poster && report.poster!==true) throw sampleError("poster");
+      if (report.search==="unverified" && (previous?.site!==spec.rules.site ||
+          previous?.paths?.search!==spec.rules.paths?.search || previous?.fields?.search!==spec.rules.fields?.search ||
+          previous?.fields?.results!==spec.rules.fields?.results)) throw sampleError("search");
+    } catch (err) {
+      const snapshot=samples.snapshot(action,this.now(),err);
+      this.patch(id,snapshot);
+      // 外部错误只保留白名单原因，不把剧名、地址或上游消息带回页面。
+      const probe=readProbe(snapshot,snapshot.probe.at);
+      throw Object.assign(fail("SOURCE_LOAD",probe.message),{probe});
+    }
+    this.patch(id,samples.snapshot(action,this.now(),null,report.search));
     return report.search==="unverified" ? "目录、详情与首片可用，网页搜索暂未核实" : "";
   }
   async apply(id,install=false,automatic=false,defer=false) {
@@ -355,14 +372,15 @@ export class SourceHub {
     const response = await this.fetch(hubPackageUrl(latest),latest.bytes);
     const pkg = verifyHubPackage(response.raw,latest);
     const record = {manifest:this.state.manifest,raw:response.raw.toString("utf8"),digest:latest.sha256};
-    const note = await this.verify(id,pkg,this.row(id));
+    const note = await this.verify(id,pkg,this.row(id),install?"install":"apply");
     if (!this.idle()) return wait();
     const prior = this.row(id).active || "factory";
     const history = (this.history.get(id)||[]).filter(v=>v.pkg.version!==pkg.version);
     const versions = [{record,pkg},...history.filter(v=>v.record.digest===prior),
       ...history.filter(v=>v.record.digest!==prior)].slice(0,3);
     // 没有健康基线时只记录新版本，不把升级前就存在的故障算作版本回归。
-    const watch = !install && !this.abnormal(id) ? {prior,until:this.now()+DAY} : null;
+    const baseline={source:!this.manager.health?.incidentOpen?.(id),poster:!this.manager.health?.posterIncidentOpen?.(id)};
+    const watch = !install && (baseline.source || baseline.poster) ? {prior,until:this.now()+DAY,baseline} : null;
     const result = this.switch(id,{active:latest.sha256,watch,official:true},versions,install?"installed":"updated");
     return note ? {...result,message:"已更新。"+note} : result;
   }
@@ -391,8 +409,8 @@ export class SourceHub {
     const rules = settingsFor(id,current?.rules);
     const patch = action==="defaults" ? {override:{},localFirst:true} : customSettings(id,visibleSettings(rules),body.settings);
     settingsFor(id,current?.rules,patch.override);
-    const note = action==="defaults" ? "" : await this.verify(id,current,{...row,...patch});
-    if (action==="test") return {id,status:"passed",message:note||"目录、详情和首片均可读取"};
+    const note = action==="defaults" ? "" : await this.verify(id,current,{...row,...patch},action);
+    if (action==="test") return {id,status:"passed",message:note||(this.manager.get(id)?.poster ? "目录、详情、海报和首片均可读取" : "目录、详情和首片均可读取")};
     return this.switch(id,{...patch,watch:null},history,action);
   }
   async run(action,id,body,automatic,defer=false) {
@@ -402,13 +420,15 @@ export class SourceHub {
       return await this.local(action,id,body);
     } catch (err) {
       if (["BAD_INPUT","PROTECTED","BUSY","HUBSTORE"].includes(err?.code) && !automatic) throw err;
-      const message = text(err);
+      const message = err.probe?.message || text(err);
+      const status = err.probe?.status==="insufficient" ? "insufficient" : "failed";
       if (action!=="test" && action!=="configure" && this.writable() && !this.closed) {
-        const alert = this.row(id).lastError !== message;
-        this.patch(id,{pending:false,lastError:message,status:"failed"},"failed");
-        if (alert) this.announce(id,"failed");
+        const notice=JSON.stringify([this.latest(id)?.sha256,status,status==="failed"?message:""]);
+        const alert=this.row(id).probeNotice!==notice;
+        this.patch(id,{pending:false,lastError:status==="failed"?message:"",status,probeNotice:notice},status,this.latest(id)?.version);
+        if (alert) this.announce(id,status,err.probe?.reason);
       }
-      return {id,status:"failed",message};
+      return {id,status,message};
     } finally { this.checking.delete(id); }
   }
   async execute(body={}) {
@@ -452,7 +472,12 @@ export class SourceHub {
     this.busy = true;
     try {
       const ids = this.ids().filter(id=>!this.disabled(id) && (this.base.has(id)||this.active(id)));
-      const due = ids.filter(id=>this.due(id)>0 && this.now()>=this.due(id));
+      // 首次检查以本轮开始时刻为准，避免两次读时钟跨毫秒漏掉刚启用的源。
+      const now = this.now();
+      const due = ids.filter(id=>{
+        const at = this.due(id,now);
+        return at > 0 && at <= now;
+      });
       if (!onlyManual && due.length) await this.check(due,true);
       if (this.closed || !this.idle() || !this.writable()) return;
       for (const id of this.ids()) {
@@ -460,7 +485,7 @@ export class SourceHub {
         if (this.disabled(id)) continue;
         const row = this.row(id);
         if (onlyManual && !["apply","install"].includes(row.pending)) continue;
-        if (!onlyManual && row.watch?.until>this.now() && this.abnormal(id)) {
+        if (!onlyManual && this.regressions(id,row.watch)) {
           const version = row.watch.prior === "factory" ? this.factory.get(id)?.version || this.base.get(id)?.version :
             this.history.get(id)?.find(h=>h.record.digest===row.watch.prior)?.pkg.version;
           if (version) await this.run("reverted",id,{version},true);

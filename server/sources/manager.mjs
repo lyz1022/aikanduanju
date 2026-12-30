@@ -19,10 +19,10 @@ const DOWNLOAD_TIMEOUT = 15000;
 const SELF_TEST_TIMEOUT = 30000;
 const STATE_FILE = "sources-state.json";
 const AUTO_UPDATE_CONCURRENCY = 2;
-// 仅审核过的原版七猫、西饭可独立更新；本机改过代码后，即使仍有 updateUrl 也自动锁定。
+// 七猫、西饭 2.6.1 版只增加签名字段投影。旧更新副本依然需要逐字节匹配已审核的镜像脚本与本机登记。
 const APPROVED_BUILTINS = new Map([
-  ["qimao", "875377230e8d8b4680350dd182e1bfb9bf461dde1d9abd7033ea35b72ace09e2"],
-  ["xifan", "3824b4b284df786337486e0ccc1b7626eadd4e4c72efd27a5ac815c7ebcb826b"],
+  ["qimao", "05351a3e217cdc34fb7bb32b6274495d7da4ff78ec03f03406d2a9366277aec9"],
+  ["xifan", "ed4c3eb1c7a602cb267c900c8084275948fc44b247c5e8c19853a065e5d6392a"],
 ]);
 
 function builtinUrl(id) {
@@ -366,11 +366,11 @@ export class SourceManager {
   runtime(id) {
     const entry = this.get(id);
     if (entry?.type === "native" && entry.id === "huolong") {
-      if (!this.runtimes.has(entry.id)) this.runtimes.set(entry.id,createHuolongRuntime(this.dataDir,{sourceHealth:this.health,rules:entry.rules}));
+      if (!this.runtimes.has(entry.id)) this.runtimes.set(entry.id,createHuolongRuntime(this.dataDir,{sourceHealth:this.health,rules:entry.rules,poster:entry.poster}));
       return this.runtimes.get(entry.id);
     }
     if (entry?.type === "native" && entry.id === "huangju") {
-      if (!this.runtimes.has(entry.id)) this.runtimes.set(entry.id, createHuangjuRuntime(undefined,{rules:entry.rules}));
+      if (!this.runtimes.has(entry.id)) this.runtimes.set(entry.id, createHuangjuRuntime(undefined,{rules:entry.rules,poster:entry.poster}));
       return this.runtimes.get(entry.id);
     }
     if (entry?.type === "local" && entry.id === "huangdou") {
@@ -427,6 +427,7 @@ export class SourceManager {
         id: source.id,
         name: source.name,
         version: source.version,
+        ...(source.poster && {posterEpoch:this.posterEpoch?.get(source.id)||0}),
         type: source.type,
         builtin: Boolean(source.builtin),
         hasCategories: Boolean(source.hasCategories),
