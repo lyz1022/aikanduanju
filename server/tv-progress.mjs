@@ -6,7 +6,7 @@ const bad=()=>{throw fail('BAD_INPUT','播放会话或分集无效');};
 const positive=n=>Number.isSafeInteger(n)&&n>0;
 
 // 同步账号还须持有账号层的最新播放权。电视专用凭据不写入个人登录表。
-export function tvProgress({db,users,playSessions,now=Date.now}){
+export function tvProgress({db,users,playSessions,now=Date.now,presence}){
   db.exec(`CREATE TABLE IF NOT EXISTS tv_completed(
     account INTEGER NOT NULL REFERENCES tv_accounts(id) ON DELETE CASCADE,
     source TEXT NOT NULL,series TEXT NOT NULL,episode TEXT NOT NULL,local INTEGER NOT NULL,
@@ -22,16 +22,18 @@ export function tvProgress({db,users,playSessions,now=Date.now}){
     try{const result=run();db.exec('RELEASE tv_progress');return result;}
     catch(err){db.exec('ROLLBACK TO tv_progress; RELEASE tv_progress');throw err;}
   }
-  function start(actor,item){
+  function start(actor,item,entry){
     const session=randomUUID(),{source,id,episodeId}=item;
     if(!source||!id||!episodeId)bad();
-    return txn(()=>{
+    const result=txn(()=>{
       const scope=fingerprint(source,id),sid=fingerprint(session);
       const insert=db.prepare('INSERT OR REPLACE INTO tv_sessions(account,scope,media,login,sid) VALUES(?,?,?,?,?)');
       const version=Number(insert.run(actor.account,scope,fingerprint(episodeId),actor.login,sid).lastInsertRowid);
       if(actor.sync)playSessions.tvStart(actor.owner,scope,episodeId,actor.login,sid);
       return {session,version};
     });
+    presence?.start?.(actor,item,entry,result.version);
+    return result;
   }
   function check(actor,p){
     if(!p||typeof p.session!=='string'||!positive(p.version)||!positive(p.seq)||typeof p.active!=='boolean')return;
@@ -41,6 +43,7 @@ export function tvProgress({db,users,playSessions,now=Date.now}){
   function status(actor,p){
     const row=check(actor,p);
     if(!row||!channel.status.run(p.seq,p.version,p.seq).changes)return ignored();
+    if(p.seq>Math.max(row.h,row.l))presence?.update?.(actor,p);
     return {ok:true};
   }
   function accept(actor,kind,item,entry,write){
@@ -49,7 +52,7 @@ export function tvProgress({db,users,playSessions,now=Date.now}){
     if(!row||row.scope!==fingerprint(source,id)||row.media!==fingerprint(episodeId)||
       !Number.isFinite(item.watchedMs)||item.watchedMs<=10000||!Number.isFinite(item.dur)||item.dur<=0||
       !Number.isFinite(item.pos)||item.pos<0||!entry)return ignored();
-    return txn(()=>{
+    const result=txn(()=>{
       if(!channel[key].run(p.seq,p.version,p.seq).changes)return ignored();
       const stamp=now();
       const commit=at=>{
@@ -65,6 +68,9 @@ export function tvProgress({db,users,playSessions,now=Date.now}){
       if(!actor.sync)return commit(stamp);
       return playSessions.tvAccept(actor.owner,actor.login,row.sid,source,id,p,kind,commit);
     });
+    if(!result?.ignored&&p.seq>Math.max(row.h,row.l,row.status))
+      presence?.update?.(actor,p,{source,id,episodeId},entry);
+    return result;
   }
   function history(actor){
     return actor.sync?users.listHistory(actor.owner,200):prior.all(actor.account).map(row=>JSON.parse(row.content));

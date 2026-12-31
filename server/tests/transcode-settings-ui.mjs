@@ -30,7 +30,7 @@ async function check(width,height,role='admin'){
   const requests=[];
   let status=200;
   const state={mode:'inherit',hevc:false,hevcEnabled:true,deployment:{encoder:'vaapi',hevc:true},
-    current:{active:'vaapi',hevcDecoder:'vaapi',vvcDecoder:'software',reason:''},capabilities:null};
+    current:{configured:'vaapi',active:'vaapi',hevcDecoder:'vaapi',vvcDecoder:'software',reason:''},capabilities:null};
   await p.route('**/*',async r=>{
     const req=r.request(),url=new URL(req.url());
     if(url.origin!==app.base){errors.push('非本机请求');return r.abort();}
@@ -41,8 +41,8 @@ async function check(width,height,role='admin'){
     if(body?.action==='probe')state.capabilities=result;
     if(body?.action==='save'){
       state.mode=body.mode;state.hevc=body.hevc;
-      if(body.mode==='x264')state.current={active:'x264',hevcDecoder:'software',vvcDecoder:'software'};
-      if(body.mode==='adaptive')state.current={active:'vaapi',formats};
+      if(body.mode==='x264')state.current={configured:'x264',active:'x264',hevcDecoder:'software',vvcDecoder:'software'};
+      if(body.mode==='adaptive')state.current={configured:'adaptive',active:'vaapi',formats};
     }
     return r.fulfill({json:state});
   });
@@ -152,6 +152,17 @@ async function check(width,height,role='admin'){
   assert.deepEqual(requests.slice(5),['GET','GET',{action:'save',mode:'vaapi',hevc:false}]);
   await p.keyboard.press('Escape');await p.locator(dialog).waitFor({state:'hidden'});
   await p.waitForFunction(n=>history.state.index===n,depth);assert(await p.isVisible('#settings'));
+  // 跟随双 auto 部署时，当前策略已按格式生效，不应再显示未保存的预览。
+  status=200;
+  Object.assign(state,{mode:'inherit',hevcEnabled:true,hevc:false,deployment:{encoder:'auto',adaptive:true,hevc:true},
+    current:{configured:'adaptive',active:'vaapi',formats},capabilities:result});
+  await click(button);await idle();
+  assert.equal(await p.inputValue(mode),'inherit');
+  assert.match(await p.innerText('#transcodeHelp'),/Intel.*AMD/);
+  assert(!await p.isVisible('#transcodeBase'));assert(!await p.isVisible('#transcodePreview'));
+  assert.deepEqual(await rows('#transcodeActive'),routes);
+  assert(await p.isDisabled('#transcodeSave'));
+  await layout();
   await p.close();
   console.log('PASS',engine.name(),width,height,'手动检测、按格式预览与保存、解码联动、错误恢复及返回焦点');
 }

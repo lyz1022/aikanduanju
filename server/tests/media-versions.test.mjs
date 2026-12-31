@@ -9,7 +9,8 @@ import {openDb} from '../db.mjs';
 import {createDownloads} from '../downloads.mjs';
 import {createOffline} from '../offline.mjs';
 import {inspectMedia} from '../offline-inspect.mjs';
-import {validateUpgrade} from '../media-versions.mjs';
+import {probeDownloadVideoInfo} from '../download-video-info.mjs';
+import {comparableVariants,validateUpgrade} from '../media-versions.mjs';
 
 const source='hongguo',seriesId='vid',season={source,seriesId};
 async function until(fn){
@@ -34,9 +35,9 @@ async function fixture(t,{sized=false}={}){
   const catalog={detail:async()=>structuredClone(detail)};
   const ctx={db,dataDir,provider,catalog,detail,backups:0};
   t.after(async()=>{provider.release?.();ctx.offline?.stop();await ctx.downloads?.shutdown();db.close();await fs.rm(dataDir,{recursive:true,force:true});});
-  async function sample(name,size,audio='zho',duration='1'){
+  async function sample(name,size,audio='zho',duration='1',fps=8){
     const file=path.join(dataDir,name+'.mp4');
-    execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s='+size+':r=8:d='+duration,
+    execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s='+size+':r='+fps+':d='+duration,
       ...(audio?['-f','lavfi','-i','sine=duration='+duration,'-metadata:s:a:0','language='+audio,'-c:a','aac']:[]),
       '-c:v','libx264','-threads','1','-preset','ultrafast','-movflags','+faststart',file]);
     return await fs.readFile(file);
@@ -73,6 +74,114 @@ async function fixture(t,{sized=false}={}){
   await ctx.start();await ctx.save();
   return ctx;
 }
+
+test('同尺寸版本只根据已核验视频轨比较，未记录过的原片、转码前同一来源与容器码率不得生成候选',()=>{
+  const video={codec:'hevc',fps:25,bitrate:800000,width:1920,height:1080,duration:90};
+  const tier=changes=>({video:{...video,...changes},size:9000000,bitrate:4000000,codec:'hevc',height:1080});
+  const quality={tiers:[tier({}),tier({bitrate:999999}),tier({fps:25.6}),tier({duration:80}),
+    tier({bitrate:0}),tier({width:1600}),tier({fps:Infinity}),{height:1080,bitrate:2000000},
+    tier({fps:30}),tier({fps:30}),tier({codec:'vvc',bitrate:720000}),tier({bitrate:1000000})]};
+  const report={...video,ok:true};
+  assert.deepEqual(comparableVariants(report,null,quality),[]);
+  assert.deepEqual(comparableVariants({...report,width:1280},video,quality),[]);
+  const out=comparableVariants(report,video,quality);
+  assert.equal(out.length,3);
+  assert.ok(out.some(v=>v.fps===30)&&out.some(v=>v.codec==='vvc')&&out.some(v=>v.bitrate===1000000));
+  assert.ok(out.every(v=>v.size===9000000&&!('url' in v)));
+  assert.deepEqual(comparableVariants({...report,codec:'h264'},{...video,codec:'vvc'},{tiers:[tier({codec:'vvc'})]}),[]);
+});
+
+test('同档手动版本要求承诺的输入规格、独立核验成品与音轨，禁止用同一来源转码制造提升',()=>{
+  const video={codec:'h264',fps:25,bitrate:800000,width:1920,height:1080,duration:90};
+  const before={...video,ok:true,deep:true,audio:true,tracks:[{type:'audio',language:'zho',channels:2}]};
+  const proof={source,seriesId,epId:'e1',number:1,sourceVideo:video};
+  const variant={width:1920,height:1080,codec:'vvc',fps:30,bitrate:700000,size:8600000};
+  const candidate={...proof,sourceVideo:{...variant,duration:90}};
+  const offer={variant,automatic:false};
+  const after={...before,fps:30,bytes:10500000,bitrate:900000};
+  assert.equal(validateUpgrade(before,after,proof,candidate,offer).ok,true);
+  for(const [out,next,pick] of [[after,candidate,null],[after,candidate,{...offer,automatic:true}],
+    [{...after,tracks:[]},candidate,offer],[{...after,fps:25},candidate,offer],
+    [after,{...candidate,sourceVideo:{...candidate.sourceVideo,bitrate:800000}},offer],
+    [{...after,codec:'hevc'},candidate,offer],[after,candidate,{...offer,variant:video}]]){
+    assert.equal(validateUpgrade(before,out,proof,next,pick).ok,false);
+  }
+});
+
+test('同档候选仅限主动检查新下载文件，定时检查和批量升级不处理，确认后先保留原片',async t=>{
+  const c=await fixture(t),{provider,call,downloads,low,original,url}=c;
+  const summary=async()=>(await c.offline.list(0,{...season,view:'season'})).items[0].episodes[0];
+  const variants=async()=>(await call('versionlist')).groups.filter(g=>g.variant);
+  const before=probeDownloadVideoInfo(low);
+  assert.equal(before.fps,8);
+  const content=await c.sample('fps','192x108','zho','1',16),video=probeDownloadVideoInfo(content);
+  let queries=0;
+  provider.quality=async()=>({tiers:[]});
+  provider.downloadQuality=async(id,{current})=>{
+    assert.equal(id,'e1');
+    assert.deepEqual(current,before);
+    queries++;
+    return {tiers:[{video,size:content.length,height:108,key:'108p',url:'hidden'}]};
+  };
+  const read=provider.stream.bind(provider);
+  provider.stream=async(id,options)=>{
+    const v=options.download.variant;
+    assert.equal(v.fps,16);
+    assert.equal(v.size,content.length);
+    return {...await read(id),sourceVideo:video};
+  };
+  provider.data=content;
+  await call('versionpolicy',{enabled:true,confirm:true});
+  await c.offline.maintain();
+  assert.equal(queries,0);
+  assert.equal((await summary()).comparable,undefined);
+  await c.check();
+  assert.equal(queries,1);
+  assert.equal((await summary()).comparable,true);
+  assert.equal((await summary()).better,false);
+  await assert.rejects(call('upgrade',{ids:['e1']}),/符合条件/);
+  await c.offline.maintain();await c.finish();
+  assert.equal(queries,1);
+  assert.deepEqual(provider.calls,['e1']);
+  const [offer]=await variants();
+  assert.equal(offer.files[0].media.fps,8);
+  assert.equal(offer.files[0].media.bitrate,before.bitrate);
+  assert.equal(offer.variant.fps,16);
+  assert.equal(offer.variant.bitrate,video.bitrate);
+  assert.equal(offer.variant.url,undefined);
+  const preview=await c.preview(offer,'fetch');
+  assert.deepEqual(preview.variant,offer.variant);
+  assert.deepEqual(provider.calls,['e1']);
+  await call('versionapply',{token:preview.token});await c.finish();
+  const candidate=downloads.offlineTasks().find(t=>t.replacement==='upgrade');
+  assert.equal(candidate.status,'done',candidate.episodes[0].error);
+  assert.deepEqual(provider.calls,['e1','e1']);
+  assert.equal((await summary()).comparable,undefined);
+  assert.equal((await variants()).length,0);
+  assert.equal((await downloads.localEpisodes(source,seriesId)).items[0].file,url);
+  assert.deepEqual(await fs.readFile(original),low);
+  const group=async()=>(await call('versionlist')).groups.find(g=>g.kind==='episode');
+  const linked=await group();
+  await c.commit(linked,'link');
+  await c.commit(await group(),'primary',linked.files.find(f=>f.media.fps===16).key);
+  assert.notEqual((await downloads.localEpisodes(source,seriesId)).items[0].file,url);
+  assert.deepEqual(await fs.readFile(original),low);
+});
+
+test('旧任务没有新增的来源参数时不开同档比对，保留原有显式检查分辨率入口',async t=>{
+  const c=await fixture(t),file=path.join(c.dataDir,'downloads','tasks.json');
+  const tasks=c.downloads.offlineTasks();delete tasks[0].episodes[0].sourceVideo;
+  await c.downloads.shutdown();c.downloads=null;
+  await fs.writeFile(file,JSON.stringify({version:1,tasks}));
+  let comparisons=0;
+  c.provider.downloadQuality=async()=>{comparisons++;return {tiers:[]};};
+  await c.start();
+  await c.check();
+  assert.equal(comparisons,0);
+  const offers=(await c.call('versionlist')).groups.filter(g=>g.kind==='offer');
+  assert.equal(offers.length,1);assert.equal(offers[0].target,216);assert.equal(offers[0].variant,undefined);
+  assert.deepEqual(c.provider.calls,['e1']);
+});
 
 test('C07.1 只读检测区分硬链接、同内容副本和同名跨源候选，硬链接不重复计容量',async t=>{
   const c=await fixture(t),{downloads,original,low,provider,call}=c;

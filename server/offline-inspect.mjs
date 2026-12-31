@@ -113,7 +113,7 @@ export async function inspectMedia(root, file, {
   try {
     if (!bytes) return { ok: false, bytes, error: "空文件" };
     const probe = await mediaCommand(ffprobe, [...limits, "-show_entries",
-      "format=duration:stream=codec_type,codec_name,width,height,nb_frames,channels:stream_tags=language:stream_disposition=attached_pic",
+      "format=duration:stream=codec_type,codec_name,width,height,nb_frames,avg_frame_rate,bit_rate,channels:stream_tags=language:stream_disposition=attached_pic",
       "-of", "json", ...mediaInput], handle, signal, timeoutMs ?? 15000);
     if (!probe.ok) return { ok: false, bytes, error: "无法读取 MP4 媒体信息" };
     const meta = JSON.parse(probe.out);
@@ -123,6 +123,12 @@ export async function inspectMedia(root, file, {
       return { ok: false, bytes, error: "缺少有效视频轨道或时长" };
     result = { ok: true, bytes, width: video.width, height: video.height, codec: video.codec_name || "",
       duration, audio: meta.streams.some(s => s.codec_type === "audio"), deep };
+    // 同分辨率候选以视频轨核对，文件大小包含音轨和封装，不能拿来推算视频码率。
+    const [numerator, denominator] = String(video.avg_frame_rate).split("/").map(Number);
+    if (numerator > 0 && denominator > 0 && Number.isFinite(numerator / denominator))
+      result.fps = numerator / denominator;
+    if (Number.isSafeInteger(Number(video.bit_rate)) && Number(video.bit_rate) > 0)
+      result.bitrate = Number(video.bit_rate);
     if(tracks) result.tracks=meta.streams.filter(s=>["audio","subtitle"].includes(s.codec_type)).map(s=>({
       type:s.codec_type,codec:s.codec_name||"",language:String(s.tags?.language||"und").toLowerCase().slice(0,16),
       channels:s.codec_type==="audio"?Number(s.channels)||0:0,

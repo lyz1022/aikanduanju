@@ -87,11 +87,12 @@ export function televisionRoutes({tv,users,offline,viewing,read,rate,library,rou
     if(p==='/api/tv/me'&&get){
       const summary=describe(a,q.get('adult')==='1');
       if(a.account&&summary.permissions.adult&&q.get('adult')==='1')revealed.add(a.login);
-      else revealed.delete(a.login);
+      else {revealed.delete(a.login);tv.conceal?.(a);}
       return send(summary);
     }
     if(p==='/api/tv/logout'&&method==='POST'){
       revealed.delete(a.login);
+      tv.forget?.(a.login);
       return send(accounts.logout(token));
     }
     if(a.account&&q.get('adult')==='1'&&!a.adult)deny();
@@ -110,7 +111,9 @@ export function televisionRoutes({tv,users,offline,viewing,read,rate,library,rou
       if(!viewing||!a.account)deny();
       const body=await read(req),actor=current();
       if(!body||!tv.allowed(actor,body.source))deny();
-      return send(viewing.pulse({uid:actor.owner,login:actor.login,sync:actor.sync},body));
+      const result=viewing.pulse({uid:actor.owner,login:actor.login,sync:actor.sync},body);
+      tv.pulse?.(actor,body,result);
+      return send(result);
     }
     if(get&&['/api/tv/home','/api/tv/search','/api/tv/category','/api/tv/recommend'].includes(p)){
       const data=await tv.browse(a,url),fresh=current();
@@ -162,8 +165,9 @@ export function televisionRoutes({tv,users,offline,viewing,read,rate,library,rou
     if(method==='POST'&&p==='/api/me/play-sessions'){
       playable(a);
       const body=await read(req);
-      tv.context(current(),body?.source,body?.id,body?.episodeId);
-      return send(progress.start(a,body));
+      const actor=current();
+      const entry=tv.context(actor,body?.source,body?.id,body?.episodeId);
+      return send(progress.start(actor,body,entry));
     }
     if(method==='POST'&&p==='/api/me/play-sessions/status'){
       const body=await read(req);return send(progress.status(current(),body));

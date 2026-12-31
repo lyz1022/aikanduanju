@@ -1,6 +1,7 @@
 // 设备按本人的登录凭证分配随机编号，访客不落表。只保存作品和凭证的摘要。
 import {createHash,randomUUID} from 'node:crypto';
 import {fail} from './errors.mjs';
+import {deviceAlias,deviceName} from './device-names.mjs';
 
 const key=(...v)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const types=new Set(['tv','desktop','phone','tablet','browser']);
@@ -15,6 +16,9 @@ export function createPlaySessions(db,now=Date.now) {
     CREATE TABLE IF NOT EXISTS play_devices(
       uid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT PRIMARY KEY,
       fingerprint TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, last INTEGER, active INTEGER, latest INTEGER, seq INTEGER, sid TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS play_device_names(
+      device_id TEXT PRIMARY KEY REFERENCES play_devices(id) ON DELETE CASCADE,
+      automatic TEXT NOT NULL, alias TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS play_sessions(
       version INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       subject TEXT NOT NULL, ep TEXT NOT NULL, device TEXT NOT NULL, sid TEXT NOT NULL, history INTEGER DEFAULT 0,
@@ -26,7 +30,12 @@ export function createPlaySessions(db,now=Date.now) {
   const existing=db.prepare('SELECT * FROM play_sessions WHERE uid=? AND subject=?');
   const previous=db.prepare('SELECT updated_at FROM history WHERE user_id=? AND source=? AND vod_id=?');
   const getTokens=db.prepare('SELECT token FROM auth_tokens WHERE user_id=? AND expires_at>=?');
-  const getDevices=db.prepare('SELECT * FROM play_devices WHERE uid=? ORDER BY last DESC');
+  const getDevices=db.prepare(`SELECT d.*,n.automatic,n.alias FROM play_devices d
+    LEFT JOIN play_device_names n ON n.device_id=d.id WHERE d.uid=? ORDER BY d.last DESC`);
+  const saveName=db.prepare(`INSERT INTO play_device_names(device_id,automatic) VALUES(?,?)
+    ON CONFLICT(device_id) DO UPDATE SET automatic=excluded.automatic WHERE automatic<>excluded.automatic`);
+  const setAlias=db.prepare(`INSERT INTO play_device_names(device_id,automatic,alias) VALUES(?,?,?)
+    ON CONFLICT(device_id) DO UPDATE SET alias=excluded.alias`);
   const heartbeat=db.prepare('UPDATE play_devices SET last=?,active=?,seq=? WHERE id=? AND latest=? AND seq<?');
   const channels={};
   for(const channel of ['local','history'])
@@ -39,19 +48,27 @@ export function createPlaySessions(db,now=Date.now) {
   function authed(user){
     return !!user?.id&&!!user.token&&!!login.get(user.id,user.token,now());
   }
-  function open(user,body){
+  function open(user,body,userAgent){
     if(!authed(user))deny();
     const {source,id,episodeId,device}=body||{};
     if(!valid(source,64)||!valid(id,128)||!valid(episodeId,2048)||!types.has(device))bad();
     return txn(()=>{
       const fp=key(user.token);
-      const ref=byAuth.get(user.id,fp)?.id||randomUUID(),session=randomUUID();
+      const known=byAuth.get(user.id,fp);
+      // 仅在登记新会话设备时回收本账号已失效的设备，读取列表时不写库。
+      if(!known){
+        const valid=new Set(getTokens.all(user.id,now()).map(r=>key(r.token)));
+        for(const row of getDevices.all(user.id))if(!valid.has(row.fingerprint))
+          db.prepare('DELETE FROM play_devices WHERE uid=? AND id=?').run(user.id,row.id);
+      }
+      const ref=known?.id||randomUUID(),session=randomUUID();
       const {lastInsertRowid}=db.prepare(`INSERT OR REPLACE INTO play_sessions(uid,subject,ep,device,sid)
         VALUES(?,?,?,?,?)`).run(user.id,key(source,id),key(episodeId),ref,key(session));
       const version=Number(lastInsertRowid);
       db.prepare(`INSERT INTO play_devices VALUES(?,?,?,?,?,1,?,0,?)
         ON CONFLICT(fingerprint) DO UPDATE SET kind=excluded.kind,last=excluded.last,active=1,latest=excluded.latest,seq=0,sid=excluded.sid`)
         .run(user.id,ref,fp,device,now(),version,key(session));
+      saveName.run(ref,deviceName(device,userAgent));
       return {session,version};
     });
   }
@@ -93,14 +110,24 @@ export function createPlaySessions(db,now=Date.now) {
     if(!authed(user))deny();
     const tokens=new Map(getTokens.all(user.id,now()).map(r=>[key(r.token),r.token]));
     const devices=getDevices.all(user.id);
-    for(const row of devices)if(!tokens.has(row.fingerprint))
-      db.prepare('DELETE FROM play_devices WHERE uid=? AND id=?').run(user.id,row.id);
     return {tokens,devices:devices.filter(r=>tokens.has(r.fingerprint))};
   }
   function list(user){
     const {devices}=inventory(user);
-    return {items:devices.map(r=>({id:r.id,device:r.kind,current:r.fingerprint===key(user.token),at:r.last,
+    return {items:devices.map(r=>({id:r.id,device:r.kind,name:r.alias||r.automatic||deviceName(r.kind),
+      current:r.fingerprint===key(user.token),at:r.last,
       active:!!r.active&&now()-r.last>=0&&now()-r.last<60000}))};
+  }
+  function rename(user,id,name){
+    if(!authed(user))deny();
+    const alias=deviceAlias(name);
+    return txn(()=>{
+      const row=getDevices.all(user.id).find(d=>d.id===id);
+      if(!row||!getTokens.all(user.id,now()).some(t=>key(t.token)===row.fingerprint))bad();
+      const automatic=row.automatic||deviceName(row.kind);
+      setAlias.run(id,automatic,alias);
+      return {ok:true,name:alias||automatic};
+    });
   }
   function revoke(user,id){
     const {devices,tokens}=inventory(user);
@@ -133,5 +160,5 @@ export function createPlaySessions(db,now=Date.now) {
       !channels[channel].run(p.seq,row.version,p.seq).changes)return ignored();
     return write(Math.max(now(),(previous.get(uid,source,id)?.updated_at||0)+1));
   }
-  return {tvStart,tvAccept,open,status,list,revoke,clear,project,history:(u,b,fn)=>accept('history',u,b,fn),local:(u,b,fn)=>accept('local',u,b,fn)};
+  return {tvStart,tvAccept,open,status,list,rename,revoke,clear,project,history:(u,b,fn)=>accept('history',u,b,fn),local:(u,b,fn)=>accept('local',u,b,fn)};
 }

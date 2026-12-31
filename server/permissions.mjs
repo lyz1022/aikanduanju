@@ -341,7 +341,7 @@ export function createFamily({db,users,downloads,sources,knownMature,access,now=
     }
     if(media||get&&['home','category','recommend','search','detail','play','play/fallback','haokan/availability','downloads/local',
       'offline/calendar','offline/upcoming'].includes(p)||['prewarm','taste','for-you','play-metrics/sample'].includes(p)||
-      p==='me/play-sessions/revoke'||/^me\/(?:playlists|favorites|follows)(?:\/|$)/.test(p))return {uid};
+      p==='me/play-sessions/revoke'||p==='me/play-sessions/rename'||/^me\/(?:playlists|favorites|follows)(?:\/|$)/.test(p))return {uid};
     if(/^subscriptions(?:\/|$)/.test(p)&&can(uid,'subscribe'))return {uid};
     if(access&&get&&can(uid,'download')&&/^downloads(?:\/dl-[a-z0-9]+-[a-f0-9]{6}(?:\/timeline)?)?$/.test(p))return {uid};
     if(access&&p==='downloads/storage-budget'&&method==='POST'&&can(uid,'files'))return {uid};

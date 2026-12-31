@@ -16,6 +16,8 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { withTimeout } from "./util.mjs";
 import { probeMp4Head } from "./mp4.mjs";
+import { matchesVariant } from "./download-quality.mjs";
+import { probeDownloadVideoInfo } from "./download-video-info.mjs";
 import { byteRange } from "./stream.mjs";
 import { defaults, librarySettings, planSeries, seasonDir, episodeNumbers, episodeFile, matchesFile, mergedFile, checkPath, moveSeason, removeEmpty, releasedSeason, retireLink } from "./library.mjs";
 import { finishMetadataJournal, hasMetadataJournal, recoverMetadataJournal } from "./metadata-journal.mjs";
@@ -1159,12 +1161,15 @@ export function createDownloads({
     const signal = new Promise((_resolve, reject) => { rejectSignal = reject; });
     // 没有 wait 方时也先挂一个处理函数，避免取消时产生未处理拒绝。
     signal.catch(() => {});
+    const controller = new AbortController();
     const guard = {
       canceled: false,
+      abort:controller.signal,
       signal,
       cancel() {
         if (guard.canceled) return;
         guard.canceled = true;
+        controller.abort();
         rejectSignal(canceledError());
       },
       check() {
@@ -1437,7 +1442,7 @@ export function createDownloads({
   function finishRevision(task,ep,owner,original,proof){
     if(original.nfoPending)original.nfoIdentity=proof.identity;
     const record={bytes:proof.bytes,total:proof.bytes,modified:proof.modified,status:"done",error:""};
-    for(const k of ["meta","width","height","duration","codec","channel","quality","fallback"])
+    for(const k of ["meta","width","height","duration","codec","channel","quality","fallback","sourceVideo"])
       if(ep[k]!==undefined)original[k]=ep[k];else delete original[k];
     Object.assign(original,record);
     // 正片登记和独立回执一起提交，原下载日期保持不变。
@@ -1608,7 +1613,8 @@ export function createDownloads({
       if (!meta.ok || meta.bytes !== stat.size || (before?.hasAudio || before?.audio) && !meta.audio ||
           (!revision && before?.duration > 0 && Math.abs(meta.duration - before.duration) > Math.max(1, before.duration * .02)))
         throw fail("DOWNLOAD", "新视频校验未通过，保留原文件");
-      if (task.replacement === "upgrade" && (meta.width < before.width || meta.height < before.height ||
+      if (task.replacement === "upgrade" && !episode.versionOffer?.variant &&
+          (meta.width < before.width || meta.height < before.height ||
           meta.width * meta.height <= before.width * before.height))
         throw fail("DOWNLOAD", "新视频分辨率没有提升，保留原文件");
       if(task.replacement==="upgrade"&&!coversTracks(before,meta))
@@ -1623,8 +1629,8 @@ export function createDownloads({
         if(Math.abs(meta.duration-offer.duration)>=1)
           throw fail("DOWNLOAD","新版分集与本次平台时长不符，请重新检查");
       }else if(episode.versionOffer){
-        const ref=(t,e)=>({source:t.source,seriesId:t.seriesId,epId:e.epId,number:e.number});
-        const result=validateUpgrade(before,meta,ref(owner,previous),ref(task,episode));
+        const ref=(t,e)=>({source:t.source,seriesId:t.seriesId,epId:e.epId,number:e.number,sourceVideo:e.sourceVideo});
+        const result=validateUpgrade(before,meta,ref(owner,previous),ref(task,episode),episode.versionOffer);
         if(!result.ok||Math.min(meta.width,meta.height)<episode.versionOffer.height)
           throw fail("DOWNLOAD",result.reason||"新视频未达到候选档位，保留原文件");
         if(!await validFile(owner.dir,previous))throw fail("PROTECTED","原片已变化");
@@ -1794,13 +1800,21 @@ export function createDownloads({
     // 临时分片按 task id + 本次 runToken 隔离，旧进程/并发任务绝不共用同一个 .part。
     const tmp = file + "." + task.id + "." + runToken + ".part";
     let stream = null;
-    // 红果的 auto 按分辨率、码率降序选择可直接播放的最高档。best 不把网络故障当成只有低清。
+    // 播放器保留原在线策略。只有新取流进入下载选档；手动换片仍与确认时的清单绑定。
     const best = task.quality === "best";
     const revision=task.replacement==="revision";
     let wanted = revision ? episode.versionOffer.height+"p" : best ? "auto" : task.quality || "auto";
+    const variant = episode.versionOffer?.variant;
+    delete episode.sourceVideo;
     const open = (quality, fresh) =>
       withTimeout(
-        provider.stream(episode.epId, fresh ? { quality, track: false, fresh: true } : { quality, track: false }),
+        provider.stream(episode.epId, {
+          quality, track:false, ...(fresh && { fresh:true }),
+          ...(!revision && quality!=="compat" && {download:{
+            strict:best || !!variant, variant, check:()=>requireDispatch(task,episode),
+            signal:AbortSignal.any([guard.abort, AbortSignal.timeout(28000)]),
+          }}),
+        }),
         30000,
         "取流超时"
       );
@@ -1812,7 +1826,7 @@ export function createDownloads({
     } catch (error) {
       if ((error && error.canceled) || task.canceled || guard.canceled) throw canceledError();
       requireDispatch(task, episode);
-      if (best) throw error;
+      if (best || variant || ["PROTECTED","DOWNLOAD","CENC_UNSUPPORTED","OFFICIAL_ABORTED"].includes(error?.code)) throw error;
       if (wanted !== "compat") {
         // 指定档位拿不到（该集没这档 / 上游风控）：退到官网明文 360P，至少能下下来。
         stream = await whileRunning(task, runToken, open("compat", false));
@@ -1835,6 +1849,9 @@ export function createDownloads({
     // 只接收确认时展示的档位和长度。等待期间平台再次更换文件，必须重新检查。
     if(revision&&(stream.quality!==wanted||Number(stream.total)!==episode.versionOffer.bytes))
       throw fail("PROTECTED","平台文件已再次变化，请重新检查本季片源");
+    if (variant && !matchesVariant(variant, stream.sourceVideo, stream.total))
+      throw fail("PROTECTED", "候选画质已变化，请重新检查");
+    if (stream.sourceVideo) episode.sourceVideo = stream.sourceVideo;
     episode.quality = stream.quality || wanted;
     episode.codec = String(stream.codec || "").toLowerCase();
     episode.channel = stream.channel || "";
@@ -1860,6 +1877,10 @@ export function createDownloads({
         if (offset === 0) {
           const probe = probeMp4Head(chunk);
           if (!probe.ok) throw new Error("首块不是 MP4（" + (probe.reason || probe.box || "unknown") + "）");
+          const measured = probeDownloadVideoInfo(chunk,total);
+          if (episode.sourceVideo && (!measured || Object.keys(measured).some(k => measured[k] !== episode.sourceVideo[k])))
+            throw fail("DOWNLOAD","分集视频轨在选档后发生变化，请重试");
+          if (measured) episode.sourceVideo = measured;
         }
         for (let pos=0;pos<chunk.length;) {
           guard.check();

@@ -6,20 +6,20 @@
 FROM node:22.22.2-trixie-slim@sha256:55931e785da6feb47a9ed9ee54093b7710f3cbab9962708e5c4c9b5318c66451
 
 # 应用版本仅用于显示。
-ARG APP_VERSION=2.6.2
+ARG APP_VERSION=2.6.4
 LABEL org.opencontainers.image.title="爱看短剧" \
       org.opencontainers.image.source="https://github.com/lyz1022/aikanduanju" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.licenses="GPL-3.0-only"
 
-# ffmpeg 只用于「VVC 档位服务端转码成 H.264」这一条链路，浏览器自己解不了 VVC。
-# 硬编运行时：官方 ffmpeg 已编入 h264_qsv/h264_vaapi，但 slim 镜像只带 libvpl 调度库，
-# 缺 Intel oneVPL GPU 实现（libmfx-gen1.2）和 VAAPI iHD 驱动（intel-media-va-driver），
-# 缺了它们 qsv/vaapi 会初始化失败并回退 x264。两个包只有 amd64，arm64 构建时跳过。
+# Linux x86-64 的 VAAPI 驱动分别供 Intel (iHD) 和 AMD (radeonsi) 使用。
+# Intel QSV 另需 oneVPL GPU 实现。硬件能力由宿主机渲染节点和实际试转决定。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip chromium-headless-shell \
  && if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
-      apt-get install -y --no-install-recommends intel-media-va-driver libmfx-gen1.2; \
+      apt-get install -y --no-install-recommends intel-media-va-driver libmfx-gen1.2 mesa-va-drivers \
+      && test -s /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so \
+      && test -s /usr/lib/x86_64-linux-gnu/dri/radeonsi_drv_video.so; \
     fi \
  && rm -rf /var/lib/apt/lists/*
 # 官方 SDK v5 取址（1080P/720P）用 Python + Unicorn 模拟 ARM64 摘要核；requests 负责注册/换 token。
@@ -43,7 +43,8 @@ ENV ALLOW_PRIVATE_FETCH="0" \
     ALLOW_PRIVATE_MEDIA="0" \
     DISABLED_SOURCES="duanju-one,heitao,jinguoduanju,xingya,yeguo,huangdou" \
     SOURCE_AUTO_UPDATE="1" \
-    TRANSCODE_ENCODER="x264" \
+    TRANSCODE_ENCODER="auto" \
+    TRANSCODE_HEVC_HWACCEL="auto" \
     TRANSCODE_THREADS="2" \
     TZ="Asia/Shanghai"
 

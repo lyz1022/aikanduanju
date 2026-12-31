@@ -51,7 +51,7 @@ async function load(role,width,height){
 }
 async function settingsActions(p,tap){
   const settings=p.locator('#settings'),tv=p.locator('#tvAccountsToggle');
-  for(const id of ['tvAccountsToggle','familyToggle','devicesRefresh','adultContentSwitch'])
+  for(const id of ['tvAccountsToggle','familyToggle','devicesToggle','adultContentSwitch'])
     await p.locator('#'+id).waitFor();
   const check=async (scale,expanded)=>{
     assert.equal(await tv.getAttribute('aria-expanded'),String(expanded));

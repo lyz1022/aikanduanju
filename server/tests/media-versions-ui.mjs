@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {openDb} from '../db.mjs';
 import {createDownloads} from '../downloads.mjs';
+import {probeDownloadVideoInfo} from '../download-video-info.mjs';
 import {createOffline} from '../offline.mjs';
 import {createSubscriptions} from '../subscriptions.mjs';
 import {createServer} from '../http.mjs';
@@ -27,9 +28,11 @@ try{
       '-f','lavfi','-i','sine=duration=24','-metadata:s:a:0','language=zho','-c:v','libx264','-threads','2',
       '-preset','ultrafast','-pix_fmt','yuv420p','-g','12','-c:a','aac','-movflags','+faststart',filename]);
     const st=await fs.stat(filename);
+    const sourceVideo=probeDownloadVideoInfo(await fs.readFile(filename),st.size);
+    assert.equal(sourceVideo.fps,6);
     tasks.push({id:'dl-ver'+n+'-abcdee',source,seriesId,title:'山光水色',dir,createdAt:n+1,status:'done',
       library:{groupId:'versions',root,season:1,seriesDir,seriesName:'山光水色'},merged:{file:'',status:'none'},
-      episodes:[{epId:'one',index:0,number:1,name:'第1集',bytes:st.size,modified:st.mtimeMs,status:'done',codec:'h264',
+      episodes:[{epId:'one',index:0,number:1,name:'第1集',bytes:st.size,modified:st.mtimeMs,status:'done',codec:'h264',sourceVideo,
         ...(n?{superseded:true,file:'',retainedFile:file,replaces:tasks[0].id}:{file})}]});
   }
   await fs.writeFile(path.join(state,'tasks.json'),JSON.stringify({version:1,tasks}));
@@ -40,7 +43,13 @@ try{
       totalEpisodes:2,finished:false,subscriptionComplete:false,gapLabel:'第 2 集暂未提供',gapRanges:[[2,2]]};
   }};
   downloads=createDownloads({dataDir,catalog,log(){}});await downloads.ready;
-  const options={dataDir,db,downloads,canManage:true,catalog,provider:{}};
+  let checks=0;
+  const options={dataDir,db,downloads,canManage:true,catalog,provider:{
+    async downloadQuality(id,{current}){
+      assert.equal(id,'one');checks++;
+      return {tiers:[{size:222000,height:720,video:{...current,fps:12,frames:288}}]};
+    }
+  }};
   offline=createOffline(options);
   subscriptions=createSubscriptions({...options,canDownload:true});
   const sub=await subscriptions.save(0,{source,id:seriesId,intervalHours:6,fillMissing:true,autoUpdate:true});
@@ -57,7 +66,8 @@ try{
   });
   const original=preserved();
   assert.equal(original.subs.length,1);assert.equal(original.history[0].pos,12.5);
-  const sources={activeId:'hongguo',list:()=>({active:'hongguo',sources:[{id:'hongguo',name:'红果短剧'}]})};
+  const red={id:'hongguo',name:'红果短剧',builtin:true};
+  const sources={activeId:'hongguo',get:id=>id==='hongguo'?red:null,list:()=>({active:'hongguo',sources:[red]})};
   server=createServer({...options,offline,sources,subscriptions,token:'test-only',version:'2.4.0',webDir:fileURLToPath(new URL('../../web/',import.meta.url))});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const base='http://127.0.0.1:'+server.address().port;
@@ -90,7 +100,20 @@ try{
     await page.getByText('文件管理',{exact:true}).first().click();
     await b('版本管理').click();
   };
-  await go();
+  await library();
+  await page.locator('.of-name').first().click();
+  await page.getByText('文件管理',{exact:true}).first().click();
+  assert.equal(checks,0);
+  await b('检查画质').click();await b('比较版本').click();
+  await b('下载候选').click();await b('确认下载候选').waitFor();
+  const info=await panel.innerText();
+  assert.match(info,/12 帧\/秒/);assert.match(info,/6 帧\/秒/);assert.match(info,/kbps/);
+  assert.equal(await b('升级画质').count(),0);
+  assert.equal(checks,1);
+  assert.equal(downloads.offlineTasks().length,2);
+  assert.deepEqual(preserved(),original);
+  console.log('PASS 用户主动比较同分辨率、明确帧率/编码/码率及确认入口，预览不下载');
+  await b('返回列表').click();
   await b('确认关联').click();await b('确认关联版本').click();
   await b('设为主版本').waitFor();
   for(const width of [360,390,768,1024,1440]){

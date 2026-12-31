@@ -61,10 +61,39 @@
   .poster-controls,.poster-actions{gap:10px}
   .poster-actions button{flex:1}
 }
-.ak-device-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0}
-.ak-device-row+.ak-device-row{border-top:1px solid var(--line)}
-.ak-device-row small{display:block;margin-top:4px;font-size:13px;color:var(--muted)}
-.ak-device-row .btn{flex-shrink:0}
+/* 设备详情按需展开，操作与账号设置对齐，窄屏保留完整名称。 */
+#playDevices[hidden],#playDevices [hidden],.ak-no-personal #playDevices{display:none!important}
+#playDevices .update-heading,.ak-device-tools,.ak-device-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
+#playDevices .update-heading{align-items:start}
+#playDevices :is(.btn,.input){min-width:44px;min-height:44px;scroll-margin-block:136px 32px}
+#playDevices :is(.btn,.input):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+#devicesBody{margin-top:14px;container-type:inline-size}
+.ak-device-tools{padding:6px 0}
+#playDevices #deviceInfo{margin:0;overflow-wrap:anywhere}
+.ak-device-row{border-top:1px solid var(--line);padding:14px 0}
+.ak-device-row:last-child{padding-bottom:0}
+.ak-device-heading,.ak-device-meta,.ak-device-actions,.ak-device-edit-actions{display:flex;align-items:center;gap:6px 10px}
+.ak-device-heading,.ak-device-meta{flex-wrap:wrap}
+.ak-device-heading strong{font-size:1rem;line-height:1.45;color:var(--text-strong);min-width:0;overflow-wrap:anywhere}
+.ak-device-current{border-radius:5px;padding:2px 6px;background:var(--panel2);font-size:.75rem;white-space:nowrap}
+.ak-device-meta,.ak-device-edit small{color:var(--muted);line-height:1.5;font-size:.8125rem}
+.ak-device-meta{margin-top:5px;gap:2px 12px;font-variant-numeric:tabular-nums}
+.ak-device-state{display:inline-flex;align-items:center;gap:5px}
+.ak-device-state:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.ak-device-state.active{color:var(--ok-text)}
+.ak-device-edit{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 12px;margin:0}
+.ak-device-edit :is(label,small){grid-column:1/-1}
+.ak-device-edit label{font-size:.875rem;font-weight:600}
+#playDevices .ak-device-edit input{font-size:16px;min-width:0;width:100%}
+.ak-device-edit .ak-device-error{color:var(--danger2-text)}
+.ak-device-edit-actions{justify-content:flex-end}
+@container (max-width:31rem){
+  .ak-device-actions{flex-direction:column;align-items:stretch}
+  .ak-device-meta time{flex-basis:100%}
+  #playDevices .ak-device-actions .btn{padding-inline:10px}
+  .ak-device-edit{grid-template-columns:minmax(0,1fr)}
+  .ak-device-edit-actions{grid-row:4;flex-wrap:wrap}
+}
 
 /* 个人设置中的管理项沿用账号和备份区的标题、说明、操作对齐方式。 */
 #akSettingsLinks .update-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px}

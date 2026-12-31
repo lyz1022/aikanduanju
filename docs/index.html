@@ -6,8 +6,8 @@
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
-<title>Docker 配置生成器 · 爱看短剧</title>
-<meta name="description" content="为爱看短剧生成 Docker Compose 配置。选择电脑或 NAS，按需设置端口、CPU、硬解与视频目录，直接下载 compose.yaml。">
+<title>爱看短剧 · 极空间与群晖 NAS Docker 配置生成器</title>
+<meta name="description" content="为爱看短剧生成 Docker Compose 配置。支持极空间、群晖等 NAS，按需设置端口、CPU、Intel 或 AMD 显卡与视频目录，直接下载 compose.yaml。">
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCI+PGcgZmlsbD0iI2RiMzgyYSI+PHBhdGggZD0iTTIgMTRoMzZ2MThhNSA1IDAgMCAxLTUgNUg3YTUgNSAwIDAgMS01LTVaIi8+PHJlY3Qgd2lkdGg9IjM2IiBoZWlnaHQ9IjguOCIgeD0iMC4zIiB5PSI2LjUiIHJ4PSIzLjQiIHRyYW5zZm9ybT0icm90YXRlKC0xMCAxIDE0KSIvPjwvZz48ZyBmaWxsPSIjZmZmIj48cGF0aCBkPSJtNyA4IDQtLjc1IDQuNCA0LjQtNCAuOHptMTAtMS44IDQtLjcgNC40IDQuNC00IC43NXptMTAtMS43IDQtLjcgNCA0LjMtNCAuOHpNMTYgMjBhMSAxIDAgMCAxIDEuNS0uOWwxMCA1LjRhMSAxIDAgMCAxIDAgMS45bC0xMCA1LjRhMSAxIDAgMCAxLTEuNS0uOVoiLz48L2c+PC9zdmc+">
 <style>
   :root {
@@ -96,6 +96,13 @@
   .tuning { grid-template-columns:.84fr 1.16fr; margin:0 }
   .advanced-body { padding-bottom:16px }
   .advanced-body>label,#device { margin-top:15px }
+  #device { padding:14px; border:1px solid var(--rule); border-radius:12px; min-width:0 }
+  #device label { display:block; min-width:0 }
+  #device label + label,#device p + label { margin-top:12px }
+  #device .help { overflow-wrap:anywhere }
+  #device a { color:var(--green); text-decoration:underline }
+  #gpu { padding-right:22px }
+  #gid-note { display:inline; margin-left:6px }
   #accel-help { margin-top:2px }
   #result,#problem { font-size:14px; min-height:48px; display:flex; align-items:center; padding:12px; border-radius:7px }
   #result { background:#ecf4ef; color:#1d594b; flex-wrap:wrap; gap:3px 12px }
@@ -285,7 +292,7 @@
   <div class="intro">
     <div>
       <h1>Docker 配置生成器<span id="version"><a href="https://github.com/lyz1022/aikanduanju/releases/latest">正式版 ↗</a></span></h1>
-      <p>选择使用方式，复制配置或下载文件，在 Docker 中新建 Compose 项目并启动。</p>
+      <p>极空间、群晖等 NAS 请选择「NAS / 局域网」。复制配置，在 Docker 中新建 Compose 项目并启动。</p>
       <p><a href="https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk">下载电视 APK</a> 后，需连接已运行的 Docker 服务。<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/电视端指南.md#电视连接与账号管理">如何连接电视</a></p>
     </div>
     <svg aria-hidden="true" class="scene" viewBox="0 0 268 98" fill="none" stroke="#224e47" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
@@ -317,19 +324,19 @@
       <p>自动匹配 AMD64 或 ARM64，无需登录 GitHub。<code>ghcr.io/lyz1022/aikanduanju:<span id="active-tag">latest</span></code>　<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#以后如何更新" class="inline">更新说明</a></p>
     </div>
     <div class="steps" id="terminal-route" hidden>
-      <p>使用 2.6.2 发布附件。填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
-      <p>适用于支持 sh 的 Linux、NAS 或 macOS，需要 Docker Compose、curl 和 SHA-256 工具。请在可写目录首次安装，检测到同名项目时退出，保留现有服务。</p>
+      <p>使用 2.6.4 发布附件。填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
+      <p>自动模式会在本机 Linux x86-64 上尝试读取显卡组号。需要 Docker Compose、curl 和 SHA-256 工具。请在可写目录首次安装，检测到同名项目时退出，保留现有服务。</p>
     </div>
     <div class="steps" id="build-route" hidden>
-      <p>支持 Git 构建的 Compose 管理器只需粘贴下方配置。主机会从 GitHub 获取 2.6.2 源码并构建镜像，首次构建需要联网和额外磁盘空间。</p>
+      <p>支持 Git 构建的 Compose 管理器只需粘贴下方配置。主机会从 GitHub 获取 2.6.4 源码并构建镜像，首次构建需要联网和额外磁盘空间。</p>
       <p id="build-default">支持用 URL 导入 Compose 文件时，可<button type="button" id="build-link">复制默认配置链接</button>。链接仅限默认本机配置，修改设置后请复制或下载下方 YAML。</p>
     </div>
     <div class="steps" id="manual-route" hidden>
-      <p>选择 2.6.2 镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
+      <p>选择 2.6.4 镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
       <div class="files">
-        <span><a id="amd-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.2/aikanduanju-2.6.2-linux-amd64.tar">Intel / AMD 镜像</a><button type="button" data-link="amd-file">复制链接</button></span>
-        <span><a id="arm-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.2/aikanduanju-2.6.2-linux-arm64.tar">ARM64 镜像</a><button type="button" data-link="arm-file">复制链接</button></span>
-        <span id="manual-default"><a id="default-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.2/compose.yaml">默认本机配置</a><button type="button" data-link="default-file">复制链接</button></span>
+        <span><a id="amd-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.4/aikanduanju-2.6.4-linux-amd64.tar">Intel / AMD 镜像</a><button type="button" data-link="amd-file">复制链接</button></span>
+        <span><a id="arm-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.4/aikanduanju-2.6.4-linux-arm64.tar">ARM64 镜像</a><button type="button" data-link="arm-file">复制链接</button></span>
+        <span id="manual-default"><a id="default-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.4/compose.yaml">默认本机配置</a><button type="button" data-link="default-file">复制链接</button></span>
       </div>
     </div>
     <p id="copy-alt" hidden role="status"><label>请手动复制下方内容<textarea readonly rows="3"></textarea></label></p>
@@ -353,23 +360,25 @@
           <label>网页端口<input type="text" id="port" inputmode="numeric" value="18787" aria-describedby="problem"></label>
         </div>
         <details id="advanced">
-          <summary><span>可选设置<small id="summary">2 核 · 软件解码 · 默认存储</small></span><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <summary><span>可选设置<small id="summary">2 核 · 自动识别 · 默认存储</small></span><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
           <div class="advanced-body">
             <div class="row tuning">
               <label>CPU 配额（核）<input type="text" id="cores" inputmode="decimal" value="2" aria-describedby="cpu-help problem"></label>
-              <label>解码方式<select id="decode" aria-describedby="accel-help"><option value="software">软件解码</option><option value="vaapi">Intel 硬件解码</option><option value="off">仅硬件编码</option></select></label>
+              <label>转码设备<select id="gpu" aria-describedby="accel-help"><option value="auto">自动识别（推荐）</option><option value="cpu">仅 CPU</option><option value="intel">指定 Intel 驱动</option><option value="amd">指定 AMD 驱动</option></select></label>
             </div>
             <p class="help" id="cpu-help">建议双核。可填 1.5 等小数，填 0 不额外限核。</p>
-            <p class="help" id="accel-help">兼容 Intel 核显的 Linux 设备建议开启硬件解码。</p>
+            <p class="help" id="accel-help">自动识别 Intel 或 AMD 显卡。容器没有可用显卡时自动使用 CPU。</p>
             <div id="device" hidden>
-              <label>渲染设备组号（GID）<input type="text" id="gid" inputmode="numeric" placeholder="填写设备实际组号" aria-describedby="gid-help problem"></label>
-              <p class="help" id="gid-help">在主机运行 <code>stat -c '%g' /dev/dri/renderD128</code> 查询。找不到设备时请选择软件解码。</p>
+              <label>HEVC 解码<select id="decode" aria-describedby="decode-help"><option value="auto">自动试转（推荐）</option><option value="off">软件解码，仅硬件编码</option></select></label>
+              <p class="help" id="decode-help"></p>
+              <label>显卡组号（GID）<small id="gid-note">选填</small><input type="text" id="gid" inputmode="numeric" placeholder="已透传或无显卡可留空" aria-describedby="gid-help problem"></label>
+              <p class="help" id="gid-help">用 Compose 开启显卡直通时，在 NAS 终端运行 <code>stat -c '%g' /dev/dri/renderD128</code>，把输出的数字填到这里。<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#硬件解码的开启与关闭" target="_blank" rel="noopener">怎么确认已启用？</a></p>
             </div>
             <label>视频文件夹（选填）<input type="text" id="media" spellcheck="false" autocapitalize="off" placeholder="例如 /media/shorts" aria-describedby="media-help problem"></label>
             <p class="help" id="media-help">留空使用 Docker 数据卷。单独保存时，请填主机上已建好的专用目录，允许 UID 1000 写入。</p>
             <div id="tag-row">
               <label>镜像版本（选填）<input type="text" id="tag" placeholder="latest" spellcheck="false" autocapitalize="off" aria-describedby="tag-help problem"></label>
-              <p class="help" id="tag-help">留空跟随最新正式版。要固定版本，请填写已发布的数字版本号，例如 2.6.2。</p>
+              <p class="help" id="tag-help">留空跟随最新正式版。要固定版本，请填写已发布的数字版本号，例如 2.6.4。</p>
             </div>
           </div>
         </details>
@@ -415,23 +424,23 @@ volumes=$(docker volume ls -q --filter 'name=^aikanduanju_aikan-data$')
 </script>
 <script type="text/plain" id="import-script">
 #!/bin/sh
-# 爱看短剧 2.6.2。自动选择并校验发布镜像。
+# 爱看短剧 2.6.4。自动选择并校验发布镜像。
 set -eu
-tag='aikanduanju:2.6.2'
+tag='aikanduanju:2.6.4'
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 target=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') || fail '请先启动 Docker 并确认当前用户有访问权限。'
 case "$target" in
   linux/amd64)
     arch=amd64
-    expected=29e699f9bb8982d2c35ef6d2885b64b9c7c86c4b1467e4f9f1b1b52c78b737d5
-    manifest=61daf7fefa707534d8af65add1136a0213a85659fe154d8dd518198e5fa34ef1
-    config=edfb78c3b5a16be0d6c548974f9a2f8aaf9140bc2da558bf1106b9f5c919fcc5
+    expected=12ae8956601075eb4a6e33e699aa991c54dcc7baceeecb72dff0bb50d0045873
+    manifest=4c498989685715b0832efb473f99c7e04b9fbae9998d360415d8c0e3abf12922
+    config=fe58e044069ebf458f82bfba690180d13ad773d6c0c42996d1974c44c8c7c7e4
     ;;
   linux/arm64)
     arch=arm64
-    expected=23f3b6a56ea65539a12a07ced258a56d8ace6faf2e444beec57cdda37932ec28
-    manifest=ac6495e24adfc7c509f026d69b1099fba9d05621e5ba30f465a2ef6b0d413e47
-    config=fcd5518d2af62be058bcacd4727b9199bf6e85ef51e0cc427b277345e6c3898d
+    expected=9b12afbf8c8ace02e4858a97e8fa31ea5002a8a39d765d3c00c5abc1090575c4
+    manifest=71ab79e6e6779fd8d6f51942e53c5206fe5585323e7925d0e61520c229938487
+    config=f160afde7dd1d06cb700ec2acdeddcc88b6d926fe8caa6b237c969425261ad04
     ;;
   *) fail '请使用 Linux AMD64 或 ARM64 版 Docker。' ;;
 esac
@@ -460,7 +469,7 @@ import_image() {
   trap 'exit 1' HUP INT TERM
   echo "正在从 GitHub 下载 $target 镜像…"
   curl -q -fL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 25 -o "$tmp/image.tar" \
-    "https://github.com/lyz1022/aikanduanju/releases/download/v2.6.2/aikanduanju-2.6.2-linux-$arch.tar"
+    "https://github.com/lyz1022/aikanduanju/releases/download/v2.6.4/aikanduanju-2.6.4-linux-$arch.tar"
   actual=$(hash_file "$tmp/image.tar")
   [ "${actual%% *}" = "$expected" ] || fail '镜像校验失败，已停止导入。'
   docker image load -i "$tmp/image.tar"
@@ -468,14 +477,37 @@ import_image() {
   verify_id "$existing"
 }
 import_image
-echo '爱看短剧 2.6.2 镜像已就绪。'
+echo '爱看短剧 2.6.4 镜像已就绪。'
+</script>
+<script type="text/plain" id="gpu-script">
+# 仅处理当前 Linux 主机的本地 Docker，远程引擎不能使用本机设备和组号。
+if [ "$target" = linux/amd64 ] && [ "$(uname -s)" = Linux ] && [ -c /dev/dri/renderD128 ]; then
+  endpoint=${DOCKER_HOST:-}
+  if [ -z "$endpoint" ] || [ -n "${DOCKER_CONTEXT:-}" ]; then
+    endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)
+  fi
+  case "$endpoint" in
+    unix:///var/run/docker.sock|unix:///run/docker.sock)
+      gid=$(stat -c '%g' /dev/dri/renderD128 2>/dev/null || true)
+      case "$gid" in
+        ''|*[!0-9]*) echo '无法确定组号，保留默认配置。' ;;
+        *)
+          sed -e 's|^    # devices: |    devices: |' -e "s|^    # group_add: .*|    group_add: [\"$gid\"]|" ./aikanduanju/compose.yaml > ./aikanduanju/compose.tmp
+          mv ./aikanduanju/compose.tmp ./aikanduanju/compose.yaml
+          echo "已映射显卡设备，组号 ${gid}。启动后请在硬件加速页面核对。"
+          ;;
+      esac
+      ;;
+  esac
+fi
 </script>
 <script type="text/plain" id="start-script">
 umask 077
 mkdir ./aikanduanju
-cat > ./aikanduanju/compose.yaml <<'AIKAN_CONFIG_262'
+cat > ./aikanduanju/compose.yaml <<'AIKAN_CONFIG_264'
 @YAML@
-AIKAN_CONFIG_262
+AIKAN_CONFIG_264
+@GPU@
 docker compose -p aikanduanju -f ./aikanduanju/compose.yaml config --quiet
 docker compose -p aikanduanju -f ./aikanduanju/compose.yaml up -d
 echo '服务启动后，请在浏览器打开 @ADDRESS@'
@@ -487,6 +519,8 @@ echo '首次登录请立即修改管理员密码。'
   const byId = id => document.getElementById(id);
   const form = byId('settings');
   const host = byId('host'), port = byId('port'), cores = byId('cores');
+  const gpu = byId('gpu');
+  const drivers = {intel: 'iHD', amd: 'radeonsi'};
   const decode = byId('decode'), gid = byId('gid'), media = byId('media');
   const download = byId('download'), copy = byId('copy'), code = byId('code');
   const feedback = byId('feedback'), problem = byId('problem');
@@ -500,12 +534,12 @@ echo '首次登录请立即修改管理员密码。'
   }
 
   // Keep the default output identical to docs/compose.yaml and the deployment guide.
-  function compose({ip, webPort, quota, directory, acceleration, group}) {
+  function compose({ip, webPort, quota, directory, acceleration, group, driver, hardware}) {
     const cpu = Number.isInteger(quota) ? quota.toFixed(1) : String(quota);
     const lines = [
       'services:',
       '  aikanduanju:',
-      '    image: aikanduanju:2.6.2  # 导入后核对名称和标签',
+      '    image: aikanduanju:2.6.4  # 导入后核对名称和标签',
       '    pull_policy: never         # 只用本地镜像',
       '    restart: unless-stopped',
       '    cpus: ' + cpu + '                  # 建议双核，可改为 1、1.5、4 等，填 0 不额外限核',
@@ -530,24 +564,27 @@ echo '首次登录请立即修改管理员密码。'
       );
     }
     lines.push('', '    environment:', '      TZ: Asia/Shanghai');
-    if (acceleration === 'software') {
-      lines.push(
-        '      # 可选硬解。兼容 Intel 核显时，先把 109 换成渲染设备的实际组号',
-        '      # 再去掉下面 5 行开头的 # 和一个空格。暂不清楚就保留注释',
-        '      # LIBVA_DRIVER_NAME: iHD',
-        '      # TRANSCODE_ENCODER: vaapi',
-        '      # TRANSCODE_HEVC_HWACCEL: vaapi',
-        '    # devices: ["/dev/dri/renderD128:/dev/dri/renderD128:rw"]',
-        '    # group_add: ["109"]'
-      );
+    if (!hardware) {
+      lines.push('      TRANSCODE_ENCODER: "x264"', '      TRANSCODE_HEVC_HWACCEL: "off"');
     } else {
+      if (driver) lines.push('      LIBVA_DRIVER_NAME: ' + driver);
+      const decoder = acceleration === 'off' ? 'off' : driver ? 'vaapi' : 'auto';
       lines.push(
-        '      LIBVA_DRIVER_NAME: iHD',
-        '      TRANSCODE_ENCODER: vaapi',
-        '      TRANSCODE_HEVC_HWACCEL: "' + acceleration + '"',
-        '    devices: ["/dev/dri/renderD128:/dev/dri/renderD128:rw"]',
-        '    group_add: ["' + group + '"]'
+        '      # 默认自动识别 Intel / AMD 显卡，无可用设备时用 CPU',
+        '      TRANSCODE_ENCODER: "' + (driver ? 'vaapi' : 'auto') + '"',
+        '      TRANSCODE_HEVC_HWACCEL: "' + decoder + '"  # 仅硬件编码可改为 "off"'
       );
+      if (group !== '') {
+        lines.push('    devices: ["/dev/dri/renderD128:/dev/dri/renderD128:rw"]',
+                   '    group_add: ["' + group + '"]');
+      } else {
+        lines.push(
+          '    # 可选显卡直通。无设备或 NAS 已代为映射时保留注释',
+          '    # 在主机运行 stat -c "%g" /dev/dri/renderD128，用结果替换 109，再去掉下两行的注释',
+          '    # devices: ["/dev/dri/renderD128:/dev/dri/renderD128:rw"]',
+          '    # group_add: ["109"]'
+        );
+      }
     }
     lines.push(
       '',
@@ -607,7 +644,8 @@ echo '首次登录请立即修改管理员密码。'
     const quota = Number(cores.value);
     const directory = media.value.trim();
     const acceleration = decode.value;
-    const hardware = acceleration !== 'software';
+    const driver = drivers[gpu.value];
+    const hardware = gpu.value !== 'cpu';
     byId('lan-address').hidden = !lan;
     byId('local-address').hidden = lan;
     host.disabled = !lan;
@@ -622,9 +660,18 @@ echo '首次登录请立即修改管理员密码。'
       : '固定链接仅提供默认本机配置。修改设置后请复制配置正文或下载文件。';
     byId('active-tag').textContent = validVersion ? version : '…';
     byId('device').hidden = !hardware;
+    gid.disabled = decode.disabled = !hardware;
+    gid.required = Boolean(driver);
+    byId('gid-note').textContent = driver ? '必填' : '选填';
+    gid.placeholder = driver ? '填写渲染设备组号' : '已透传或无显卡可留空';
+    byId('decode-help').textContent = driver
+      ? '指定 ' + driver + ' 驱动。建议先用自动识别。'
+      : route === 'terminal'
+        ? '在本机 Linux x86-64 上运行部署命令时会尝试自动读取组号。'
+        : '容器需能访问显卡。NAS 未透传时请填下方组号，否则使用 CPU。';
     byId('summary').textContent = [
       quota === 0 ? '不限核' : cores.value + ' 核',
-      decode.selectedOptions[0].textContent,
+      hardware ? (driver || '自动识别') + (acceleration === 'off' ? ' 仅硬编' : '') : '仅 CPU',
       directory ? '指定目录' : '默认存储'
     ].join(' · ');
     for (const field of [host, port, cores, media, gid]) field.removeAttribute('aria-invalid');
@@ -641,17 +688,23 @@ echo '首次登录请立即修改管理员密码。'
     if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(cores.value)) {
       return invalid(cores, 'CPU 配额请填 0 或正数，最多保留三位小数。');
     }
-    if (hardware && (!/^\d{1,10}$/.test(gid.value) || Number(gid.value) > 4294967294)) {
-      return invalid(gid, '请填写渲染设备的实际组号，或选择软件解码。');
+    if (hardware && (driver || gid.value !== '') && (!/^\d{1,10}$/.test(gid.value) || Number(gid.value) > 4294967294)) {
+      return invalid(gid, '请填写数字组号。没有显卡时，选择自动识别并留空即可。');
     }
     if (directory && (!/^\/[^/]/.test(directory) || /[\\:$"\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(directory)
         || directory.split('/').some(part => part === '.' || part === '..'))) {
       return invalid(media, '视频目录需以 / 开头，不能是根目录，不能包含 ..、双引号、冒号、反斜杠或 $。');
     }
-    yaml = compose({ip, webPort, quota, directory, acceleration, group: Number(gid.value)});
+    yaml = compose({ip, webPort, quota, directory, acceleration, driver, hardware, group: gid.value === '' ? '' : String(Number(gid.value))});
     if (route === 'registry') {
       if (!validVersion) {
-        return invalid(tag, '请填写已发布的数字版本号，如 2.6.2，或留空跟随 latest。');
+        return invalid(tag, '请填写已发布的数字版本号，如 2.6.4，或留空跟随 latest。');
+      }
+      if (gpu.value === 'amd' && version !== 'latest') {
+        const [major, minor, patch] = version.split('.').map(Number);
+        if (major < 2 || (major === 2 && (minor < 6 || (minor === 6 && patch < 4)))) {
+          return invalid(tag, 'AMD 驱动从 2.6.4 起提供。请留空使用 latest 或选择 2.6.4 及以上版本。');
+        }
       }
       const policy = version === 'latest' ? 'always  # 部署时检查最新正式版' : 'missing  # 未缓存时拉取指定版本';
       yaml = yaml.slice(0, yaml.indexOf('    image:')) +
@@ -659,8 +712,8 @@ echo '首次登录请立即修改管理员密码。'
         '    pull_policy: ' + policy + '\n' + yaml.slice(yaml.indexOf('    restart:'));
     } else if (route === 'build') {
       yaml = yaml.slice(0, yaml.indexOf('    image:')) +
-        '    # 首次启动从 GitHub 下载 2.6.2 源码并构建，需要联网\n' +
-        '    build:\n      context: "https://github.com/lyz1022/aikanduanju.git#v2.6.2"\n' +
+        '    # 首次启动从 GitHub 下载 2.6.4 源码并构建，需要联网\n' +
+        '    build:\n      context: "https://github.com/lyz1022/aikanduanju.git#v2.6.4"\n' +
         yaml.slice(yaml.indexOf('    restart:'));
     }
     problem.hidden = true;
@@ -704,12 +757,13 @@ echo '首次登录请立即修改管理员密码。'
     const loader = byId('import-script').textContent.trim();
     const before = start ? byId('check-script').textContent.trim() + '\n' : '';
     const after = start ? '\n' + byId('start-script').textContent.trim()
+      .replace('@GPU@', () => gpu.value === 'auto' && gid.value === '' ? byId('gpu-script').textContent.trim() : '')
       .replace('@ADDRESS@', () => byId('address').textContent)
       .replace('@YAML@', () => yaml.trimEnd()) : '';
     // Quoted here-documents keep shell metacharacters in media paths literal.
-    return "sh <<'AIKAN_INSTALL_256'\n" +
+    return "sh <<'AIKAN_INSTALL_264'\n" +
       loader.replace('\nimport_image\n', () => '\n' + before + 'import_image\n') +
-      after + '\nAIKAN_INSTALL_256\n';
+      after + '\nAIKAN_INSTALL_264\n';
   }
   const routeToggle = byId('route-toggle'), otherRoutes = byId('other-routes');
   function toggleRoutes(open) {

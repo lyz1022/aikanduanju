@@ -43,6 +43,8 @@ public final class MainActivity extends Activity {
     boolean localHls, stopped, family;
     private Runnable goBack;
     private int generation;
+    private final LoginKeys loginKeys=new LoginKeys();
+    private final Runnable clearLoginDigit=loginKeys::clearDigit;
     private boolean covered;
     private int consumedKey=KeyEvent.KEYCODE_UNKNOWN;
     void consumeUntilRelease(int key){consumedKey=key;}
@@ -100,6 +102,7 @@ public final class MainActivity extends Activity {
     Runnable backAction(){return goBack;}
     void backAction(Runnable action) { goBack=action; }
     FrameLayout screen(Runnable back) {
+        loginKeys.leave();
         preview.stop();
         if(library!=null)library.cancelSummary();
         generation++;
@@ -121,6 +124,13 @@ public final class MainActivity extends Activity {
             if(event.getAction()==KeyEvent.ACTION_UP){consumedKey=KeyEvent.KEYCODE_UNKNOWN;return true;}
             if(event.getRepeatCount()>0)return true;
             consumedKey=KeyEvent.KEYCODE_UNKNOWN;
+        }
+        if(loginKeys.consume(key,event.getAction(),event.getRepeatCount(),event.getEventTime())){
+            if(loginKeys.hasDigit()){
+                main.removeCallbacks(clearLoginDigit);
+                main.postDelayed(clearLoginDigit,LoginKeys.QUIET_MS);
+            }
+            return true;
         }
         if(covered){
             if(key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN||key==KeyEvent.KEYCODE_VOLUME_MUTE)return false;
@@ -244,7 +254,7 @@ public final class MainActivity extends Activity {
 
     interface LoginError { void accept(Exception e); }
     void authenticate(Station dest,String id,String pin,int avatar,LoginError fail,Runnable back){
-        loading("正在验证账号",back);
+        signingIn("正在登录",avatar,back);
         int request=generation;
         io.execute(()->{
             Station account=null;
@@ -273,12 +283,14 @@ public final class MainActivity extends Activity {
         EditText pass=text(root,279,allowGuest?"密码（访客留空）":"个人密码",true,EditorInfo.IME_ACTION_DONE);
         TextView hint=ui.label(root,feedback.isEmpty()?(dest.origin.isHttps()?"先核对上方站点，电视不会保存登录密码。":
             "HTTP 无加密，仅在可信局域网内使用。"):feedback,224,341,540,38,16,ACCENT,false);
+        int page=generation;
         TextView submit=ui.button(root,"连接",224,405,238,48,true,()->{
+            if(!current(page))return;
             String person=name.getText().toString().trim(), password=pass.getText().toString();
             if(!allowGuest && person.isEmpty() || person.isEmpty()!=password.isEmpty()) { hint.setText("账号和密码需要同时填写。"); return; }
             Station target=new Station(address,token.getText().toString().trim(),"");
             token.setText(""); name.setText(""); pass.setText("");
-            loading("正在验证连接",back);
+            signingIn("正在验证连接",R.drawable.brand,back);
             int request=generation;
             io.execute(()->{
                 try {
@@ -299,6 +311,20 @@ public final class MainActivity extends Activity {
     }
     private static String explain(Exception e) {
         return e instanceof Station.Denied ? "请核对口令、账号和访问权限。" : "无法读取片库，请检查服务地址和网络。";
+    }
+    private void signingIn(String label,int icon,Runnable back){
+        FrameLayout root=screen(back);
+        loginKeys.begin(SystemClock.uptimeMillis());
+        UserSelect.backdrop(ui,root);
+        ImageView image=ui.put(root,new ImageView(this),435,153,90,90);
+        image.setBackground(ui.box(0,0,45));
+        image.setClipToOutline(true);
+        image.setImageResource(icon);
+        TextView status=ui.label(root,label,130,258,700,42,24,INK,true);
+        status.setGravity(Gravity.CENTER);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ProgressBar busy=ui.put(root,new ProgressBar(this),466,323,28,28);
+        busy.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
     }
     void loading(String label,Runnable back) {
         FrameLayout root=screen(back);

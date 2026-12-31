@@ -17,6 +17,9 @@ import { createCardMetaStore, mergeCardMetadata, normalizeCoverUrl } from "./car
 import { createOfficial, dataDir } from "./official.mjs";
 import { createDeviceStore } from "./device.mjs";
 import { withTimeout } from "./util.mjs";
+import { selectDownload } from "./download-quality.mjs";
+import { probeDownloadVideoInfo } from "./download-video-info.mjs";
+import { canDownloadVvc } from "./transcode.mjs";
 import { normalizePlatformRules, platformDefaults } from "./sources/platform-rules.mjs";
 import { hongguoPages, hongguoTransport, probeHongguoPages } from "./sources/hongguo-rules.mjs";
 import {
@@ -824,6 +827,22 @@ async function paceEdition(signal) {
   nextEditionCheck = performance.now() + 900;
 }
 
+// 这一层只把正常取流时已有的头部交给下载选档，不发起播放，也不把地址传出服务端。
+async function downloadSelection(id, quality, { current, variant, signal, check }) {
+  signal.throwIfAborted();
+  check?.();
+  const list = await official.downloadList(id, { quality, signal, check, revalidate:!!(current || variant) });
+  return selectDownload({
+    list, quality, current, variant, signal, check, canConvert: canDownloadVvc,
+    async inspect(tier) {
+      const stream = official.streamOf(tier);
+      const prepared = await api.prepareHeader(stream);
+      const video = probeDownloadVideoInfo(prepared.header, prepared.total);
+      return { stream, prepared, video };
+    },
+  });
+}
+
 export const provider = {
   async publication(id){
     if(!/^[1-9]\d{0,19}$/.test(id))throw fail("BAD_INPUT","无效剧号");
@@ -1112,7 +1131,22 @@ export const provider = {
   },
   // 取流：quality = auto | 1080p | 720p | 540p | 480p | 360p | compat
   // 官方 App 通道优先（真实多档、HEVC + CENC）；失败或显式 compat 时回落官网明文 360P（H.264）。
-  async stream(id, { fresh = false, quality = "auto", track = true } = {}) {
+  async downloadQuality(id, { current, signal = AbortSignal.timeout(22000) } = {}) {
+    if (!current) throw fail("BAD_INPUT", "缺少已核实的源视频参数");
+    await paceEdition(signal);
+    const wait = acquire(BREAKERS.official);
+    if (wait) throw cooldownError(wait);
+    try {
+      const { tiers } = await downloadSelection(id,"auto",{current,signal});
+      reportOk(BREAKERS.official);
+      return { tiers };
+    } catch (error) {
+      if (isUpstreamRejection(error?.message)) reportReject(BREAKERS.official,"upstream_rejected");
+      else releaseProbe(BREAKERS.official);
+      throw fail("DOWNLOAD","暂时无法核实候选画质");
+    }
+  },
+  async stream(id, { fresh = false, quality = "auto", track = true, download } = {}) {
     const wanted = String(quality || "auto").toLowerCase();
     if (fresh) {
       api.streamCache.delete(`${id}|auto`);
@@ -1123,16 +1157,19 @@ export const provider = {
       if (waitOfficial) {
         // 冷却期不再打官方通道：以前每次播放都要先等满 12s 模型超时才回落 360P。
         METRICS.officialSkipped += 1;
+        if (download?.strict) throw cooldownError(waitOfficial);
       } else {
         try {
-          const picked = await official.stream(id, wanted);
-          const prepared = await api.prepareHeader(picked.stream);
+          const picked = download ? (await downloadSelection(id,wanted,download)).winner :
+            await official.stream(id, wanted);
+          const prepared = picked.prepared || await api.prepareHeader(picked.stream);
           reportOk(BREAKERS.official);
           return {
             total: prepared.total,
             channel: "official",
             quality: picked.tier.key,
-            codec: picked.tier.codec,
+            codec: picked.video?.codec || picked.tier.codec,
+            ...(picked.video && { sourceVideo: picked.video }),
             chunk: async (start, end) =>
               api.decryptPartial(
                 (await api.remoteRange(picked.stream, start, end)).data,
@@ -1142,6 +1179,14 @@ export const provider = {
               ),
           };
         } catch (error) {
+          if (download) {
+            try { download.check?.(); }
+            catch (denied) { releaseProbe(BREAKERS.official); throw denied; }
+          }
+          if (download && (download.signal.aborted || ["DOWNLOAD","PROTECTED","OFFICIAL_ABORTED"].includes(error?.code))) {
+            releaseProbe(BREAKERS.official);
+            throw error;
+          }
           // 加密方案不支持是“确定的格式结论”，不是上游抖动：直接透出 CENC_UNSUPPORTED（502），
           // 不要静默回落成 360P / 花屏，让用户看到明确文案。
           if (error && error.code === "CENC_UNSUPPORTED") {
@@ -1168,6 +1213,7 @@ export const provider = {
           // 熔断器/通道统计只接收安全分类串，原始 message 仅在本函数内存里判语义。
           if (isUpstreamRejection(message)) reportReject(BREAKERS.official, "upstream_" + category);
           else releaseProbe(BREAKERS.official);
+          if (download?.strict) throw fail("DOWNLOAD", "高清源暂不可用，请稍后重试");
         }
       }
     }

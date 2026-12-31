@@ -1,5 +1,6 @@
-# 与一份基础 Compose 模板一起使用，适用于可用 iHD 驱动的 Intel 核显。
-# AIKAN_RENDER_GID 必须等于宿主机 /dev/dri/renderD128 所属组的数字 GID。
+# 在 Linux x86-64 主机上叠加。Intel 和 AMD 共用此配置，不指定厂商或强制驱动。
+# 在主机运行 stat -c '%g' /dev/dri/renderD128，把数字填到 .env 的 AIKAN_RENDER_GID。
+# 如果宿主没有该设备，跳过本模板，基础配置可以正常使用 CPU。
 services:
   aikanduanju:
     devices:
@@ -7,8 +8,7 @@ services:
     group_add:
       - "${AIKAN_RENDER_GID:?请设置渲染设备所属组号}"
     environment:
-      LIBVA_DRIVER_NAME: iHD
-      TRANSCODE_ENCODER: vaapi
-      # 建议在设备通过检测后开启 HEVC 硬解。off 仅关闭硬解，仍可用 VAAPI 编码。
-      TRANSCODE_HEVC_HWACCEL: "${AIKAN_HEVC_HWACCEL:-vaapi}"
+      TRANSCODE_ENCODER: "auto"
+      # auto 按格式检测，off 仅用硬件编码。兼容已使用 vaapi 的部署。
+      TRANSCODE_HEVC_HWACCEL: "${AIKAN_HEVC_HWACCEL:-auto}"
       TRANSCODE_THREADS: "2"

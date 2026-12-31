@@ -1,4 +1,4 @@
-import {createMediaVersions,offerTier} from './media-versions.mjs';
+import {comparableVariants,createMediaVersions,matchesSource,offerTier} from './media-versions.mjs';
 import {createEpisodeNfo} from './episode-nfo.mjs';
 import {createNfoMaintenance} from './episode-nfo-maintenance.mjs';
 import {inspectSeasonFiles} from './season-files.mjs';
@@ -604,6 +604,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
           const meta=matched||e.meta||{};
           const row={id:ep,index,number:e.number||index+1,name:e.name||'第 '+(index+1)+' 集',
             bytes:stat?.size||0,status,codec:meta.codec||e.codec||'',width:meta.width,height:meta.height,
+            ...(matched?.variants?.length&&e.sourceVideo&&{comparable:true}),
             quality:e.quality||'',better:!!matched?.better,file:ok?'/api/downloads/'+t.id+'/episodes/'+index:'',
             ...watched(h,uid,s,id,ep)};
           item.episodes.set(ep,row);
@@ -611,6 +612,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
             const file=path.join(dir,e.file);
             if(!seenFiles.has(file)){seenFiles.add(file);item.bytes+=stat.size;}
             records.set(key(s,id,ep),{task:t.id,file,stamp:stamp(stat),identity:identity(stat),modified:stat.mtimeMs,shared:stat.nlink!==1,
+              sourceVideo:!e.provisional&&ok&&e.sourceVideo,
               owned:matchesFile(stat,e)&&e.modified!=null&&stat.nlink===1});
           }
         }));
@@ -838,12 +840,17 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
     if(cleanup)return storageRows(items,adult,permit);
     if(shelf)return {shelf:true,items,storage,settings:settings(),canManage};
     const tasks=new Map(result.tasks.map(t=>[t.id,t]));
+    let comparisons;
     for(let n=0;n<items.length;n+=4)await Promise.all(items.slice(n,n+4).map(async item=>{
       const t=tasks.get(item.taskId);
       if(!t)return;
       if(single)for(const ep of item.episodes){
         const rec=result.records.get(key(item.source,item.seriesId,ep.id));
         if(ep.status==='ready'&&rec)ep.diskName=path.basename(rec.file);
+        if(ep.comparable){
+          comparisons??=mediaVersions.comparisonIds(result.tasks);
+          if(!comparisons.has(ep.id))delete ep.comparable;
+        }
       }
       const art=await findLocalPoster(dataDir,t).catch(()=>null);
       item.localPoster=!!art;
@@ -984,7 +991,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
         !detail.gapLabel&&!gaps.length&&total===episodes.length});
     return detail;
   }
-  async function check(job,item,records,options){
+  async function check(job,item,records,options,automatic=false){
     const {source:s,seriesId:id}=item;
     let offline=false,errors=0;
     try {await refreshCatalog(s,id);} catch {offline=true;}
@@ -1001,10 +1008,15 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
           store(k,report);
         }
         if(quality&&report.ok){
-          store(k,{...report,better:false,tier:null});
-          const q=await provider.quality(ep.id);
-          const better=q.tiers?.some(t=>Number(t.height)>Math.min(report.width,report.height));
-          store(k,{...report,better:!!better,tier:offerTier(report,q)});
+          // 只在用户主动检查有来源记录的新文件时比较同档版本，旧文件与定时维护沿用原检查。
+          const compare=!automatic&&rec.owned&&provider.downloadQuality&&matchesSource(report,rec.sourceVideo);
+          report={...report,better:false,tier:null};
+          if(!automatic)delete report.variants;
+          store(k,report);
+          const q=compare?await provider.downloadQuality(ep.id,{current:rec.sourceVideo}):await provider.quality(ep.id);
+          const tier=offerTier(report,q);
+          const variants=compare?comparableVariants(report,rec.sourceVideo,q):[];
+          store(k,{...report,better:!!tier,tier,...(variants.length&&{variants})});
           await new Promise(resolve=>setTimeout(resolve,300));
         }
       }catch{errors++;}
@@ -1538,7 +1550,7 @@ export function createOffline({checkpoint,db,downloads,catalog,provider,canManag
         }
         if((cfg.autoUpgrade||mediaVersions.enabled(source,seriesId))&&source==='hongguo'&&!checking.size&&!item.orderPending&&!item.orderWatch){
           checking.add(k);
-          try{await check({},item,records,{quality:true});}finally{checking.delete(k);}
+          try{await check({},item,records,{quality:true},true);}finally{checking.delete(k);}
           const fresh=(await index(0,new Set([k]))).items[0];
           // 自动获取只增加待核候选，不把远端声称的分辨率当成画质或身份凭据。
           if(fresh)await mediaVersions.automatic(fresh);

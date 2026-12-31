@@ -53,15 +53,16 @@ window.setupTranscodeSettings=function({$,api,postJson,allowed}){
     retry.disabled=busy;
     form.setAttribute('aria-busy',String(busy));
     if(!saved)return;
-    const inherit=mode.value==='inherit',deploy=saved.deployment,adaptive=mode.value==='adaptive';
-    const showPlan=adaptive&&saved.mode!=='adaptive';
+    const inherit=mode.value==='inherit',deploy=saved.deployment;
+    const adaptive=mode.value==='adaptive'||(inherit&&deploy.adaptive===true);
+    const showPlan=adaptive&&saved.current.configured!=='adaptive';
     preview.hidden=!showPlan||!saved.capabilities?.formats;
     $('transcodeHevcChoice').hidden=adaptive;
     const decode=inherit?saved.hevcEnabled&&deploy.hevc:requested();
     hevc.setAttribute('aria-checked',String(decode));
     hevc.textContent=decode?'已开启':'已关闭';
     $('transcodeHelp').textContent={
-      inherit:'部署时指定的编码方式为 '+(encoders[deploy.encoder]||'未识别')+'。',
+      inherit:adaptive?'自动识别 Intel 和 AMD 显卡。按格式试转，未通过的项目使用软件处理。':'部署时指定的编码方式为 '+(encoders[deploy.encoder]||'未识别')+'。',
       adaptive:'根据格式和位深选择通过试转的硬件。无法确认位深时使用软件解码。'+
         (showPlan?(preview.hidden?'可先检测设备，保存时会再试转。':'下表为检测预览，保存后生效。'):''),
       auto:decode?'优先使用支持 HEVC 硬解的 VAAPI。':'依次尝试 QSV、VAAPI 和软件编码。',
@@ -76,8 +77,9 @@ window.setupTranscodeSettings=function({$,api,postJson,allowed}){
   }
   function render(data,keepDraft){
     const c=data.current,cap=data.capabilities;
-    $('transcodeBase').hidden=data.mode==='adaptive';
-    routes($('transcodeActive'),data.mode==='adaptive'&&(c.formats||{}),data.hevcEnabled);
+    const adaptive=data.mode==='adaptive'||c.configured==='adaptive';
+    $('transcodeBase').hidden=adaptive;
+    routes($('transcodeActive'),adaptive&&(c.formats||{}),data.hevcEnabled);
     routes(preview,cap?.formats,data.hevcEnabled);
     routes($('transcodeTests'),cap?.formats,data.hevcEnabled,true);
     $('transcodeEncoder').textContent=encoders[c.active]||'未识别';

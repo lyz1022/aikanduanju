@@ -1,16 +1,16 @@
-# 爱看短剧
+# 爱看短剧｜极空间、群晖 NAS 在线看剧与自动追剧
 
-**跨平台搜短剧，无广告在线观看。订阅一次，新集自动下载到 NAS，回家打开电视接着看。**
+<a name="爱看短剧"></a>**跨平台搜短剧，无广告在线观看。订阅一次，新集自动下载到 NAS，回家打开电视接着看。**
 
 **支持平台**　红果短剧、河马剧场、七猫短剧、西饭短剧、百度好看短剧、腾讯火龙漫剧及部分18+平台。
 
 [**29 秒总览**](https://lyz1022.github.io/aikanduanju/demo/) · [**19 秒追更**](https://lyz1022.github.io/aikanduanju/demo/#follow) · [**NAS 部署**](https://lyz1022.github.io/aikanduanju/?mode=nas)
 
-[下载电视端](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)（需连接 [Docker 服务](docs/电视端指南.md#电视连接与账号管理)）
+[下载电视端 2.5.7](https://github.com/lyz1022/aikanduanju/releases/latest/download/AikanTV.apk)（需连接 [Docker 服务](docs/电视端指南.md#电视连接与账号管理)）
 
 [![爱看短剧，手机与电视打开《与君朝朝赴明月》。点击观看有声操作演示](docs/demo/cover.jpg)](https://lyz1022.github.io/aikanduanju/demo/)
 
-[常见问题](docs/FAQ.md) · [功能图解](docs/功能图解.md) · [更新记录](CHANGELOG.md)
+[常见问题](docs/FAQ.md) · [功能图解](docs/功能图解.md) · [更新记录 · 画质比较与电视浮窗](CHANGELOG.md)
 
 <a name="开发初衷"></a>有些短剧后来被删减、打码，甚至整部下架。我们做爱看短剧，希望你能把有权保存的作品留在自己的 NAS，随时重温喜欢的那一版。
 
@@ -30,15 +30,15 @@
 
 ## 如何部署
 
-<a name="部署条件"></a>在支持 Docker Compose 的 NAS 或电脑上部署一次。推荐双核起步，CPU 配额可调，兼容的 Intel 核显建议开启硬件解码。
+<a name="部署条件"></a>推荐双核起步，CPU 配额可调。默认自动识别 Intel 或 AMD 显卡，没有可用显卡时使用 CPU。[如何开启显卡直通](docs/2026-12-27-Docker部署与维护.md#硬件解码的开启与关闭)
 
 1. 打开 [NAS 配置生成器](https://lyz1022.github.io/aikanduanju/?mode=nas)，保留「自动拉取」，填写 NAS 的局域网 IP。只在电脑上使用可选[仅本机](https://lyz1022.github.io/aikanduanju/)。
-2. 点「复制配置」，在 NAS 新建 Compose 项目 `aikanduanju`，粘贴并启动。镜像自动匹配 AMD64 或 ARM64，无需登录 GitHub。
+2. 点「复制配置」，在极空间 Docker 或群晖 Container Manager 新建项目 `aikanduanju`，粘贴并启动。镜像自动匹配 AMD64 或 ARM64，无需登录 GitHub。
 3. <a name="首次登录与家庭账号"></a>打开生成器显示的「启动后访问」地址。首次安装用账号 `admin` 和初始密码 `adminadmin` 登录，随后立即改密。
 
-<a name="电视端"></a><a name="跨端续播与独立记录"></a><a name="电视连接与账号管理"></a>**手机看到哪，电视接着看。** 电视端需连接已运行的 Docker 服务。 在网页「个人设置 → 电视账号」创建账号，分配平台权限，需要续播就勾选「同步观看记录」。[安卓电视或盒子](docs/电视端指南.md)填同一服务地址，选头像并输入六位数字密码。家人也可以独立记录。
+<a name="电视端"></a><a name="跨端续播与独立记录"></a><a name="电视连接与账号管理"></a>**手机看到哪，电视接着看。** 电视端需连接已运行的 Docker 服务。在网页「个人设置 → 电视账号」创建账号，分配平台权限，需要续播就勾选「同步观看记录」。[安卓电视或盒子](docs/电视端指南.md)填同一服务地址，选头像并输入六位数字密码。家人也可以独立记录。
 
-<a name="以后如何更新"></a><a name="功能详解"></a><a name="常见问题与处理办法"></a>[Docker 2.6.2 升级与其他部署方式](docs/2026-12-27-Docker部署与维护.md#以后如何更新) · [Android TV 2.5.5](docs/电视端指南.md) · [操作指南](docs/2026-12-27-功能操作指南.md) · [备份恢复](docs/2026-12-26-爱看短剧2.4日备与离线恢复.md) · [数据源更新](docs/2026-12-30-数据源独立更新与验收.md)
+<a name="以后如何更新"></a><a name="功能详解"></a><a name="常见问题与处理办法"></a>[Docker 2.6.4 升级与其他部署方式](docs/2026-12-27-Docker部署与维护.md#以后如何更新) · [Android TV 2.5.7](docs/电视端指南.md) · [操作指南](docs/2026-12-27-功能操作指南.md) · [备份恢复](docs/2026-12-26-爱看短剧2.4日备与离线恢复.md) · [数据源更新](docs/2026-12-30-数据源独立更新与验收.md)
 
 ---
 

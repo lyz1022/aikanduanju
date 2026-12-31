@@ -7,7 +7,8 @@
 //   1. 采样描述里的 4CC 写的是 hvc1（HEVC），实际码流是 VVC → 必须自己按 stsz/stco/stsc 剥出 NAL；
 //   2. 配置盒是 bv2C（非标准），ffmpeg 会当成 extradata 解析失败 → 只取码流，不依赖容器。
 // 音轨另存一份“去掉视频轨”的 MP4 让 ffmpeg 直接读，避免自己实现 ADTS 封装。
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { isMainThread } from "node:worker_threads";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -117,6 +118,22 @@ export function transcodeAvailable() {
   return availability;
 }
 
+// 下载选档只在遇到 VVC 时查询；避免阻塞在线播放。失败的能力查询一分钟后再试。
+let vvcSupport, retryVvcAt = 0;
+export async function canDownloadVvc(bytes) {
+  if (!(bytes > 0 && bytes <= MAX_INPUT)) return false;
+  if (!vvcSupport || Date.now() >= retryVvcAt) {
+    retryVvcAt = Infinity;
+    const formats = name => promisify(execFile)(FFMPEG, ["-hide_banner", name],
+      { timeout: 5000, killSignal:"SIGKILL", windowsHide:true }).then(result => result.stdout);
+    vvcSupport = Promise.all([formats("-decoders"), formats("-demuxers"), formats("-encoders")])
+      .then(([decoders,demuxers,encoders]) => /^\s*V\S*\s+vvc\s/m.test(decoders) &&
+        /^\s*D\S*\s+vvc\s/m.test(demuxers) && /^\s*V\S*\s+libx264\s/m.test(encoders))
+      .catch(() => false).then(ok => { if (!ok) retryVvcAt = Date.now()+60000; return ok; });
+  }
+  return vvcSupport;
+}
+
 // ---- 硬件编码（QSV / VAAPI）----
 // TRANSCODE_ENCODER 取值：x264（默认，行为不变）/ qsv / vaapi / auto（qsv→vaapi→x264）。
 // 选硬编时先做一次极小样本试编，确认编码器与 /dev/dri 真的可用；不可用自动退回 libx264，
@@ -195,8 +212,12 @@ export function probeTranscodeHardware() {
 }
 
 export function transcodeDeployment() {
-  return { encoder: String(process.env.TRANSCODE_ENCODER || "x264").toLowerCase(),
-    hevc: process.env.TRANSCODE_HEVC_HWACCEL === "vaapi" && hevcTranscodeEnabled() };
+  const encoder = String(process.env.TRANSCODE_ENCODER || "x264").toLowerCase();
+  const decode = process.env.TRANSCODE_HEVC_HWACCEL;
+  // 双 auto 复用按格式试转。保留 auto/off、auto/vaapi 和显式指定编码器的既有语义。
+  if (encoder === "auto" && decode === "auto")
+    return { encoder, hevc: hevcTranscodeEnabled(), adaptive: true };
+  return { encoder, hevc: decode === "vaapi" && hevcTranscodeEnabled() };
 }
 
 let refreshPolicy;
@@ -217,9 +238,9 @@ export function transcodeEncoderCached() {
 
 export function selectTranscodeEncoder({ mode, hevc }, caps) {
   const deployment = transcodeDeployment();
-  const configured = mode === "inherit" ? deployment.encoder : mode;
-  const requestDecode = mode === "inherit" ? deployment.hevc : hevc && hevcTranscodeEnabled();
-  const adaptive = mode === "adaptive";
+  const adaptive = mode === "adaptive" || (mode === "inherit" && deployment.adaptive === true);
+  const configured = adaptive ? "adaptive" : mode === "inherit" ? deployment.encoder : mode;
+  const requestDecode = !adaptive && (mode === "inherit" ? deployment.hevc : hevc && hevcTranscodeEnabled());
   const tryEncoder = name => !caps && !adaptive ? probeEncoder(name) :
     caps?.[name]?.available === true ? "" : caps?.[name]?.reason || "编码能力尚未通过检测";
   let active = "x264";

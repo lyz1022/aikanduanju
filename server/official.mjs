@@ -7,6 +7,7 @@ import v5 from "./sign/v5.cjs";
 import { fileURLToPath } from "node:url";
 import { createDeviceStore } from "./device.mjs";
 import { createSdkPlayback } from "./sdk-playback.mjs";
+import { createListingReview, needsReview } from "./download-quality.mjs";
 
 // 红果（番茄小说 App，aid=8662）官方播放取址。
 //
@@ -317,6 +318,8 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
   if (typeof register !== "function" || typeof deriveContentKey !== "function")
     throw new Error("createOfficial 需要 register / deriveContentKey");
 
+  const triedChannels = new WeakMap();
+  const review = createListingReview();
   const cache = new Map(); // epId -> { time, value } | { time, error }
   // 2026-11-23 起上游把播放授权升级为 SDK 门控：纯 HTTP 签名一律 200 空正文。
   // 优先用官方 SDK v5 取 model（可拿到 1080P/720P 全档 + CENC 密钥），失败再走旧的签名链。
@@ -1096,8 +1099,10 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
   async function runFetch(key, options = {}) {
     const token = options.token || null;
     const signal = options.signal;
+    const tried = new Set();
     const remember = (target, entry) => {
       throwIfAborted(signal);
+      if (entry.value) triedChannels.set(entry.value, tried);
       if (!_remember(target, entry, token)) throw abortError(signal ? signal.reason : "取址已被新请求取代");
     };
     throwIfAborted(signal);
@@ -1121,6 +1126,7 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
       }
       if (currentAppTried) return null;
       currentAppTried = true;
+      tried.add("currentApp");
       try {
         const model = await currentAppFetch({ epId: key, options });
         throwIfAborted(signal);
@@ -1141,6 +1147,7 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
     const tryCurrentAppTab = async () => {
       if (!plan.currentAppTab || currentAppTabTried) return null;
       currentAppTabTried = true;
+      tried.add("currentAppTab");
       try {
         const model = await currentAppTabFetch({ epId: key, options });
         throwIfAborted(signal);
@@ -1166,6 +1173,7 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
     // 0) 首选 preload 通道：无需签名/设备注册，直接返回完整 video_model（全档 HEVC + CENC）。
     //    2026-12-01 起这是唯一稳定可用的取址入口，失败才继续 SDK / currentApp / 旧签名链。
     try {
+      tried.add("preload");
       const model = await preloadFetch(key, options);
       throwIfAborted(signal);
       quietUntil = 0;
@@ -1183,6 +1191,7 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
     if (plan.sdk && sdkPlayback) {
       try {
         // SDK 子进程接口不接受 signal：停止等待并禁止回填，晚到的结果会被丢弃。
+        tried.add("sdk");
         const model = await raceAbort(Promise.resolve().then(() => sdkPlayback.resolve(key)), signal);
         throwIfAborted(signal);
         quietUntil = 0;
@@ -1283,7 +1292,7 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
     return "unknown";
   }
 
-  function tiersOf(model) {
+  function tiersOf(model, download = false) {
     const list = Array.isArray(model.video_list) ? model.video_list : [];
     const tiers = [];
     for (const item of list) {
@@ -1319,18 +1328,57 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
         pixelHeight,
         codec,
         bitrate: Number(meta.bitrate) || 0,
+        ...(download && { fps: Number(meta.float_fps || meta.fps) || 0 }),
         size: Number(meta.size) || 0,
         url,
         contentKey,
       });
     }
-    // 去重（同一 definition 只留码率最高的一条），按高度降序。
+    if (download) return tiers;
+    // 在线菜单仍只展示同一 definition 中码率最高的一条。
     const best = new Map();
     for (const tier of tiers) {
       const prev = best.get(tier.key);
       if (!prev || tier.bitrate > prev.bitrate) best.set(tier.key, tier);
     }
     return Array.from(best.values()).sort((a, b) => b.height - a.height);
+  }
+
+  // 下载候选只追加未尝试的清单。补查不改在线播放缓存，不重复走已失败的通道。
+  async function downloadList(epId, { quality, signal, revalidate, check }) {
+    const id = String(epId);
+    const primary = await raceAbort(fetchModel(id, { revalidate }), signal);
+    const first = tiersOf(primary, true);
+    const tried = triedChannels.get(primary) || new Set();
+    const active = () => {
+      check?.();
+      return cache.get(id)?.value === primary && Date.now() >= quietUntil;
+    };
+    const plan = officialFetchPlan({
+      currentAppMode: process.env.HONGGUO_CURRENT_APP,
+      sdkAvailable: Boolean(sdkPlayback?.available),
+      cooling: Date.now() < quietUntil,
+    });
+    const candidates = [
+      ["currentAppTab", plan.currentAppTab, stop => currentAppTabFetch({ epId:id, options:{signal:stop} })],
+      ["preload", process.env.HONGGUO_PRELOAD !== "0", stop => preloadFetch(id, {signal:stop})],
+      ["sdk", plan.sdk, stop => sdkPlayback.resolve(id, {signal:stop})],
+      ["currentApp", plan.currentApp, stop => currentAppFetch({ epId:id, options:{signal:stop} })],
+    ].filter(([name, enabled]) => enabled && !tried.has(name))
+      .map(([, , query]) => stop => raceAbort(query(stop),stop));
+    const combined = rows => first.concat(...rows.map(row => tiersOf(row, true)));
+    let supplemental;
+    return async forceReview => {
+      throwIfAborted(signal);
+      if (cache.get(id)?.value !== primary) throw abortError("清单已经更新");
+      if (!active() || !candidates.length || (!forceReview && !needsReview(first,quality))) return first;
+      supplemental ??= review(primary, candidates, {
+        active, signal, complete: extra => !needsReview(combined(extra),quality),
+      });
+      const rows = await raceAbort(supplemental, signal);
+      if (cache.get(id)?.value !== primary) throw abortError("清单已经更新");
+      return combined(rows);
+    };
   }
 
   function pickTier(tiers, quality) {
@@ -1352,8 +1400,22 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
     return tiers[0];
   }
 
+  function streamOf(tier) {
+    return {
+      url: tier.url,
+      key: tier.contentKey,
+      codec: tier.codec,
+      quality: tier.label,
+      ua: UA,
+      referer: "https://novel.snssdk.com/",
+      channel: "official",
+    };
+  }
+
   return {
     stats,
+    downloadList,
+    streamOf,
     // 首块解密出来不是 MP4 时，说明这份播放模型（签名 URL + 内容密钥）已失效，
     // 清掉这一集的缓存，让下一次取址重新打上游（A3）。失败缓存同样清掉，
     // 否则 MODEL_FAIL_TTL 内的重取会直接命中上次的错误。
@@ -1387,15 +1449,7 @@ export function createOfficial({ register, deriveContentKey, devices, sdk } = {}
       return {
         tier,
         tiers,
-        stream: {
-          url: tier.url,
-          key: tier.contentKey,
-          codec: tier.codec,
-          quality: tier.label,
-          ua: UA,
-          referer: "https://novel.snssdk.com/",
-          channel: "official",
-        },
+        stream: streamOf(tier),
       };
     },
   };

@@ -194,3 +194,43 @@ test('未验证的新模式不借用旧设备结果。不支持的同名环境�
   assert.match(state.current.reason,/未知 TRANSCODE_ENCODER/);
   assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name='transcode_settings'").get().n,0);
 });
+
+test('部署 auto/auto 按格式试转，支持 Intel QSV、AMD VAAPI 和无设备 CPU，保留用户选择',async t=>{
+  env(t);
+  process.env.TRANSCODE_ENCODER='auto';
+  process.env.TRANSCODE_HEVC_HWACCEL='auto';
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  for(const [device,cap,expected] of [
+    ['Intel',{qsv:pass,vaapi:pass,hevc:pass},['qsv','qsv']],
+    ['AMD',{qsv:fail,vaapi:pass,hevc:pass},['vaapi','vaapi']],
+    ['CPU',{qsv:fail,vaapi:fail,hevc:fail},['software','x264']],
+  ]){
+    resetTranscodeEncoderCache();
+    let count=0;
+    const api=createTranscodeSettings({db,probe:async()=>{++count;return {
+      ...cap,device:{vendor:device},formats:{hevc_8:cap,hevc_10:{qsv:fail,vaapi:fail}}
+    };}});
+    await api.start();
+    assert.equal(count,1);
+    assert.equal(api.status().mode,'inherit');
+    assert.equal(api.status().current.configured,'adaptive');
+    assert.deepEqual(route(transcodeEncoderInfo(main)),expected);
+    assert.deepEqual(route(transcodeEncoderInfo(high)),['software',expected[1]]);
+    assert.deepEqual(route(transcodeEncoderInfo({codec:'vvc'})),['software',expected[1]]);
+  }
+  const saved=createTranscodeSettings({db,probe:async()=>matrix});
+  await saved.change({action:'save',mode:'x264',hevc:false},allow);
+  const restart=createTranscodeSettings({db,probe:()=>assert.fail('不覆盖已保存的 CPU 设置')});
+  await restart.start();
+  assert.deepEqual(route(transcodeEncoderInfo(main)),['software','x264']);
+});
+
+test('部署 auto/off 不启用分格式硬解，保留只请求编码的行为',t=>{
+  env(t);
+  process.env.TRANSCODE_ENCODER='auto';
+  process.env.TRANSCODE_HEVC_HWACCEL='off';
+  const info=selectTranscodeEncoder({mode:'inherit'},matrix);
+  assert.equal(info.configured,'auto');
+  assert.deepEqual(route(selectForInput(info,main)),['software','qsv']);
+});

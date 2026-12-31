@@ -1880,6 +1880,9 @@
       }
       if (available.length) pane.append(line('可升级画质', '第 '+ranges(available)+' 集',
         canWrite&&may('download')&&batch('升级画质','upgrade',available,'下载更高画质，保留原视频需要额外空间。')));
+      const comparisons=s.episodes.filter(v=>v.comparable&&ready(v));
+      if (comparisons.length&&window.openAikanVersions&&may('files'))
+        pane.append(line('同分辨率对比','第 '+ranges(comparisons)+' 集有其他版本',button('比较版本',()=>openVersions(s))));
       if (cleaned.length) pane.append(line('已删除 '+cleaned.length+' 集','第 '+ranges(cleaned)+' 集可尝试在线播放。自动补集会跳过，在选集页可选择单集下载。',
         canWrite&&may('download')&&button('重新下载 '+cleaned.length+' 集',()=>redownload(s,cleaned))));
       if(s.policy?.excluded>cleaned.length)pane.append(note('手动排除 '+s.policy.excluded+' 集，自动补集跳过。'));
@@ -2035,8 +2038,11 @@
       }
       if(!blocked)pane.append(line('文件完整性','检查视频及音轨',button('深度校验',()=>ask('深度校验',
         '逐集检查视频与音轨，可能长时间占用处理器和磁盘。','开始检查',()=>perform(s,'check','check',{deep:true}),back))));
-      if(window.openAikanVersions&&files.length&&(!window.aikanFamily?.enabled()||window.aikanFamily.can('files')))
-        pane.append(line('同集版本',s.retainedBytes?'已保留其他版本，可核对或切换':'查看候选与主版本',button('版本管理',()=>openVersions(s))));
+      if(window.openAikanVersions&&files.length&&may('files')){
+        const variants=files.filter(ep=>ready(ep)&&ep.comparable).length;
+        pane.append(line('同集版本',variants?variants+' 集可对比同分辨率版本':
+          s.retainedBytes?'已保留其他版本，可核对或切换':'查看候选与主版本',button('版本管理',()=>openVersions(s))));
+      }
       if(!blocked&&window.openAikanEpisodeNfo&&files.length&&(!window.aikanFamily?.enabled()||window.aikanFamily.can('files')))
         pane.append(line('分集资料','只补已核实原片的缺失资料',button('分集 NFO',()=>episodeNfo(s))));
       const upgrades=files.filter(ep=>ready(ep)&&ep.better);

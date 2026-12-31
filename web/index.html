@@ -48,6 +48,7 @@
 <link rel="stylesheet" href="/family.css" />
 <link rel="stylesheet" href="/account-manager.css" />
 <link rel="stylesheet" href="/transcode-settings.css" />
+<link rel="stylesheet" href="/tv-now.css" />
 <link rel="stylesheet" href="/viewing.css" />
 <link rel="stylesheet" href="/televisions.css" />
 <link rel="icon" href="/icons/aikan.svg" />
@@ -143,6 +144,7 @@ SOFTWARE.
   <symbol id="ak-i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" /></symbol>
   <symbol id="ak-i-menu" viewBox="0 0 24 24"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></symbol>
   <symbol id="ak-i-minimize" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3" /><path d="M21 8h-3a2 2 0 0 1-2-2V3" /><path d="M3 16h3a2 2 0 0 1 2 2v3" /><path d="M16 21v-3a2 2 0 0 1 2-2h3" /></symbol>
+  <symbol id="ak-i-tv-play" viewBox="0 0 24 24"><path d="m7.5 2.25 4.5 4 4.5-4m-10 17-1.25 2.5m12.25-2.5 1.25 2.5" /><rect x="2" y="6.25" width="20" height="13" rx="3.25" /><path d="M10.2 9.7a.55.55 0 0 0-.82.48v5.14a.55.55 0 0 0 .82.48l4.6-2.57a.55.55 0 0 0 0-.96Z" stroke="none" fill="currentColor" /></symbol>
   <symbol id="ak-i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2" /><line x1="8" x2="16" y1="21" y2="21" /><line x1="12" x2="12" y1="17" y2="21" /></symbol>
   <symbol id="ak-i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></symbol>
   <symbol id="ak-i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
@@ -602,9 +604,17 @@ SOFTWARE.
     <div id="familyBody" hidden></div>
   </section>
   <section id="playDevices" aria-labelledby="deviceHeading" hidden>
-    <div class="update-heading"><h2 id="deviceHeading">播放设备</h2><button type="button" id="devicesRefresh" class="btn ghost">刷新</button></div>
-    <p id="deviceInfo" class="hint" role="status"></p>
-    <div id="deviceItems"></div>
+    <div class="update-heading">
+      <div><h2 id="deviceHeading">播放设备</h2><p class="hint">查看最近活动、修改备注或退出设备。</p></div>
+      <button type="button" id="devicesToggle" class="btn ghost" aria-controls="devicesBody" aria-expanded="false">展开</button>
+    </div>
+    <div id="devicesBody" hidden>
+      <div class="ak-device-tools">
+        <p id="deviceInfo" class="hint" role="status"></p>
+        <button type="button" id="devicesRefresh" class="btn ghost">刷新</button>
+      </div>
+      <div id="deviceItems" role="list" aria-labelledby="deviceHeading"></div>
+    </div>
   </section>
   <section class="access-setting" aria-labelledby="siteAccessHeading">
     <div>
@@ -740,6 +750,7 @@ SOFTWARE.
 
 <div id="player" class="player hidden">
   <div class="player-inner">
+    <div id="pViewport">
     <div id="pBackdrop" class="p-backdrop" aria-hidden="true"></div>
     <div id="pStage" class="p-stage">
       <video id="video" playsinline webkit-playsinline preload="metadata" controlslist="nofullscreen"></video>
@@ -902,6 +913,7 @@ SOFTWARE.
         </button>
       </div>
       <div id="pEpList" class="p-eplist"></div>
+    </div>
     </div>
   </div>
 </div>
@@ -1233,7 +1245,7 @@ SOFTWARE.
             </select>
           </div>
           <div>
-            <span class="option-label"><label for="sub-quality">下载画质</label><button type="button" class="option-help" data-help="红果默认下载每集最高可用画质。高清接口异常时保留失败状态供重试。选择自动可回退至兼容画质。其他来源按平台提供的画质下载。" aria-label="下载画质说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button> </span>
+            <span class="option-label"><label for="sub-quality">下载画质</label><button type="button" class="option-help" data-help="红果的「最高可用」会核对分辨率与帧率。画质相近时优先保存原片，遇到 H.266 可能需要转码。高清接口异常时保留失败状态供重试。「自动」可回退至兼容画质。其他来源按平台提供的画质下载。" aria-label="下载画质说明" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#ak-i-circle-help"></use></svg></button> </span>
             <select id="sub-quality" name="quality" class="select">
               <option value="best">最高可用</option>
               <option value="auto">自动</option>
@@ -1422,6 +1434,28 @@ SOFTWARE.
     <button id="swUpdateLater" class="btn mini ghost" type="button">稍后</button>
   </span>
 </div>
+<aside id="tvNow" aria-label="电视正在播放" hidden>
+  <button id="tvNowToggle" type="button" aria-keyshortcuts="ArrowUp ArrowDown Home" aria-label="收起电视播放状态" aria-expanded="true" aria-controls="tvNowPanel">
+    <span id="tvNowPanel" class="ak-now-panel">
+      <span class="ak-now-disc">
+        <span class="ak-now-cover" id="tvNowArt"></span>
+        <span class="ak-now-live" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </span>
+      <span class="ak-now-info">
+        <span class="ak-now-meta">
+          <span class="ak-now-device" id="tvNowName"></span><span id="tvNowCount" hidden></span>
+          <svg class="icon" aria-hidden="true"><use href="#ak-i-chevron-right"></use></svg>
+        </span>
+        <span class="ak-now-caption" id="tvNowCaption"><span id="tvNowTrack"></span></span>
+      </span>
+    </span>
+    <span class="ak-now-handle" aria-hidden="true">
+      <svg class="icon" aria-hidden="true"><use href="#ak-i-tv-play"></use></svg>
+      <svg class="icon" aria-hidden="true"><use href="#ak-i-chevron-left"></use></svg>
+    </span>
+  </button>
+</aside>
+
 <div id="toast" class="toast hidden"></div>
 <dialog id="akTVPicker" aria-labelledby="akTVPickerTitle">
   <h2 id="akTVPickerTitle"></h2>
@@ -1447,6 +1481,7 @@ SOFTWARE.
 <script src="/recommend-ui.js"></script>
 <script src="/inbox.js"></script>
 <script src="/play-sessions.js"></script>
+<script src="/tv-now.js"></script>
 <script src="/viewing-player.js"></script>
 <script src="/backup-panel.js"></script>
 <script src="/play-metrics.js"></script>

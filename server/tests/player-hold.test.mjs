@@ -54,7 +54,8 @@ function fixture(rate = 1.25) {
     toggleFullscreen: () => calls.push("fullscreen"), togglePlay: () => calls.push("toggle"),
     toast: () => calls.push("notice")
   };
-  vm.runInNewContext(block("rateLabel", "function pushRate(") +
+  vm.runInNewContext(block("playerSpace", "function compactPictureMenu(") +
+    block("rateLabel", "function pushRate(") +
     block("reassertRate", "\n  }\n") + "\n  }\n" +
     block("bindPlayerChrome", "function bindPlayerEvents("), ctx);
   ctx.bindPlayerChrome();

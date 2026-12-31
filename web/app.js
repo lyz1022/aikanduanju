@@ -863,7 +863,7 @@
     }
   });
 
-  var inbox, playlists;
+  var inbox, playlists, tvNow;
   function renderAccount() {
     var logged = !!state.user;
     if (lastViewer === undefined&&!globalThis.aikanSignIn?.active) guestHistoryKey();
@@ -900,6 +900,7 @@
       if (typeof offlinePage !== 'undefined') offlinePage?.refreshUpcoming();
     }
     if(lastViewer!==viewer)globalThis.aikanTVProfiles?.reset(state.mode==='settings');
+    if(lastViewer!==viewer)tvNow?.refresh();
     lastViewer = viewer;
     if (logged && typeof flushTaste==='function') flushTaste(viewer);
     var b = $('btnAccount');
@@ -6599,7 +6600,7 @@
   // ---- 倍速（记住选择；登录后随账号跨设备同步到服务端） ----
   var pictureView = window.createPictureView?.($('pStage'), function () {
     return {detail:state.detail, source:state.viewSource, user:state.user};
-  }, syncPictureMenu);
+  }, syncPictureMenu, playerSpace);
 
   var RATES = [0.75, 1, 1.25, 1.5, 2, 3];
   var RATE_KEY = 'hg_rate_v1';
@@ -6975,7 +6976,7 @@
       if (multi) pictureView.finish();
       multi = false;
     }
-    function point(e) { return {x:e.clientX,y:e.clientY}; }
+    function point(e) { return playerSpace().point(e); }
     function start(e) {
       if (e.pointerType !== 'touch' || !surface(e)) return;
       if (e.isPrimary) stop();
@@ -7016,6 +7017,7 @@
     document.addEventListener('visibilitychange',stop);
     document.addEventListener('fullscreenchange',stop);
     document.addEventListener('webkitfullscreenchange',stop);
+    $('pViewport')?.addEventListener('playerlayout',stop);
   }
 
   function bindRateHold(stage, video) {
@@ -7077,13 +7079,13 @@
       stageSecondTap = stageClickTimer !== null;
       cancelStageTap(); // 新手势可能是长按，不能让上次的单击在按住期间暂停视频。
       if (e.button !== 0 || !e.isPrimary || !surface(e)) return;
-      var rect = stage.getBoundingClientRect();
-      if (e.clientY >= rect.bottom - 64) return;
+      var view = playerSpace(), rect = view.rect(stage), p = view.point(e);
+      if (p.y >= rect.bottom - 64) return;
       // 只在画面上接管单指横滑和纵滑，左右各留 24px 给系统返回。暂停时也可切集。
-      var swipe = e.pointerType === 'touch' && e.clientX > rect.left + 24 &&
-        e.clientX < rect.right - 24 && canSwipe();
+      var swipe = e.pointerType === 'touch' && p.x > rect.left + 24 &&
+        p.x < rect.right - 24 && canSwipe();
       if (!swipe && !available()) return;
-      var hold = { id: e.pointerId, x: e.clientX, y: e.clientY, start: Date.now(), active: false,
+      var hold = { id: e.pointerId, x: p.x, y: p.y, start: Date.now(), active: false,
         video:$('video'), src:$('video').currentSrc, episode:state.srcEpKey,
         from:$('video').currentTime, width:rect.right-rect.left,
         swipe: swipe, direction: 0, distance: Math.max(64, Math.min(150, rect.height * 0.16)) };
@@ -7107,7 +7109,7 @@
     function trackMove(e) {
       var hold = rateHold;
       if (!hold || hold.id !== e.pointerId) return;
-      var dx = e.clientX - hold.x, dy = e.clientY - hold.y;
+      var p = playerSpace().point(e), dx = p.x - hold.x, dy = p.y - hold.y;
       if (hold.scrub) return previewSeek(hold,dx);
       if (hold.direction) {
         // 手指跨过起点后，跟着当前方向展示另一侧。仅松手坐标突变不算新方向。
@@ -7145,8 +7147,8 @@
         return;
       }
       if (!hold.direction) { stopRateHold(true); return; }
-      var dy = (e.clientY - hold.y) * hold.direction;
-      var commit = !!hold.target && canSwipe() && dy >= hold.distance && dy >= Math.abs(e.clientX - hold.x) * 1.5;
+      var p = playerSpace().point(e), dy = (p.y - hold.y) * hold.direction;
+      var commit = !!hold.target && canSwipe() && dy >= hold.distance && dy >= Math.abs(p.x - hold.x) * 1.5;
       settleSwipeMotion(hold,commit);
       stopRateHold(); // 先消费可能的合成点击，松手后最多切一次。
       if (!commit) return;
@@ -7658,8 +7660,29 @@
       online.addEventListener('click', function () { closeQualityMenu(); switchLocalToOnline($('video'), true); });
     }
   }
+  // 浏览器坐标 → 播放器坐标。所有手势和弹层共用同一套四分之一圈逆变换。
+  function playerSpace() {
+    const frame=$('pViewport'),turn=Number(frame?.dataset.turn)||0;
+    const width=turn?frame.clientWidth:window.innerWidth;
+    const height=turn?frame.clientHeight:window.innerHeight;
+    function point({clientX:x,clientY:y}){
+      if(turn===90)return {x:y,y:height-x};
+      if(turn===270)return {x:width-y,y:x};
+      if(turn===180)return {x:width-x,y:height-y};
+      return {x,y};
+    }
+    function rect(el){
+      const r=el.getBoundingClientRect();
+      if(!turn)return r;
+      const a=point({clientX:r.left,clientY:r.top}),b=point({clientX:r.right,clientY:r.bottom});
+      return {left:Math.min(a.x,b.x),right:Math.max(a.x,b.x),top:Math.min(a.y,b.y),bottom:Math.max(a.y,b.y),
+        width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};
+    }
+    return {width,height,turn,point,rect};
+  }
   function compactPictureMenu() {
-    return window.innerWidth < 700 || window.innerHeight <= 460;
+    const {width,height}=playerSpace();
+    return width < 700 || height <= 460;
   }
   function syncPictureMenu() {
     var panel = $('pictureMenu');
@@ -7672,7 +7695,8 @@
     $('btnZoomIn').disabled = p.zoom >= 3;
     $('btnZoomOut').disabled = p.zoom <= 1;
     $('btnPictureReset').disabled = p.zoom === 1 && !p.moved;
-    var direction = window.innerWidth > window.innerHeight ? '横屏' : '竖屏';
+    var view = playerSpace();
+    var direction = view.width > view.height ? '横屏' : '竖屏';
     $('btnPictureDefault').textContent = (p.mode === p.defaultMode ? '已是' : '设为') + direction + '默认';
     $('btnPictureDefault').disabled = p.mode === p.defaultMode;
     $('btnPictureInherit').disabled = !p.custom;
@@ -7725,28 +7749,29 @@
       $('btnQuality').setAttribute('aria-expanded', String(b.id === 'btnQuality'));
     }
     if (picture) syncPictureMenu();
-    var r = b.getBoundingClientRect();
+    var view = playerSpace(), r = view.rect(b);
     var bar = b.closest('.p-bottom');
-    var top = bar?.querySelector?.('.p-timeline')?.getBoundingClientRect().top ?? r.top;
+    var timeline = bar?.querySelector?.('.p-timeline');
+    var top = timeline ? view.rect(timeline).top : r.top;
     var above = top - 16;
-    var below = window.innerHeight - r.bottom - 16;
+    var below = view.height - r.bottom - 16;
     m.style.position = 'fixed';
     m.style.zIndex = '110';
     m.style.right = 'auto';
-    m.style.maxHeight = Math.min(Math.round(window.innerHeight * (picture ? .78 : .55)), 410, Math.max(0, above, below)) + 'px';
+    m.style.maxHeight = Math.min(Math.round(view.height * (picture ? .78 : .55)), 410, Math.max(0, above, below)) + 'px';
     // 菜单可能已移到 body，仍按原控制栏的安全区对齐。
     var pad = bar && getComputedStyle(bar);
     var left = Math.max(8, parseFloat(pad?.paddingLeft) || 0);
     var right = Math.max(8, parseFloat(pad?.paddingRight) || 0);
-    var stage = $('pStage')?.getBoundingClientRect();
+    var stage = $('pStage') && view.rect($('pStage'));
     if (stage) {
       left += stage.left;
-      right += window.innerWidth - stage.right;
+      right += view.width - stage.right;
     }
-    m.style.maxWidth = Math.max(0, window.innerWidth - left - right) + 'px';
+    m.style.maxWidth = Math.max(0, view.width - left - right) + 'px';
     var w = m.offsetWidth;
     var h = m.offsetHeight;
-    m.style.left = Math.max(left, Math.min(r.right - w, window.innerWidth - right - w)) + 'px';
+    m.style.left = Math.max(left, Math.min(r.right - w, view.width - right - w)) + 'px';
     m.style.top = (h <= above ? top - h - 8 : r.bottom + 8) + 'px';
   }
   function toggleQualityMenu(e) {
@@ -7754,7 +7779,7 @@
     var m = $('qualityMenu'); if (!m) return;
     if (!m.classList.contains('hidden') && e?.currentTarget?.id === m.dataset.anchor) return closeQualityMenu();
     closeRateMenu();
-    var target = document.fullscreenElement || document.webkitFullscreenElement || document.body;
+    var target = playerSpace().turn ? $('pViewport') : document.fullscreenElement || document.webkitFullscreenElement || document.body;
     if (m.parentElement !== target) target.appendChild(m);
     m.classList.remove('hidden');
     showPlayerUi(true);
@@ -7880,15 +7905,18 @@
   // 仅网页播放器全屏时监听设备转向。进入全屏、缩放、键盘和选集分栏都不是转向。
   function bindRotationLock(){
     const button=$('btnOrientationLock'),label=$('orientationLabel'),notice=$('orientationNotice');
+    const frame=$('pViewport');
     const layout=matchMedia('(orientation: landscape)');
     const viewAxis=()=>layout.matches?'landscape':'portrait';
-    // 只区分相差四分之一圈的方向。部分平板的自然方向就是横屏。
-    const angleAxis=value=>Number.isFinite(value)&&value%90===0?Math.abs(value%180):null;
+    // 保留正反方向。平板的自然方向可以是横屏，不能固定假定竖屏是 0 度。
+    const degrees=value=>Number.isFinite(value)&&value%90===0?(value%360+360)%360:null;
+    const axes=['angle','legacy'];
     function readScreen(){
       const api=window.screen?.orientation;
+      const direction=api?.type;
       return {
-        type:/^(landscape|portrait)-/.exec(api?.type)?.[1]||'',
-        angle:angleAxis(api?.angle),legacy:angleAxis(window.orientation)
+        direction,type:/^(landscape|portrait)-/.exec(direction)?.[1]||'',
+        angle:degrees(api?.angle),legacy:degrees(window.orientation)
       };
     }
     const inPlayer=()=>{
@@ -7908,17 +7936,99 @@
       button.hidden=true;
       button.disabled=false;
       button.setAttribute('aria-pressed','false');
+      delete button.dataset.lockMode;
     }
     function explain(text){
       hide();
       notice.textContent=text;
       feedback=setTimeout(()=>{notice.textContent='';},2600);
     }
-    function release(){
+    // 全屏元素保持不动。只旋转内部的播放器，视频节点、播放地址和进度不变。
+    function orient(turn){
+      if((Number(frame.dataset.turn)||0)===turn)return;
+      stopRateHold();
+      closeQualityMenu();
+      closeRateMenu();
+      if(turn)frame.dataset.turn=String(turn);
+      else delete frame.dataset.turn;
+      frame.dispatchEvent(new Event('playerlayout'));
+      pictureView?.render();
+      if($('pEpisodePanel').classList.contains('open'))centerCurrentEpisode();
+    }
+    function baseline(){
+      observed=readScreen();
+      last=viewAxis();
+      initial={...observed,axis:last};
+    }
+    function release(manual=false){
       const current=held;
+      try{current?.api?.unlock();}
+      catch{
+        // 退出全屏时系统可能已释放。手动解锁被拒绝时保留按钮，不能展示成功。
+        if(manual){notice.textContent='请退出全屏解除方向锁定';return false;}
+      }
       held=null;
       hide();
-      if(current)try{current.api.unlock();}catch{/* 离开全屏时，浏览器可能已自动解除。 */}
+      if(!current)return true;
+      clearTimeout(current.timeout);
+      orient(0);
+      return true;
+    }
+    function locked(request,mode){
+      clearTimeout(request.timeout);
+      if(button.dataset.lockMode===mode)return;
+      button.disabled=false;
+      button.dataset.lockMode=mode;
+      button.setAttribute('aria-pressed','true');
+      button.setAttribute('aria-label','解除方向锁定');
+      button.title=label.textContent='解除锁定';
+      if(mode==='player'){
+        label.textContent=request.axis==='landscape'?'已锁定横屏':'已锁定竖屏';
+        feedback=setTimeout(()=>{if(held===request)label.textContent='解除锁定';},1200);
+      }
+      showPlayerUi();
+    }
+    function unavailable(){
+      release();
+      baseline();
+      explain('无法获取转向角度，请使用系统旋转锁定');
+    }
+    // type 有时先于角度更新。以进入全屏时的方向为参照，分别记录两个接口可信的起始角。
+    function captureAngles(request,current){
+      for(const key of axes){
+        if(request.origin[key]!=null||current[key]===null)continue;
+        if(initial[key]!==null && (!initial.type||initial.type===initial.axis)){
+          const sameAxis=current[key]%180===initial[key]%180;
+          if(sameAxis!==(request.axis===initial.axis))continue;
+        }
+        request.origin[key]=current[key];
+      }
+    }
+    function compensate(request,current,view,final){
+      const swapped=request.axis!==view;
+      if(!swapped)captureAngles(request,current);
+      // 只比较同一接口的前后读数，角度差与实际横竖布局须吻合。
+      for(const key of axes){
+        if(request.origin[key]==null||current[key]===null)continue;
+        const turn=degrees(request.origin[key]-current[key]);
+        if((turn%180!==0)!==swapped)continue;
+        if(request.usePlayer||turn)locked(request,'player');
+        if(current.type===view)request.verifiedDirection=current.direction;
+        orient(turn);
+        return;
+      }
+      if(!final)return;
+      // 同一个已确认的方向有时会重报错误角度。保留已核实的变换，但不能沿用到另一方向。
+      if(current.type===view && current.direction===request.verifiedDirection)return;
+      // 仅调整窗口或出现软键盘不能解除锁定。没有可靠角度时也不能猜测旋转方向。
+      if((request.usePlayer && !button.dataset.lockMode) ||
+         ((swapped||frame.dataset.turn) && (current.type===view||legacyEvent)))unavailable();
+    }
+    function fallback(request){
+      if(held!==request)return;
+      if(!inPlayer()){reset();return;}
+      request.usePlayer=true;
+      checkRotation();
     }
     function reset(){
       stopChecking();
@@ -7928,22 +8038,21 @@
     }
     function sync(){
       if(!inPlayer()){reset();return;}
-      if(!last){
-        observed=readScreen();
-        // 重新进入全屏时，旧的 type 可能还未同步。以当前布局校准两个角度接口。
-        last=viewAxis();
-        initial={...observed,axis:last};
-      }
+      if(!last)baseline();
     }
-    function changed(){
+    function changed(final=false){
       if(!inPlayer()||document.hidden||!last)return;
       const current=readScreen(),view=viewAxis();
+      if(held){
+        compensate(held,current,view,final);
+        return;
+      }
       let next=current.type;
       if(!next||next===observed.type){
         // resize 仅用于复查。角度必须确实变化，并与全屏布局的横竖方向吻合。
-        const turned=['angle','legacy'].some(key=>{
-          if(initial[key]===null||current[key]===null||current[key]===observed[key])return false;
-          return current[key]===initial[key]?view===initial.axis:view!==initial.axis;
+        const turned=axes.some(key=>{
+          if(initial[key]===null||current[key]===null||current[key]%180===observed[key]%180)return false;
+          return current[key]%180===initial[key]%180?view===initial.axis:view!==initial.axis;
         });
         const legacyOnly=legacyEvent&&!next&&current.angle===null&&current.legacy===null;
         if(!turned&&!legacyOnly)return;
@@ -7952,7 +8061,6 @@
       observed=current;
       if(next===last)return;
       last=next;
-      if(held)release();
       hide();
       const text=next==='landscape'?'锁定横屏':'锁定竖屏';
       button.title=label.textContent=text;
@@ -7968,7 +8076,7 @@
       if(event?.type==='orientationchange')legacyEvent=true;
       let delay=48;
       function probe(){
-        if(changed()||delay>384||!inPlayer()||document.hidden)return stopChecking();
+        if(changed(delay>384)||delay>384||!inPlayer()||document.hidden)return stopChecking();
         recheck=setTimeout(probe,delay);
         delay*=2;
       }
@@ -7978,36 +8086,37 @@
       e.stopPropagation();
       if(button.disabled||button.hidden||!inPlayer())return;
       if(held){
-        try{held.api.unlock();}
-        catch{notice.textContent='请退出全屏解除方向锁定';return;}
-        held=null;
+        if(!release(true))return;
+        stopChecking();
+        baseline();
         explain('已解除方向锁定');
         return;
       }
-      const api=window.screen?.orientation;
-      if(!api?.lock||!api?.unlock)return explain('浏览器不支持方向锁定，请使用系统旋转锁定');
       if(changed())return;
       clearTimeout(timer);
       button.disabled=true;
-      const request=held={api};
+      const api=window.screen?.orientation;
+      const request=held={axis:last,origin:{},api:null,usePlayer:false};
+      captureAngles(request,readScreen());
+      if(typeof api?.lock!=='function'||typeof api?.unlock!=='function')return fallback(request);
+      request.api=api;
+      // 个别浏览器提供接口却不返回结果，不能让解锁按钮一直不可用。
+      request.timeout=setTimeout(()=>fallback(request),1200);
       try{
-        await api.lock(last);
-        // 请求期间可能已经退出，再进入也不能让旧请求覆盖本次操作。
-        if(held!==request||!inPlayer()){
-          if(held===request)reset();
-          else if(!held)try{api.unlock();}catch{}
-          return;
-        }
-        button.disabled=false;
-        button.setAttribute('aria-pressed','true');
-        button.title=label.textContent='解除锁定';
-        button.setAttribute('aria-label','解除方向锁定');
-        showPlayerUi();
+        await api.lock(request.axis);
       }catch{
         if(held!==request)return;
-        held=null;
-        explain('未能锁定方向，请使用系统旋转锁定');
+        request.api=null;
+        return fallback(request);
       }
+      if(held!==request||!inPlayer()){
+        if(held===request)reset();
+        else if(!held)try{api.unlock();}catch{}
+        return;
+      }
+      // 某些浏览器返回成功后仍会转向。保留同一个锁定基准，后续按实际角度补偿。
+      if(!button.dataset.lockMode)locked(request,'system');
+      checkRotation();
     });
     window.screen?.orientation?.addEventListener?.('change',checkRotation);
     window.addEventListener('orientationchange',checkRotation);
@@ -9217,27 +9326,30 @@
   }
   var progressDragging = false;
   function bindProgressBar() {
-    var el = $('pProgress'); if (!el) return;
+    var el = $('pProgress'), pointer; if (!el) return;
     function ratio(e) {
-      var r = el.getBoundingClientRect();
-      return r.width ? Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) : 0;
+      var view = playerSpace(), r = view.rect(el);
+      return r.width ? Math.max(0, Math.min(1, (view.point(e).x - r.left) / r.width)) : 0;
     }
     el.addEventListener('pointerdown', function (e) {
       if (e.button != null && e.button !== 0) return;
       e.preventDefault();
+      if (progressDragging) return;
+      pointer = e.pointerId;
       progressDragging = true; globalThis.aikanPlayMetrics?.drag(true); el.classList.add('dragging');
       try { el.setPointerCapture(e.pointerId); } catch (err) {}
       seekToRatio(ratio(e)); showPlayerUi(true);
     });
-    el.addEventListener('pointermove', function (e) { if (progressDragging) seekToRatio(ratio(e)); });
+    el.addEventListener('pointermove', function (e) { if (progressDragging && e.pointerId===pointer) seekToRatio(ratio(e)); });
     function end(e) {
-      if (!progressDragging) return;
+      if (!progressDragging || (e.pointerId!=null && e.pointerId!==pointer)) return;
       progressDragging = false; globalThis.aikanPlayMetrics?.drag(false); el.classList.remove('dragging');
-      try { el.releasePointerCapture(e.pointerId); } catch (err) {}
+      try { el.releasePointerCapture(pointer); } catch (err) {}
       releasePlayerUi();
     }
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
+    $('pViewport')?.addEventListener('playerlayout',end);
   }
   function syncRateMenu() {
     var opts = document.querySelectorAll('.p-rateopt');
@@ -9305,7 +9417,10 @@
   function centerCurrentEpisode() {
     var list = $('pEpList');
     var cur = list.querySelector('.p-epbtn.current');
-    if (cur) list.scrollTop += cur.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - cur.offsetHeight) / 2;
+    if (cur) {
+      var view = playerSpace();
+      list.scrollTop += view.rect(cur).top - view.rect(list).top - (list.clientHeight - cur.offsetHeight) / 2;
+    }
   }
   function resizeEpisodePanel() {
     // 画质菜单可能已移到 body，旋转到手机底框前收起，避免悬浮在列表上。
@@ -9358,7 +9473,7 @@
         closeQualityMenu();
         return;
       }
-      var r = stage.getBoundingClientRect();
+      var view = playerSpace(), r = view.rect(stage);
       // 底框打开时轻点画面只收起选集。并排布局下仍可直接控制左侧播放。
       var panel = $('pEpisodePanel');
       if (panel?.classList.contains('open') && panel.offsetWidth >= stage.clientWidth) {
@@ -9367,7 +9482,7 @@
         return;
       }
       // 底部 64px 留给控制条/手势，单击只唤出控制条，不切换播放状态。
-      if (e.clientY >= r.bottom - 64) { showPlayerUi(); return; }
+      if (view.point(e).y >= r.bottom - 64) { showPlayerUi(); return; }
       var wakeOnly = stageWakeOnly || fsBox().classList.contains('ui-idle');
       stageWakeOnly = false;
       showPlayerUi();
@@ -9397,12 +9512,13 @@
       var narrow = matchMedia('(max-width:940px)'), next = $('btnNext'), track = $('pProgress');
       function positionSkip() {
         var focused = document.activeElement;
-        if (narrow.matches) { track.before(back); track.after(fwd); }
+        if (playerSpace().width <= 940) { track.before(back); track.after(fwd); }
         else next.after(back, fwd);
         if (focused === back || focused === fwd) focused.focus({ preventScroll: true });
       }
       positionSkip();
       narrow.addEventListener('change', positionSkip);
+      $('pViewport')?.addEventListener('playerlayout',positionSkip);
     }
     var mute = $('btnMute'); if (mute) mute.addEventListener('click', function () { var v = $('video'); if (!v) return; v.muted = !v.muted; syncVolumeUi(); showPlayerUi(true); });
     var vol = $('pVolume');
@@ -10703,11 +10819,10 @@
     loadMore();
   });
   if ($('btnOffline')) $('btnOffline').addEventListener('click', function () { openOffline(); });
-  var playDevices=window.createPlayDevices?.({$,owner:tasteOwner,login:userToken,api,postJson,putJson,merge:mergeServerHistory,toast});
+  var playDevices=window.createPlayDevices?.({$,owner:tasteOwner,login:userToken,adult:confirmedAdultDisplay,api,postJson,putJson,merge:mergeServerHistory,toast});
   var viewingPlayer=window.createViewingPlayer?.({$,owner:tasteOwner,login:userToken,postJson,
     sampleNow:w=>{if(watch===w)sampleWatch($('video'),'timeupdate');},
     limited:()=>!!globalThis.aikanFamily?.timeLimited?.(),stop:message=>{closePlayer();toast(message);}});
-  $('devicesRefresh')?.addEventListener('click',()=>playDevices?.show());
   var tasteUi = window.createRecommendUI?.({
     load:()=>tasteRequest('/api/taste',{}),
     save:change=>tasteRequest('/api/taste',{change}),
@@ -11354,6 +11469,10 @@
     }
     var sp = new URLSearchParams(location.search);
     backNav.start();
+    tvNow=window.createTVNow?.({$,api,owner:()=>pageReloading?'':tasteOwner(),login:userToken,
+      adult:confirmedAdultDisplay,isAdult,permitted:item=>!fromArchive(item)&&window.aikanFamily?.allowed?.(item)!==false,
+      canView:()=>!window.aikanFamily?.limited()&&window.aikanFamily?.can('personal')!==false,
+      icon:makeIcon,cover:makeCover});
     backNav.observeDialog($('subWishDialog'));
     if(window.setupTranscodeSettings && $('transcodeDialog')){
       window.setupTranscodeSettings({$,api,postJson,allowed:()=>accountGate?.current()&&

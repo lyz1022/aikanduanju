@@ -74,10 +74,11 @@ try{
   }
   await r.locator('#btnMenuAccount').click();
   await r.locator('#btnSettings').click();
-  await r.locator('#deviceItems button').first().waitFor();
+  await r.locator('#devicesToggle').click();
+  await r.locator('#deviceItems .ak-device-revoke').waitFor();
   assert.equal(await r.locator('.ak-device-row').count(),2);
   r.once('dialog',d=>d.accept());
-  await r.locator('#deviceItems button').click();
+  await r.locator('#deviceItems .ak-device-revoke').click();
   await r.waitForFunction(()=>document.querySelectorAll('.ak-device-row').length===1);
   assert.equal(users.auth(otherLogin),null);
   console.log('PASS 设置中两台设备，退出另一台后只能保留本机');

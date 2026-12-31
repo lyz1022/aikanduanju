@@ -908,14 +908,27 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
 
     ["GET", /^\/api\/me\/play-sessions$/,ctx=>{
       if(!playSessions)throw fail('NOT_FOUND','设备服务未启用');
-      return ctx.json(200,playSessions.list(requireUser(ctx)));
+      const user=requireUser(ctx),adult=ctx.q.get('adult')==='1';
+      // 浮窗只读当前账号名下的电视，不轮询历史记录或触发设备列表清理。
+      if(ctx.q.get('view')==='tv')return ctx.json(200,television?.nowPlaying?.(user,adult)??{items:[]});
+      const {items}=playSessions.list(user);
+      items.push(...(television?.playDevices?.(user,adult)??[]));
+      return ctx.json(200,{items:items.sort((a,b)=>Number(b.active)-Number(a.active)||b.at-a.at)});
     }],
-    ["POST", /^\/api\/me\/play-sessions(?:\/(status|revoke))?$/,async ctx=>{
+    ["POST", /^\/api\/me\/play-sessions(?:\/(status|revoke|rename))?$/,async ctx=>{
       if(!playSessions)throw fail('NOT_FOUND','设备服务未启用');
       const input=parseJsonBody(await readBody(ctx.req,16384)),user=requireUser(ctx);
       const op=ctx.params[0]||'open';
       if(op==='open'&&family?.limited(user.id)&&!family.episode(user.id,input))throw fail('PROTECTED','该分集不可见');
-      return ctx.json(200,playSessions[op](user,op==='revoke'?input?.id:input));
+      if(op==='rename'||op==='revoke'){
+        ctx.req.checkFamily?.();
+        const {id,name}=input??{};
+        const tv=typeof id==='string'&&id.startsWith('tv:');
+        if(tv&&!television)throw fail('NOT_FOUND','该电视设备不存在');
+        if(op==='rename')return ctx.json(200,tv?television.renameDevice(user,id,name):playSessions.rename(user,id,name));
+        return ctx.json(200,tv?television.revokeDevice(user,id):playSessions.revoke(user,id));
+      }
+      return ctx.json(200,op==='open'?playSessions.open(user,input,ctx.req.headers['user-agent']):playSessions.status(user,input));
     }],
 
     // ---- 我的数据：观看历史（跨设备同步） ----

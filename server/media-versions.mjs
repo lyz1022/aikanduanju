@@ -16,10 +16,41 @@ const expired=()=>{throw fail('BAD_INPUT','预览已过期或无效，请重新�
 const same=(a,b)=>a.source&&a.source===b.source&&a.seriesId&&a.seriesId===b.seriesId&&
   a.epId&&a.epId===b.epId&&Number.isSafeInteger(a.number)&&a.number>0&&a.number===b.number;
 const active=t=>['queued','running','merging','paused'].includes(t.status);
-const qualified=(a,b)=>a?.ok&&b?.ok&&a.duration>0&&b.duration>0&&
+const closeDuration=(a,b)=>a.duration>0&&b.duration>0&&
   Math.abs(a.duration-b.duration)<=Math.min(2,Math.max(.24,a.duration*.02));
+const qualified=(a,b)=>a?.ok&&b?.ok&&closeDuration(a,b);
 const resolution=m=>Math.min(m.width,m.height);
 const tracks=m=>m.tracks?.filter(a=>a.type==='audio')||[];
+const positive=n=>Number.isSafeInteger(n)&&n>0;
+const knownVideo=v=>v&&positive(v.width)&&positive(v.height)&&['hevc','h264','vvc'].includes(v.codec)&&
+  Number.isFinite(v.fps)&&v.fps>=1&&v.fps<=240&&positive(v.bitrate);
+const sameSize=(a,b)=>a.width===b.width&&a.height===b.height;
+const sameVideo=(a,b)=>sameSize(a,b)&&a.codec===b.codec&&a.fps===b.fps&&a.bitrate===b.bitrate;
+// 25% / 1 fps 只是列入手动比较的门槛。不同编码的码率不能直接比较画质。
+const comparable=(a,b)=>knownVideo(a)&&knownVideo(b)&&sameSize(a,b)&&
+  (a.codec!==b.codec||b.fps>=a.fps+1||b.bitrate>=a.bitrate*1.25);
+const spec=({width,height,codec,fps,bitrate})=>({width,height,codec,fps,bitrate});
+// 本地 H.264 成品的码率可能比转码前的 VVC 还高，应始终对比两份片源。
+export function matchesSource(file,video){
+  return file?.ok&&knownVideo(video)&&sameSize(file,video)&&closeDuration(file,video)&&
+    Math.abs(file.fps-video.fps)<.01&&(video.codec==='vvc'?file.codec==='h264':
+      file.codec===video.codec&&Math.abs(file.bitrate-video.bitrate)<=1);
+}
+function comparisonReason(source,variant){
+  if(source.codec!==variant.codec)return '视频编码不同，无法直接按码率判断画质。';
+  if(variant.fps>=source.fps+1)return '分辨率相同，新片源的帧率更高。';
+  return '分辨率和编码相同，新片源的视频码率提高了 '+Math.round(100*(variant.bitrate/source.bitrate-1))+'%。';
+}
+export function comparableVariants(report,source,quality){
+  if(!matchesSource(report,source))return [];
+  const variants=[];
+  for(const {video,size} of quality?.tiers||[]){
+    if(!positive(size)||!comparable(source,video)||!closeDuration(report,video)||
+      variants.some(v=>sameVideo(v,video)))continue;
+    variants.push({...spec(video),size});
+  }
+  return variants;
+}
 export function coversTracks(a,b){
   const left=[...(b.tracks||[])];
   return (a.tracks||[]).every(t=>{
@@ -29,19 +60,26 @@ export function coversTracks(a,b){
   });
 }
 // 编码宽高无法证明图像非插值放大。即使通过全部门槛，也必须由用户另行确认切主。
-export function validateUpgrade(before,after,original,candidate){
+export function validateUpgrade(before,after,original,candidate,offer){
   let reason='';
   if(!original||!candidate||!same(original,candidate))reason='来源、分集身份或顺序不符';
   else if(!before.ok||!after.ok||!after.deep)reason='未通过解码校验';
   else if(!qualified(before,after))reason='时长差异过大';
   else if(!after.audio||!tracks(after).length||!coversTracks(before,after))reason='音轨或字幕不完整';
-  else if(after.width<=before.width||after.height<=before.height||
+  else if(offer?.variant){
+    const {variant}=offer;
+    if(offer.automatic!==false||!positive(variant.size)||!comparable(original.sourceVideo,variant)||
+      !matchesSource(before,original.sourceVideo)||!matchesSource(after,candidate.sourceVideo)||
+      !sameVideo(candidate.sourceVideo,variant)||variant.codec!=='vvc'&&after.bytes!==variant.size)
+      reason='同分辨率版本与确认时的规格不符，保留原片';
+  }else if(after.width<=before.width||after.height<=before.height||
       Math.abs(after.width*before.height-before.width*after.height)>Math.max(before.width,before.height)*2)
     reason='分辨率没有提升或画幅异常';
   return {ok:!reason,reason,autoSelect:false};
 }
 export function offerTier(report,quality){
-  const tier=quality?.tiers?.filter(t=>Number.isSafeInteger(t.height)&&t.height>resolution(report))
+  const tier=quality?.tiers?.filter(t=>Number.isSafeInteger(t.height)&&t.height>resolution(report)&&
+      (!t.video||t.video.width>report.width&&t.video.height>report.height))
     .sort((a,b)=>b.height-a.height)[0];
   if(!tier)return null;
   return {height:tier.height,bytes:Number.isSafeInteger(tier.size)&&tier.size>0?tier.size:0};
@@ -77,6 +115,7 @@ function inventory(tasks,actor){
       const title=t.library?.seriesName||t.title;
       rows.push({owner:t.id,source:t.source,seriesId:t.seriesId,season:t.library?.season||1,
         title,number:e.number,epId:e.epId,file:path.join(t.dir,name),primary:!e.superseded,
+        sourceVideo:e.sourceVideo,
         info:{duration:e.meta?.duration||e.duration,width:e.meta?.width||e.width,height:e.meta?.height||e.height,
           bytes:e.bytes,quality:e.quality},
         replaces:e.replaces,record:{bytes:e.bytes,modified:e.modified},quality:resolution(e.meta||e),
@@ -99,9 +138,10 @@ async function physical(root,r){
 export async function versionIdentity(root,file,record){
   return (await physical(root,{file,record})).identity;
 }
-const pair=(kind,rows,extra)=>({kind,rows,key:hash(kind,rows.map(r=>r.key).sort(),extra?.target),...extra});
+const pair=(kind,rows,extra)=>({kind,rows,key:hash(kind,rows.map(r=>r.key).sort(),extra?.offer?.variant||extra?.target),...extra});
 function visibleRow(r,media){
   return {key:r.key,source:r.source,title:r.title,season:r.season,seriesId:r.seriesId,
+    ...(r.sourceVideo?.codec==='vvc'&&matchesSource(media,r.sourceVideo)&&{sourceVideo:spec(r.sourceVideo)}),
     number:r.number,epId:r.epId,name:path.basename(r.file),bytes:r.record.bytes,primary:r.primary,media};
 }
 const reason={
@@ -143,6 +183,8 @@ export function createMediaVersions({downloads,provider,catalog,mayRevise,dataDi
   }
   function allowed(task,ep){
     const offer=ep.versionOffer;
+    if(offer?.variant&&(task.replacement!=='upgrade'||offer.automatic!==false||
+      !knownVideo(offer.variant)||!positive(offer.variant.size)))return false;
     if(task.replacement==='revision'&&(!offer?.manual||offer.automatic!==false||
        !Number.isSafeInteger(offer.initiatedBy)||offer.initiatedBy<0||
        mayRevise&&!mayRevise(offer.initiatedBy,task.source,task.seriesId)))return false;
@@ -150,21 +192,40 @@ export function createMediaVersions({downloads,provider,catalog,mayRevise,dataDi
   }
   const manual=createManualEditions({downloads,dataDir,catalog,provider,active,checking,backup,inventory,
     physical,permitted,protectedSeason,permits});
-  function suggestions(rows,tasks){
+  function suggestions(rows,tasks,manualVariants=true){
     const attempted=new Set();
     for(const t of tasks)for(const e of t.episodes)if(e.versionOffer)attempted.add(e.versionOffer.id);
-    const offers=[],known=new Map();
-    for(const r of rows)if(!r.primary&&r.quality>0){const k=key(r.source,r.seriesId,r.epId);known.set(k,Math.max(known.get(k)||0,r.quality));}
+    const offers=[],known=new Map(),retained=new Map();
+    for(const r of rows)if(!r.primary){
+      const k=key(r.source,r.seriesId,r.epId);
+      if(r.quality>0)known.set(k,Math.max(known.get(k)||0,r.quality));
+      if(knownVideo(r.sourceVideo))push(retained,k,r.sourceVideo);
+    }
     for(const r of rows){
       if(!r.primary||!r.trusted||!permitted(r.source,r.seriesId,r.epId,false))continue;
       const report=read(key('inspect',r.source,r.seriesId,r.epId)),tier=report?.tier;
-      if(!report?.ok||!tier||!report.better||tier.height<=resolution(report))continue;
+      if(!report?.ok)continue;
+      if(manualVariants&&report.variants?.length&&matchesSource(report,r.sourceVideo)){
+        const existing=retained.get(key(r.source,r.seriesId,r.epId))||[];
+        for(const variant of report.variants){
+          if(!comparable(r.sourceVideo,variant)||!positive(variant.size)||existing.some(v=>sameVideo(v,variant)))continue;
+          const id=hash(r.key,variant);
+          if(attempted.has(id))continue;
+          const offer={id,height:resolution(variant),bytes:variant.size,number:r.number,owner:r.owner,epId:r.epId,
+            stamp:report.stamp,variant};
+          offers.push(pair('offer',[r],{offer}));
+        }
+      }
+      if(!tier||!report.better||tier.height<=resolution(report))continue;
       const id=hash(r.key,tier.height);
       if(attempted.has(id)||known.get(key(r.source,r.seriesId,r.epId))>=tier.height)continue;
       const offer={id,height:tier.height,bytes:tier.bytes,number:r.number,owner:r.owner,epId:r.epId,stamp:report.stamp};
       offers.push(pair('offer',[r],{offer,target:tier.height}));
     }
     return offers;
+  }
+  function comparisonIds(tasks){
+    return new Set(suggestions(inventory(tasks,{adult:true}),tasks).filter(g=>g.offer.variant).map(g=>g.offer.epId));
   }
   function groups(rows,scope){
     const result=[],byIdentity=new Map(),byName=new Map();
@@ -230,7 +291,8 @@ export function createMediaVersions({downloads,provider,catalog,mayRevise,dataDi
     const eligible=compatible&&g.kind==='episode';
     return {files,complete,eligible,signature,linked:eligible&&decision==='link',ignored:decision==='ignore',
       detail:!complete?'文件缺失、已变化或无法解码，请重新核对。':
-        g.kind==='episode'&&!eligible?'时长差异过大，可能存在不同剪辑，不能关联。':reason[g.kind]};
+          g.kind==='episode'&&!eligible?'时长差异过大，可能存在不同剪辑，不能关联。':
+          g.offer?.variant?comparisonReason(g.rows[0].sourceVideo,g.offer.variant):reason[g.kind]};
   }
   async function list(b,actor){
     const {source:s,seriesId:id}=b,uid=actor.uid,adult=actor.adult;
@@ -262,7 +324,7 @@ export function createMediaVersions({downloads,provider,catalog,mayRevise,dataDi
     for(const g of visible){
       const {signature,...data}=await inspect(g);
       const ref=keep(refs,{uid,adult,g,signature,linked:data.linked,ignored:data.ignored});
-      out.push({ref,kind:g.kind,releasable:g.releasable||0,target:g.target,...data});
+      out.push({ref,kind:g.kind,releasable:g.releasable||0,target:g.target,variant:g.offer?.variant,...data});
     }
     if(!actor.valid())deny();
     get(pages,cursor,actor);
@@ -309,7 +371,7 @@ export function createMediaVersions({downloads,provider,catalog,mayRevise,dataDi
     validate(b.action,g,info,b.target);
     if(!actor.valid()||!editable(actor,g)||b.action==='fetch'&&!actor.valid.download?.())deny();
     const token=keep(tickets,{...item,action:b.action,target:b.target},40);
-    return {token,action:b.action,files:info.files,detail:info.detail,target:b.target,height:g.target};
+    return {token,action:b.action,files:info.files,detail:info.detail,target:b.target,height:g.target,variant:g.offer?.variant};
   }
   async function submit(offers,automatic,valid,previewSignature){
     if(!offers.length)return;
@@ -321,7 +383,7 @@ export function createMediaVersions({downloads,provider,catalog,mayRevise,dataDi
         if(!valid())deny();
         const tasks=downloads.shelfTasks().filter(t=>t.source===source&&t.seriesId===seriesId);
         if(tasks.some(active)||checking(source,seriesId))bad('本季已有任务');
-        const open=new Set(suggestions(inventory(tasks,{adult:true}),tasks).map(g=>g.offer.id));
+        const open=new Set(suggestions(inventory(tasks,{adult:true}),tasks,!automatic).map(g=>g.offer.id));
         for(const [i,g] of offers.entries()){
           const r=g.rows[0];
           if(!open.has(g.offer.id)||!permitted(source,seriesId,r.epId,automatic))stale();
@@ -404,8 +466,8 @@ export function createMediaVersions({downloads,provider,catalog,mayRevise,dataDi
   async function automatic(item){
     if(!auto(item.source,item.seriesId)||item.orderWatch||item.orderPending||item.active||item.keep)return;
     const tasks=downloads.shelfTasks().filter(t=>t.source===item.source&&t.seriesId===item.seriesId);
-    const offers=suggestions(inventory(tasks,{adult:true}),tasks).filter(g=>state(g)?.decision!=='ignore');
+    const offers=suggestions(inventory(tasks,{adult:true}),tasks,false).filter(g=>state(g)?.decision!=='ignore');
     if(offers.length)await submit(offers,true,()=>auto(item.source,item.seriesId));
   }
-  return {action,enabled,automatic,allowed,busy:manual.busy,stop:manual.stop};
+  return {action,enabled,automatic,allowed,comparisonIds,busy:manual.busy,stop:manual.stop};
 }

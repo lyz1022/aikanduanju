@@ -10,7 +10,7 @@
 const CACHE_REV = 'v4-accounts';
 const STATIC_CACHE = 'hg-static-' + CACHE_REV;
 const PRECACHE = [
-  '/sign-in.js', '/sign-in.css',
+  '/sign-in.js', '/sign-in.css', '/tv-now.js', '/tv-now.css',
   '/posters/immortal.webp', '/posters/palace.webp', '/posters/mystery.webp',
   '/posters/action.webp', '/posters/home.webp', '/posters/city.webp',
   '/', '/index.html', '/style.css', '/a11y.css', '/a11y.js', '/discovery.css', '/detail.css', '/app.js', '/picture.js', '/offline.css', '/title-search.js', '/storage-budget.js', '/play-sessions.js', '/profile-avatar.js', '/viewing.js', '/viewing.css', '/viewing-player.js', '/backup-panel.js', '/backup-panel.css', '/play-metrics.js', '/play-metrics.css', '/account-manager.js', '/account-manager.css', '/family.js', '/family.css', '/televisions.js', '/televisions.css', '/playlists.js', '/playlists.css', '/inbox.js', '/inbox.css', '/season-calendar.js', '/follow-calendar.js', '/follow-calendar.css', '/recycle.js', '/recycle.css', '/field-editor.js', '/field-editor.css', '/media-versions.js', '/media-versions.css', '/episode-nfo.js', '/episode-nfo.css', '/tv-layout.js', '/tv-layout.css', '/offline.js',

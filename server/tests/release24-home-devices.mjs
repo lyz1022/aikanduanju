@@ -103,7 +103,7 @@ try{
   await wait(350);
   const list=devices();
   assert.equal(list.length,1);
-  assert.deepEqual(Object.keys(list[0]).sort(),['active','at','current','device','id']);
+  assert.deepEqual(Object.keys(list[0]).sort(),['active','at','current','device','id','name']);
   assert.doesNotMatch(JSON.stringify(list),/演练|test-3|quality|http|Bearer|token/i);
   assert.ok(!JSON.stringify(list).includes(user.token));
   assert.deepEqual(playSessions.list(other).items,[]);

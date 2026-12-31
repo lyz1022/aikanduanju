@@ -6,6 +6,7 @@ import {displayRatings} from './display-ratings.mjs';
 import {episodeNumber} from './episode-gaps.mjs';
 import {createTVAccounts,tvToken,fingerprint} from './tv-accounts.mjs';
 import {tvProgress} from './tv-progress.mjs';
+import {createTVNow} from './tv-now.mjs';
 import {directoryProof,seriesTable,presentation,enrichSeries} from './tv-series.mjs';
 import {createTVUpdates} from './tv-updates.mjs';
 
@@ -117,7 +118,9 @@ function categoryFilters(raw,fields){
 
 export function createTelevision(deps){
   const {db,catalog,downloads,sources,family,offline,knownMature,users,now=Date.now}=deps;
-  const accounts=createTVAccounts(deps),progress=tvProgress(deps);
+  const accounts=createTVAccounts(deps);
+  const presence=createTVNow({db,users,accounts,now,project:nowRecord});
+  const progress=tvProgress({...deps,presence});
   // 独立成员随电视账号级联删除。同步成员只操作创建者的网页收藏，不导入或复制两边的记录。
   db.exec(`CREATE TABLE IF NOT EXISTS tv_favorites(
     account INTEGER NOT NULL REFERENCES tv_accounts(id) ON DELETE CASCADE,
@@ -337,7 +340,9 @@ export function createTelevision(deps){
       const record={id:eid,number,name:nameOf(ep)||('第 '+number+' 集'),available:!!number&&ep.available!==false&&ep.playable!==false};
       if(number&&taken.has(number))gone();
       if(number)taken.add(number);
-      pairs.set(eid,{...record,original,index,flag:line.flag||''});episodes.push(record);
+      // 旧版选集可能使用列表顺序显示，实时状态不把它当作平台确认的集号。
+      const confirmed=item.provisional||item.numberConflict||ep.provisional ? 0 : confirmedNumber(ep);
+      pairs.set(eid,{...record,original,index,confirmed,flag:line.flag||''});episodes.push(record);
     }
     const seasons=(item.seasons||[]).filter(v=>validId(v.id)&&!v.hidden&&(!v.source||v.source===s)&&visible(actor,s,v.id,v,adult)).map(v=>({
       id:v.id,season:num(v.season),title:text(v.title),playable:!!(v.playable||v.episodes>0)}));
@@ -345,7 +350,7 @@ export function createTelevision(deps){
       orderChanged:!!item.orderChanged};
     const table=seriesTable(item,(source,id,row)=>visible(actor,source,id,row,adult),text);
     presentation(data,directoryProof(item,table,publicId,text),table);
-    const value={data,pairs,expires:now()+2*minute};
+    const value={data,pairs,poster:webCover(item.cover||item.poster,s,id),expires:now()+2*minute};
     remember(details,k,value,80);
     return value;
   }
@@ -456,20 +461,61 @@ export function createTelevision(deps){
       options:(stream.quality?.options||[]).filter(o=>o.url).map(o=>({url:ticket(actor,s,id,o.url,undefined,adult),
         key:text(String(o.key),60),label:text(o.label,50),hls:!!o.hls}))};
   }
+  function confirmedNumber(ep){
+    const number=num(ep.number),named=episodeNumber(ep);
+    return number&&named&&number!==named ? 0 : number||named||0;
+  }
+  // 浏览器沿用网页海报授权，不转发 TV 票据、原片地址和附带凭据的临时链接。
+  function webCover(raw,source,id){
+    const cover=favoriteCover(raw,source,id);
+    if(!cover||cover.startsWith('/api/cover?'))return cover;
+    const u=new URL(cover);
+    if(!/\.(?:jpe?g|png|webp|avif|image)$/i.test(u.pathname)||
+      [...u.searchParams].some(([k,v])=>/key|sign|token|auth|credential|cookie|secret|session/i.test(k)||
+        /https?:|\/api\/|tv_[a-zA-Z0-9_-]{43}/i.test(v)))return '';
+    return '/api/media?poster=1&u='+encodeURIComponent(cover);
+  }
+  function nowRecord(a,r,adult,view={}){
+    const {source,id}=r;
+    if(!visible(a,source,id,r,adult))return;
+    const scope=view.scope??=localScope(a);
+    const tasks=view.tasks??=downloads?.shelfTasks?.()||[];
+    const ratings=view.ratings??=displayRatings(tasks,knownMature,sources);
+    const matureNow=mature(source,id,r)||ratings.has(source+'|'+id);
+    const title=displayText(r.title,180);
+    if(!title||matureNow&&!adult)return;
+    const matches=t=>t.source===source&&t.seriesId===id&&!t.hidden&&!t.removed&&taskAllowed(a,t,adult,scope);
+    let cover=r.cover||'';
+    if(r.local){
+      const t=tasks.find(t=>t.id===r.taskId&&matches(t));
+      if(!t)return;
+      if(r.merged?t.merged?.status!=='done'||!t.merged.file||!t.merged.bytes:
+        !t.episodes?.some(ep=>ready(ep)&&ep.epId&&publicId(String(ep.epId))===r.episodeId))return;
+      cover=localPoster(t);
+    }else if(scope(source,id)){
+      const local=tasks.find(t=>matches(t)&&(!r.season||!t.library?.season||t.library.season===r.season)&&t.episodes?.some(ready));
+      if(local)cover=localPoster(local)||cover;
+    }
+    return {source,adult:matureNow,title,season:num(r.season),cover,
+      episode:r.merged?'合并播放':num(r.number)?'第 '+r.number+' 集':''};
+  }
   function context(a,s,id,episodeId){
     verify(a,s,id,null,a.adult);
     if(!validId(episodeId))bad();
     const scope=localScope(a);
-    for(const t of scope(s,id)?downloads.shelfTasks():[]){
+    for(const t of scope(s,id)?downloads?.shelfTasks?.()||[]:[]){
       if(t.source!==s||t.seriesId!==id||!taskAllowed(a,t,a.adult,scope))continue;
       const ep=t.episodes.find(e=>ready(e)&&e.epId&&publicId(String(e.epId))===episodeId);
-      if(ep)return {original:ep.epId,title:t.title,name:text(ep.name)||'第 '+ep.number+' 集',index:ep.index,local:true,adult:mature(s,id,t)};
-      if(episodeId==='merged'&&t.merged?.status==='done')return {title:t.title,index:0,name:'合并播放',local:true};
+      const meta={taskId:t.id,season:num(t.library?.season)||num(t.season)};
+      if(ep)return {...meta,number:confirmedNumber(ep),original:ep.epId,title:t.title,name:text(ep.name)||'第 '+ep.number+' 集',
+        index:ep.index,local:true,adult:mature(s,id,t)};
+      if(episodeId==='merged'&&t.merged?.status==='done')return {...meta,title:t.title,index:0,name:'合并播放',local:true,merged:true};
     }
     const d=details.get(shortKey(a,s,id,a.adult))||details.get(shortKey(a,s,id,false));
     const episode=d?.pairs.get(episodeId);
     if(!episode?.available)gone();
-    return {original:episode.original,title:d.data.title,index:episode.index,name:episode.name,adult:d.data.adult};
+    return {original:episode.original,title:d.data.title,index:episode.index,name:episode.name,adult:d.data.adult,
+      season:num(d.data.season),number:episode.confirmed,cover:d.poster};
   }
   // 不返回档案、管理状态、服务器路径或含片源 URL 的原始分集 ID。
   function localRecord(t,shelf){
@@ -498,6 +544,8 @@ export function createTelevision(deps){
   }
   const minute=60000;
   return {localAccess,localScope,localRecord,historyRecord,favorites,setFavorite,
+    pulse:presence.pulse,forget:presence.forget,conceal:presence.conceal,nowPlaying:presence.nowPlaying,
+    playDevices:presence.playDevices,renameDevice:presence.renameDevice,revokeDevice:presence.revokeDevice,
     updates:(a,q)=>updates.page(a,q,favoriteState(a,null,true)),observeDirectory:updates.begin,
     sample:data=>deps.playMetrics?.sample(data),accounts,auth,summary,asset,ticket,browse,play,directory,progress,context,task,taskAllowed,allowed,visible};
 }

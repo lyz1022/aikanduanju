@@ -1,5 +1,5 @@
 // 画面偏好保存在当前浏览器。控制栏、字幕提示和切集轨道始终使用原播放区域。
-window.createPictureView = function (stage, context, syncMenu) {
+window.createPictureView = function (stage, context, syncMenu, playerSpace) {
   'use strict';
   const modes = ['contain','cover','fill','16-9','9-16','4-3','native'];
   const aspect = {'16-9':16/9, '9-16':9/16, '4-3':4/3};
@@ -49,7 +49,8 @@ window.createPictureView = function (stage, context, syncMenu) {
   function enter(v) {
     const {detail:d,source,user} = context();
     if (!d || !v.videoWidth || !v.videoHeight) return;
-    const dir = innerWidth > innerHeight ? 'landscape' : 'portrait';
+    const view = playerSpace();
+    const dir = view.width > view.height ? 'landscape' : 'portrait';
     const ratio = v.videoWidth / v.videoHeight;
     load('hg_picture_v1' + (user ? ':u'+user.id : ''));
     if (current && current.detail === d && current.dir === dir && current.key === storageKey &&
@@ -151,7 +152,7 @@ window.createPictureView = function (stage, context, syncMenu) {
   }
   function pair(points) {
     const [a,b] = points;
-    const r = stage.getBoundingClientRect();
+    const r = playerSpace().rect(stage);
     return {x:(a.x+b.x)/2-r.left-r.width/2, y:(a.y+b.y)/2-r.top-r.height/2,
       span:Math.hypot(a.x-b.x,a.y-b.y)};
   }

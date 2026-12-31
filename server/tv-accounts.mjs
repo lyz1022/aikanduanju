@@ -68,9 +68,8 @@ export function createTVAccounts({db,users,sources,family,now=Date.now}){
       canOwn(r.owner)&&delegated(r.owner,source)&&JSON.parse(r.grants).includes(source)&&
       (!a.token||loginInfo.get(fingerprint(a.token),now())?.id===r.id);
   }
-  const manageable=user=>{
-    if(!user||users.auth(user.token)?.id!==user.id||!canOwn(user.id))deny();
-  };
+  const canManage=user=>!!user?.id && users?.auth?.(user.token)?.id===user.id && canOwn(user.id);
+  const manageable=user=>{if(!canManage(user))deny();};
   const platformList=()=>sources.list().sources.filter(s=>s?.id&&s.id!=='__all'&&s.id!=='archive'&&s.id!=='external')
     .map(s=>({id:s.id,name:s.name||s.id,...(isMature({...s,source:s.id},sources)&&{adult:true})}));
   function owner(user,adult=false){
@@ -172,5 +171,5 @@ export function createTVAccounts({db,users,sources,family,now=Date.now}){
     family?.audit(user.id,'tv-'+b.action);
     return owner(user,adult);
   }
-  return {choices,login,logout,owner,change,authenticate,platformList,observers,stillAuthorized};
+  return {choices,login,logout,owner,change,authenticate,platformList,observers,stillAuthorized,canManage};
 }

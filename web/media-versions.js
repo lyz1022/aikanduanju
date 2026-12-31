@@ -62,6 +62,16 @@ window.openAikanVersions=function({deps,panel,current,message,bytes,button,el,no
       input&&el('label','ak-ver-password','核验站点所有者',input),
       row(back(),button(enable?'授权本季自动获取':'确认停止自动获取',apply,'btn'))));
   }
+  function videoSpec(video){
+    const labels={vvc:'H.266',hevc:'H.265',h264:'H.264'};
+    return [labels[video.codec]||video.codec?.toUpperCase(),video.fps>0&&Number(video.fps.toFixed(3))+' 帧/秒',
+      video.bitrate>0&&Number((video.bitrate/1000).toFixed(2))+' kbps'].filter(Boolean).join(' · ');
+  }
+  function comparison(variant){
+    return el('div','ak-ver-file',el('strong','','待比较片源'),
+      note(variant.width+' × '+variant.height+' · '+videoSpec(variant)+' · '+bytes(variant.size)),
+      variant.codec==='vvc'&&note('下载后会转为 H.264，文件大小和码率会变化。'));
+  }
   function file(f,action,target){
     const m=f.media;
     const source=f.source==='external'?'未登记文件':deps.sourceLabel?.(f.source)||f.source;
@@ -72,7 +82,8 @@ window.openAikanVersions=function({deps,panel,current,message,bytes,button,el,no
     const spec=m.ok?[m.width+' × '+m.height,m.duration.toFixed(1)+' 秒',bytes(f.bytes)].join(' · '):'文件待核对';
     const label=target?'即将选用':f.primary?'当前主版本':'';
     return el('div','ak-ver-file',el('div','ak-ver-ident',el('strong','',name),
-      label&&el('span','ak-ver-badge',label)),note(spec),m.ok&&note(audio||'未检测到音轨'),
+      label&&el('span','ak-ver-badge',label)),note(spec),m.ok&&m.codec&&note(videoSpec(m)),
+      f.sourceVideo&&note('转码前片源 · '+videoSpec(f.sourceVideo)),m.ok&&note(audio||'未检测到音轨'),
       el('div','ak-ver-name',f.name),action&&row(action));
   }
   function prepare(g,action,target){
@@ -84,12 +95,12 @@ window.openAikanVersions=function({deps,panel,current,message,bytes,button,el,no
         });
       }
       page(actions[action],box(el('h3','',g.files[0].title),note(advice[action]),
-        r.height&&note('候选档位 '+r.height+'p'),
+        r.variant?comparison(r.variant):r.height&&note('候选档位 '+r.height+'p'),
         ...r.files.map(f=>file(f,null,f.key===target)),row(back(),button('确认'+actions[action],submit,'btn'))));
     });
   }
   function group(g){
-    const label=g.ignored?'已忽略':g.linked?'已关联':kinds[g.kind];
+    const label=g.ignored?'已忽略':g.linked?'已关联':g.variant?'同分辨率对比':kinds[g.kind];
     const choices=row();
     if(g.complete){
       if(g.ignored)choices.append(button('撤销忽略',()=>prepare(g,'undo')));
@@ -101,7 +112,7 @@ window.openAikanVersions=function({deps,panel,current,message,bytes,button,el,no
     }
     const files=g.files.map(f=>file(f,g.linked&&!f.primary&&button('设为主版本',()=>prepare(g,'primary',f.key),'btn')));
     return el('section','ak-ver-group',el('div','ak-ver-ident',el('h3','',g.files[0].title),
-      el('span','ak-ver-badge',label)),note(g.detail),g.target&&note('可获取 '+g.target+'p'),
+      el('span','ak-ver-badge',label)),note(g.detail),g.variant?comparison(g.variant):g.target&&note('可获取 '+g.target+'p'),
       ...files,['link','copy'].includes(g.kind)&&note('可释放 '+bytes(g.releasable)),choices);
   }
   function draw(data,notice=''){
@@ -111,7 +122,7 @@ window.openAikanVersions=function({deps,panel,current,message,bytes,button,el,no
     if(!season)c.append(note('共 '+data.total+' 组 · 独立重复文件最多可释放 '+bytes(data.releasable)+
       (data.skipped?' · 跳过 '+data.skipped+' 项':'')));
     if(data.capable)c.append(el('div','ak-ver-ident',el('div','',el('strong','','画质候选'),
-      note(data.enabled?'已授权自动获取，切换前需确认':data.legacy?'沿用原有自动升级设置':'默认只建议，不自动下载')),
+      note(data.enabled||data.legacy?'仅自动获取更高分辨率的候选，同分辨率版本需手动确认':'默认只建议，不自动下载')),
       (!family||window.aikanFamily?.can('admin'))&&button(data.enabled?'停止自动获取':'自动获取',policy)));
     if(!data.groups.length)c.append(note(season?'暂无其他版本。可在文件管理中检查本季画质。':'未检测到重复文件或同名候选。'));
     c.append(...data.groups.map(group));

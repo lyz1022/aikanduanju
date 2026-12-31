@@ -80,7 +80,7 @@ export function createTranscodeSettings({ db, probe = probeWorker }) {
     });
   }
   async function start() {
-    if (policy.mode === 'inherit') return;
+    if (policy.mode === 'inherit' && !transcodeDeployment().adaptive) return;
     activate(policy, needsProbe(policy) ? await inspect() : null);
   }
   async function change(body, authorize) {

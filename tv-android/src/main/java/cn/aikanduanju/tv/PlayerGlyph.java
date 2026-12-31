@@ -34,6 +34,9 @@ final class PlayerGlyph extends Drawable {
             }else if(code==10){
                 c.drawCircle(12,12,9,p);
                 c.drawLine(12,6,12,12,p);c.drawLine(12,12,17,15,p);
+            }else if(code==11){
+                c.drawCircle(12,12,9,p);
+                c.drawLine(12,7,12,9,p);c.drawLine(12,11,12,17,p);
             }else{
                 for(int i=0;i<2;i++){
                     c.drawLine(3,13,3,6,p);c.drawLine(3,6,19,6,p);

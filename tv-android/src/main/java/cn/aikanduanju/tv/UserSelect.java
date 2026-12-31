@@ -68,14 +68,17 @@ final class UserSelect {
         iv.setImageResource(PICTURES[account.avatar]);
         return box;
     }
-    private FrameLayout scene(Runnable back){
-        FrameLayout root=a.screen(back);
+    static void backdrop(Ui ui,FrameLayout root){
         GradientDrawable backdrop=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{0xff263657,0xff162239,0xff0c111e});
         backdrop.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         backdrop.setGradientCenter(.5f,.28f);
         backdrop.setGradientRadius(ui.u(498));
         root.setBackground(backdrop);
+    }
+    private FrameLayout scene(Runnable back){
+        FrameLayout root=a.screen(back);
+        backdrop(ui,root);
         ImageView logo=ui.put(root,new ImageView(a),54,34,26,26);
         logo.setImageResource(R.drawable.brand);
         ui.label(root,"爱看短剧",88,32,160,32,19,INK,true);
@@ -149,11 +152,13 @@ final class UserSelect {
         }
         paint();
         message=centered(root,reason,223,29,15,ACCENT);
+        int request=a.request();
         for(int n=0;n<12;n++){
             int digit=(n+1)%11;
             String name=n==9?"退格":n==11?"清空":String.valueOf(digit);
             int k=n;
             TextView cell=ui.button(root,name,332+n%3*102,258+n/3*51,92,43,false,()->{
+                if(!typing||!a.current(request))return;
                 if(k==9)erase();
                 else if(k==11){ input.setLength(0);paint(); }
                 else push(digit);

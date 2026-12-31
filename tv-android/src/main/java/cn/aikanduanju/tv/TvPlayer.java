@@ -23,7 +23,7 @@ import static cn.aikanduanju.tv.Ui.*;
 final class TvPlayer {
     interface Exit { void returnTo(Library.Season season, Library.Detail detail,int index); }
     private static final int FULL=0, CONTROLS=1, QUALITY=2, ASPECT=3, EPISODES=4, ERROR=5, SETTINGS=6, SPEED=7, SEASONS=8, RANGE=9, END=10, SIMILAR=11;
-    private static final int TIMER=12, REST=13;
+    private static final int TIMER=12, REST=13, MEDIA=14;
     private static final int PAGE=30, LEFT=PlayerMenus.LEFT, RAIL=960-LEFT, RAIL_X=PlayerMenus.RAIL_X;
     private static final String[] ASPECTS={"自适应","铺满屏幕","拉伸平铺","原始尺寸","16:9","9:16","4:3"};
     private static final float[] SPEEDS={.75f,1f,1.25f,1.5f,2f,3f};
@@ -45,7 +45,9 @@ final class TvPlayer {
     private final SleepTimer sleep=new SleepTimer();
     private final List<Library.VisitHistory> additionalVisits=new ArrayList<>();
     private TextView timerValue;
-    private int timerSlot;
+    private int timerSlot,mediaSlot;
+    private PlayerMedia media;
+    private String videoDecoder;
     private boolean loadingSeason;
     private View currentProgress;
     private TextView settingsHint;
@@ -343,6 +345,11 @@ final class TvPlayer {
                 boolean consumed=transferring!=null&&transferring.consumed();
                 clearTransfer();
                 firstFrame=true;
+                // The active original track supersedes stale catalogue dimensions.
+                // A scaled copy must never replace the known size of the original.
+                Format track=engine.getVideoFormat();
+                if(!online()&&quality==0&&track!=null&&track.width>0&&track.height>0)
+                    side=Math.min(track.width,track.height);
                 turn.reveal(now()-startedAt,pane==FULL&&!a.stopped,consumed);
                 confirmedSeason=season; confirmedData=data; confirmedIndex=index;
                 applySupplement();
@@ -446,7 +453,11 @@ final class TvPlayer {
         });
         engine.addAnalyticsListener(new AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(EventTime t,String codec,long at,long elapsed) {
+                if(exo==engine)videoDecoder=codec;
                 trace("decoder name="+codec);
+            }
+            @Override public void onVideoDecoderReleased(EventTime t,String codec) {
+                if(exo==engine&&codec.equals(videoDecoder))videoDecoder=null;
             }
             @Override public void onAudioDecoderInitialized(EventTime t,String codec,long at,long elapsed) {
                 trace("audio name="+codec);
@@ -675,7 +686,7 @@ final class TvPlayer {
                         if(!closed && current()==ep && side==0 && resolution>0) {
                             side=resolution;
                             if(pane==QUALITY)quality();
-                            else if(pane==SETTINGS)settings(focus==timerSlot?TIMER:focus==aspectSlot?ASPECT:focus==autoSlot?SETTINGS:SPEED);
+                            else if(pane==SETTINGS)settings(focus==mediaSlot?MEDIA:focus==timerSlot?TIMER:focus==aspectSlot?ASPECT:focus==autoSlot?SETTINGS:SPEED);
                         }
                     });
                 }catch(Exception unavailable) { /* Keep original-only when the dimensions cannot be verified. */ }
@@ -702,7 +713,7 @@ final class TvPlayer {
         else if(now()-startedAt<2000)hideNote();
         String path=path()+(quality>0?"/hls/"+quality+"/index.m3u8":"");
         MediaItem.Builder item=new MediaItem.Builder().setUri(origin.address()+path);
-        if(quality>0 || online() && ticket.options.get(variant).hls)item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        if(playlist())item.setMimeType(MimeTypes.APPLICATION_M3U8);
         exo.setMediaItem(item.build(),Math.max(0,offset));
         if(stageTurn){
             stageTurn=false;
@@ -720,7 +731,8 @@ final class TvPlayer {
 
     private int direction(){return videoAspect>0&&videoAspect<1?1:0;}
     private float zoom(){Float z=prefs.zoom.get(show.key);return z==null?1f:z;}
-    private boolean drawer(){return pane==SETTINGS||pane==SPEED||pane==QUALITY||pane==ASPECT||pane==EPISODES||pane==SEASONS||pane==RANGE||pane==SIMILAR||pane==TIMER;}
+    private boolean playlist(){return quality>0 || online() && ticket.options.get(variant).hls;}
+    private boolean drawer(){return pane==SETTINGS||pane==SPEED||pane==QUALITY||pane==ASPECT||pane==EPISODES||pane==SEASONS||pane==RANGE||pane==SIMILAR||pane==TIMER||pane==MEDIA;}
     private boolean hasEpisodes(){return show.seasons.size()>1||data.episodes.size()>1||data.partial;}
     private int previous(){return index>0&&data.next(index-1)==index?index-1:-1;}
     private String barrier(boolean finished){
@@ -774,6 +786,7 @@ final class TvPlayer {
         loadingSeason=false;
         if(drawer())invalidateNext();
         timerValue=null;
+        media=null;
         requestSeason++;
         a.main.removeCallbacks(hide);
         panel.removeAllViews();
@@ -928,13 +941,13 @@ final class TvPlayer {
     private int preference(String name,String value,int icon,Runnable action){
         int slot=choices.size(),y=66+slot*51;
         boolean toggle=icon==9,timer=icon==10;
-        if(toggle||timer)y+=14;
+        if(toggle||timer||icon==11)y+=14;
         if(toggle||timer&&autoSlot<0){
             ui.put(panel,new View(a),RAIL_X+6,y-12,220,1).setBackgroundColor(0x25ffffff);
         }
         TextView entry=cell(name,RAIL_X,y,233,44,16,false,action);
         entry.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        entry.setContentDescription(name+" "+value);
+        entry.setContentDescription(value.isEmpty()?name:name+" "+value);
         glyph(entry,icon,18);
         if(toggle){
             ui.put(panel,new View(a),RAIL_X+176,y+11,42,22).setBackground(ui.box(autoplay?0xffee584b:0xff656872,0,11));
@@ -961,8 +974,16 @@ final class TvPlayer {
                 ()->{prefs.autoplay=autoplay=!autoplay;invalidateNext();settings(SETTINGS);});
         }
         timerSlot=preference("定时停播",sleep.summary(now()),10,this::timerMenu);
+        mediaSlot=preference("媒体信息","",11,this::mediaInfo);
         settingsHint=hint("");
-        choose(target==TIMER?timerSlot:target==QUALITY&&qualitySlot>=0?qualitySlot:target==ASPECT?aspectSlot:target==SETTINGS?autoSlot:speedSlot);
+        choose(target==MEDIA?mediaSlot:target==TIMER?timerSlot:target==QUALITY&&qualitySlot>=0?qualitySlot:target==ASPECT?aspectSlot:target==SETTINGS?autoSlot:speedSlot);
+    }
+    private void mediaInfo(){
+        reset(MEDIA);header("媒体信息");
+        media=new PlayerMedia(a,ui,panel);
+        media.update(exo,videoDecoder,playlist());
+        option("返回设置",RAIL_X,451,233,false,this::back);
+        choose(0);
     }
     private void updateTimerLabel(){
         String summary=sleep.summary(now());
@@ -1507,6 +1528,7 @@ final class TvPlayer {
     }
     private void updateTime() {
         if(time==null || exo==null)return;
+        if(media!=null)media.update(exo,videoDecoder,playlist());
         long total=exo.getDuration(), pos=exo.getCurrentPosition();
         updateEpisodeProgress();
         updateNowPlaying();
@@ -1722,11 +1744,12 @@ final class TvPlayer {
         if(pane==CONTROLS){full();return;}
         if(pane==RANGE&&!digits.isEmpty()){digits=EpisodePages.erase(digits);ranges(group+focus);return;}
         if(pane==RANGE||pane==SEASONS){picker(pick);choose(pickerTool());return;}
-        if(pane==QUALITY||pane==ASPECT||pane==SPEED||pane==TIMER){settings(pane);return;}
+        if(pane==QUALITY||pane==ASPECT||pane==SPEED||pane==TIMER||pane==MEDIA){settings(pane);return;}
         closeDrawer();
     }
 
     private void release() {
+        media=null;videoDecoder=null;
         cancelOpeningSeason();
         cancelWait();invalidateNext();clearTransfer();finishAnimation();
         warmedTicket=false;

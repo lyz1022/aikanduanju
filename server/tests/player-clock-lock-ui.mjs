@@ -30,14 +30,17 @@ function mockScreen(){
   };
   Object.defineProperties(orientation,{
     type:{get:()=>test.direction+'-primary'},
-    angle:{get:()=>test.direction==='landscape'?90:0},
+    angle:{get:()=>test.staleAngle??(test.direction==='landscape'?90:0)},
     lock:{get:()=>test.mode==='unsupported'?undefined:async direction=>{
       test.calls.push(direction);
       if(test.mode==='denied')throw new DOMException('Testing rejection','NotAllowedError');
       if(test.mode==='pending')await new Promise(resolve=>{test.finish=resolve;});
       test.held=direction;
     }},
-    unlock:{value:()=>{test.held=null;test.unlocks++;}}
+    unlock:{value:()=>{
+      if(test.failUnlock)throw new DOMException('Testing unlock','SecurityError');
+      test.held=null;test.unlocks++;
+    }}
   });
   Object.defineProperty(screen,'orientation',{get:()=>['legacy','event'].includes(test.mode)?undefined:orientation});
   Object.defineProperty(window,'orientation',{get:()=>test.mode==='event'?undefined:test.legacyAngle??orientation.angle});
@@ -270,12 +273,60 @@ async function check(profile,sizes){
       await mode(reason);await enter(width,height);
       const n=(await status()).calls.length;
       await click('#btnOrientationLock');
-      await notice(reason==='denied'?/拒绝|无法锁定|未能锁定|未允许/:/不支持/);
-      await pressed(false);
+      await pressed(true);
+      assert.equal(await lock.getAttribute('data-lock-mode'),'player');
+      assert.equal(await page.locator('#orientationNotice').textContent(),'');
       assert.equal((await status()).held,null);
       assert.equal((await status()).calls.length,n+Number(reason==='denied'));
+      await resize(height,width);await signal();
+      await page.clock.runFor(800);
+      await pressed(true);
+      assert.deepEqual(await page.locator('#pViewport').evaluate(e=>[e.clientWidth,e.clientHeight]),[width,height]);
+      await click('#btnOrientationLock');await pressed(false);
+      assert.equal(await page.locator('#pViewport').getAttribute('data-turn'),null);
       await click('#btnFull');await idle();
     }
+    if(profile==='平板'){
+      // type 已更新，两个角度值比点击锁定慢 100 毫秒。不能用过期角度当作基准。
+      await mode('denied');
+      await page.evaluate(()=>{window.orientationTest.staleAngle=90;});
+      await enter(width,height);
+      await click('#btnOrientationLock');await page.clock.runFor(100);
+      await page.evaluate(()=>{window.orientationTest.staleAngle=null;});
+      await page.clock.runFor(750);
+      await resize(height,width);await signal();await page.clock.runFor(800);
+      await pressed(true);
+      const frame=page.locator('#pViewport');
+      assert.equal(await frame.getAttribute('data-turn'),'270');
+      // 浏览器重报相同方向，但暂时给出与横屏布局矛盾的 0°，应保留已核实的转角。
+      await page.evaluate(()=>{window.orientationTest.staleAngle=0;window.orientationTest.early();});
+      await page.clock.runFor(850);
+      assert.equal(await frame.getAttribute('data-turn'),'270');
+      await page.evaluate(()=>{window.orientationTest.staleAngle=null;});
+      await click('#btnFull');await idle();
+      // 浏览器拒绝原生解锁时不能假报已解除，用户仍能退出全屏。
+      await mode('success');await enter(width,height);
+      await click('#btnOrientationLock');await pressed(true);
+      await page.evaluate(()=>{window.orientationTest.failUnlock=true;});
+      await click('#btnOrientationLock');await notice(/退出全屏/);await pressed(true);
+      await page.evaluate(()=>{window.orientationTest.failUnlock=false;});
+      await click('#btnFull');await idle();
+    }
+    // 只给转向事件，没有角度就无法确定顺逆时针，不能猜测后把画面倒过来。
+    await mode('event');
+    await resize(height,width);await click('#btnFull');
+    await page.evaluate(()=>window.dispatchEvent(new Event('orientationchange')));
+    await resize(width,height);await lock.waitFor();await pressed(false);
+    await click('#btnOrientationLock');await notice(/转向角度/);await pressed(false);
+    await click('#btnFull');await idle();
+    // 接口一直不返回也必须能用同一按钮解锁。迟到的原生成功不能覆盖手动解除。
+    await mode('pending');await enter(width,height);
+    await click('#btnOrientationLock');await page.clock.runFor(1300);
+    await pressed(true);
+    assert.equal(await lock.getAttribute('data-lock-mode'),'player');
+    await click('#btnOrientationLock');
+    await page.evaluate(async()=>{window.orientationTest.finish();await new Promise(requestAnimationFrame);});
+    await idle();await click('#btnFull');await idle();
     // 模拟权限弹窗还没返回时用户已退出；迟到的成功也不能再次锁住窗口。
     await mode('pending');await enter(width,height);
     await click('#btnOrientationLock');
@@ -299,7 +350,7 @@ async function check(profile,sizes){
     await idle();
     assert.equal(await page.evaluate(()=>!!document.fullscreenElement),false);
     assert.deepEqual(errors,[]);
-    console.log('PASS',engine.name(),profile,'拒绝与不支持提示、旧式转向事件、迟到成功、原生全屏排除、关闭播放复位');
+    console.log('PASS',engine.name(),profile,'拒绝或缺失时保持播放器方向、无角度提示、超时和迟到成功、全屏退出复位');
   }finally{await page.close();}
 }
 try{

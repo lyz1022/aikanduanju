@@ -7,11 +7,11 @@ services:
     # 推荐从 2 核起步。在源码根目录的 .env 中可按需调整 CPU 时间配额，0 表示不额外限制。
     cpus: "${AIKAN_CPUS:-2.0}"
     # 使用本项目源码构建，包含网页封面处理所需的浏览器依赖。
-    image: aikanduanju:2.6.2-local
+    image: aikanduanju:2.6.4-local
     build:
       context: ..
       args:
-        APP_VERSION: "2.6.2"
+        APP_VERSION: "2.6.4"
     restart: unless-stopped
     ports:
       - "${AIKAN_BIND:-127.0.0.1}:${HG_PORT:-18787}:8787"
@@ -22,7 +22,8 @@ services:
       DISABLED_SOURCES: "duanju-one,heitao,jinguoduanju,xingya,yeguo,huangdou"
       TZ: Asia/Shanghai
       TRANSCODE_THREADS: "2"
-      TRANSCODE_ENCODER: "x264"  # 需要 Intel 核显时叠加 deploy/compose.vaapi.yaml
+      TRANSCODE_ENCODER: "auto"
+      TRANSCODE_HEVC_HWACCEL: "auto"
       SOURCE_AUTO_UPDATE: "1"  # 仅调度已开启自动更新的独立源
       ALLOW_PRIVATE_MEDIA: "0"
       ALLOW_PRIVATE_FETCH: "0"
