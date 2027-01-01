@@ -159,7 +159,7 @@ const transcodeSettings = createTranscodeSettings({ db });
 const playing = db.prepare("SELECT 1 FROM play_devices WHERE active=1 AND last>? LIMIT 1");
 const maintenance=backups&&createMaintenance({dataDir:DATA_DIR,version,
   idle:()=>!sources.hub.busy&&!closing&&!releaseReview.held&&!backups.busy()&&!subscriptions.busy()&&!seasons.busy()&&
-    !offline.busy()&&downloads.maintenanceIdle()&&!server.activeStreams?.(),
+    !offline.busy()&&downloads.maintenanceIdle()&&!server.activeStreams?.()&&!server.followCheckBusy(),
   restart:()=>shutdown('maintenance')});
 const server = createServer({ followLog, transcodeSettings, maintenance,
   releaseReview,
@@ -187,7 +187,7 @@ const server = createServer({ followLog, transcodeSettings, maintenance,
 // 更新检查只读签名清单。激活前后均须复核当前会话、转码、存储和任务队列。
 sources.hub.writable=()=>!closing&&!releaseReview.held&&!maintenance?.closing&&!backups?.busy()&&!downloads.migrationStatus().frozen;
 sources.hub.idle=()=>sources.hub.writable()&&!subscriptions.busy()&&!seasons.busy()&&!offline.busy()&&
-  downloads.maintenanceIdle()&&!server.activeStreams?.()&&!playing.get(Date.now()-60000)&&
+  downloads.maintenanceIdle()&&!server.activeStreams?.()&&!server.followCheckBusy()&&!playing.get(Date.now()-60000)&&
   ![...sources.runtimes.values()].some(rt=>rt.pendingCalls?.size);
 const posterMonitor=createPosterMonitor({sources,provider,writable:sources.hub.writable,
   recovered:id=>{ catalog.invalidatePosters(id); server.postersChanged(id); }});
@@ -281,6 +281,7 @@ function shutdown(signal) {
   const finishingNfo=offline.stop();
   downloads.media.stop();
   subscriptions.stop();
+  server.stopFollowCheck();
   seasons.stop();
   try { if (monitor) monitor.stop(); } catch {}
   posterMonitor.stop();

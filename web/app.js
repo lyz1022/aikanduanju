@@ -318,7 +318,8 @@
         list('candidates');
         break;
       case '/api/me/favorites': case '/api/me/follows': case '/api/me/follows/updates':
-      case '/api/me/follows/calendar': case '/api/subscriptions': case '/api/subscriptions/wishes':
+      case '/api/me/follows/calendar': case '/api/me/follows/season-check':
+      case '/api/subscriptions': case '/api/subscriptions/wishes':
         list('items'); list('updates'); list('follows'); list('seasons');
         list('wishes');
         for(const wish of body.wishes||[])list('candidates',wish);
@@ -1328,14 +1329,14 @@
   // 两个触发源（定时轮询 + 打开追更面板）可能同时打进来；共用一个在飞 Promise，
   // 避免重复请求上游、也避免两次结果互相覆盖徽标。
   var updatesInflight = null;
-  function checkUpdates(force, silent) {
+  function checkUpdates(force, silent, calendarOnly) {
     if (!state.user) return Promise.resolve([]);
     if (updatesInflight) {
       // P3(W-15)：in-flight 合并会丢掉 force；本次需要 force 就等当前请求结束后再跑一次。
-      if (force) return updatesInflight.then(function () { return checkUpdates(true, silent); }, function () { return checkUpdates(true, silent); });
+      if (force) return updatesInflight.then(function () { return checkUpdates(true, silent, calendarOnly); }, function () { return checkUpdates(true, silent, calendarOnly); });
       return updatesInflight;
     }
-    updatesInflight = fetchUpdates(force, silent).then(function (ups) {
+    updatesInflight = fetchUpdates(force, silent, calendarOnly).then(function (ups) {
       updatesInflight = null;
       return ups;
     }, function () {
@@ -1344,9 +1345,11 @@
     });
     return updatesInflight;
   }
-  function fetchUpdates(force, silent) {
+  function fetchUpdates(force, silent, calendarOnly) {
     var user = state.user;
-    return api('/api/me/follows/updates', force ? { force: 1 } : {}).then(function (r) {
+    const params=force?{force:1}:{};
+    if(calendarOnly)params.calendarOnly=1;
+    return api('/api/me/follows/updates', params).then(function (r) {
       if (user !== state.user) return [];
       if (r.follows) state.follows = r.follows;
       var before = state.newSeasons;
@@ -1393,7 +1396,10 @@
   }
   function closeFavs() { $('favModal').classList.add('hidden'); }
   function renderFavs() { renderMediaList('favList', state.favs || [], 'fav'); }
-  var followCalendar=window.createFollowCalendar?.({$,api,owner:tasteOwner,login:userToken,adult:confirmedAdultDisplay,isAdult,
+  var followCalendar=window.createFollowCalendar?.({$,api,postJson,owner:tasteOwner,login:userToken,adult:confirmedAdultDisplay,isAdult,
+    canCheck:()=>hasPlatform('hongguo')&&!globalThis.aikanFamily?.limited()&&
+      ['personal','subscribe','download'].every(action=>globalThis.aikanFamily?.can(action)===true),
+    refresh:renderFollows,reminders:()=>checkUpdates(true,true,true),noticeChanged:()=>inbox?.refresh(),toast,
     allowed:it=>hasPlatform(it.source)&&globalThis.aikanFamily?.allowed?.(it)!==false,sourceLabel,makeCover,makeIcon,
     openLocal:item=>{
       closeFollows();
@@ -3352,17 +3358,10 @@
     box.textContent = '';
     if (!failed.length) { box.open = false; return; }
     subText(box,'summary','','失败详情（' + failed.length + ' 集）');
-    if (failed.length > 1) {
-      // FFmpeg 报错里的进程地址会变化，按明确的封装错误汇总。
-      var counts = new Map();
-      failed.forEach(function (ep) {
-        var reason = downloadFailureLabel(ep.error);
-        if (reason) counts.set(reason, (counts.get(reason) || 0) + 1);
-      });
-      var common = Array.from(counts).filter(function (pair) { return pair[1] > 1; })
-        .sort(function (a,b) { return b[1] - a[1]; }).slice(0,3);
-      common.forEach(function (pair) { subText(box,'div','retry-cause',pair[1]+' 集 · '+pair[0]); });
-    }
+    // 单一原因的多集失败只显示一次处理建议，保留每一集原有的重试入口。
+    var common = failed.length>1 && failed[0].failure &&
+      failed.every(ep=>ep.failure?.kind===failed[0].failure.kind) && failed[0].failure;
+    if (common) subText(box,'div','retry-cause',common.label+'。'+common.hint+'。');
     if (task.subscription&&globalThis.aikanFamily?.can('subscribe')!==false) subText(box,'p','retry-help','订阅开启失败重试后，依次等待 1、5、15 分钟，之后按本剧检查间隔巡检仍缺的分集。');
     var list = subText(box,'div','retry-list','');
     failed.forEach(function (ep) {
@@ -3373,14 +3372,10 @@
       var info = subText(row,'div','','');
       subText(info,'strong','',ep.name);
       if(task.memberIds?.length>1)subText(info,'small','',row.dataset.taskId);
-      var error = ep.error || task.error || '下载未完成';
-      var reason = downloadFailureLabel(error);
-      if (reason === error) subText(info,'div','',reason);
-      else {
-        var log = subText(info,'details','','');
-        subText(log,'summary','',reason);
-        subText(log,'div','',error);
-      }
+      if (!common && ep.failure) {
+        subText(info,'div','',ep.failure.label);
+        subText(info,'small','',ep.failure.hint);
+      } else if (!common) subText(info,'div','',downloadFailureLabel(ep.error || task.error || '下载未完成'));
       if (canManageTask(task)&&!task.verificationPending && (ep.canRetry ?? (task.status === 'done' || task.status === 'failed')))
         row.appendChild(retryButton(task, '重试', blocked, ep));
     });
@@ -3864,9 +3859,16 @@
       }
       if (recovered || t.supplemented) parts.push('其他任务已补 ' + (recovered || t.supplemented) + ' 集');
       if (p.excluded) parts.push('已主动清理 ' + p.excluded + ' 集');
-      if (failed.length && !history) parts.push('失败 ' + failed.length + ' 集');
+      if (failed.length && !history) {
+        parts.push('失败 ' + failed.length + ' 集');
+        var causes = new Set(failed.map(ep=>ep.failure?.label));
+        if (!causes.has(undefined) && (causes.size>1 || failed[0].failure.kind!=='unknown'))
+          parts.push(causes.size===1 ? failed[0].failure.label : causes.size+' 种失败原因');
+      }
       if (mediaLabel && !mediaPrimary) parts.push(mediaLabel);
-      if (p.bytes && active) parts.push(fmtSize(p.bytes));
+      // 沿用这一条任务的分集字节数。已合并的任务由下方长视频显示实际大小。
+      if (Number.isSafeInteger(p.bytes) && p.bytes > 0 && (active || t.status === 'done' || repaired) &&
+          t.merged?.status !== 'done' && !(total && p.excluded === total)) parts.push(fmtSize(p.bytes).replace(' ', '\u00a0'));
       if (t.merged && t.merged.status === 'done') parts.push('长视频 ' + fmtSize(t.merged.bytes) + (t.merged.duration ? ' · ' + Math.round(t.merged.duration) + 's' : ''));
       else if (t.merged && t.merged.status === 'merging') parts.push('合并中…');
       else if (t.merged && t.merged.status === 'skipped') parts.push('未合并');
@@ -5056,6 +5058,7 @@
         add('inboxDialog',inbox.close);
         if(!$('inboxPrefs').hidden)add('inboxPrefs',inbox.back);
       }
+      if($('followCheckDialog')?.open)add('followCheckDialog',followCalendar.endScan);
       if (mobileMenuIsOpen()) {
         add('menu',closeMobileMenu);
         const account = $('mpAccount');
@@ -11156,7 +11159,10 @@
   $('btnDlClose').addEventListener('click', closeDownloads);
   $('btnFavClose').addEventListener('click', closeFavs);
   $('btnFollowClose').addEventListener('click', closeFollows);
-  $('btnFollowCheck').addEventListener('click', function () { checkUpdates(true, false).then(renderFollows); });
+  $('btnFollowCheck').addEventListener('click', function () {
+    // 手动查新独立于登录和定时提醒。没有独立追剧时也可能有订阅新季。
+    if(!followCalendar?.checkSeasons?.())checkUpdates(true,false,true).then(renderFollows);
+  });
   $('tabLogin').addEventListener('click', function () { setAuthMode('login'); });
   $('tabToken').addEventListener('click', function () { setAuthMode('token'); });
   $('authRegisterLink').addEventListener('click', function () { openAuth('register'); });
@@ -11474,6 +11480,7 @@
       canView:()=>!window.aikanFamily?.limited()&&window.aikanFamily?.can('personal')!==false,
       icon:makeIcon,cover:makeCover});
     backNav.observeDialog($('subWishDialog'));
+    backNav.observeDialog($('followCheckDialog'));
     if(window.setupTranscodeSettings && $('transcodeDialog')){
       window.setupTranscodeSettings({$,api,postJson,allowed:()=>accountGate?.current()&&
         accountGate.profile?.primary&&window.aikanFamily?.can('admin')});
@@ -11500,6 +11507,10 @@
         admin:()=>globalThis.aikanFamily?.can('admin')===true,
         closeMenus:()=>{closeMenus();closeMobileMenu();},toast,icon:makeIcon,go:target=>{
           if(target.kind==='local'&&globalThis.aikanFamily?.can('offline')!==false)return openOffline(target);
+          if(target.kind==='seasonCheck'){
+            if(!followCalendar?.checkSeasons(target))toast('检查结果已过期或当前账号无法查看');
+            return;
+          }
           if(target.kind==='tasks'&&globalThis.aikanFamily?.can('taskView')!==false)return openDownloads(target.taskId);
           if(target.kind==='subscriptions'&&globalThis.aikanFamily?.can('subscribe')!==false)return openSubscriptions(target);
           if(target.kind==='detail'&&target.source==='hongguo')return openDetail(target.id,target.source);

@@ -1,4 +1,5 @@
 // 下载管理的只读投影。不能用汇总状态替代调度、归档或单任务重试的校验。
+import { failureFields } from "./download-failure.mjs";
 const nonempty=value=>typeof value==='string'&&value.trim()!=='';
 const active=t=>['queued','running','paused','merging'].includes(t.status);
 const byDate=(a,b)=>(a.createdAt||0)-(b.createdAt||0)||a.id.localeCompare(b.id);
@@ -43,23 +44,6 @@ function registered(task,ep,mergedIds) {
   return !!ep.file&&ep.bytes>0;
 }
 
-// 旧索引只记录错误文本。用已知错误前缀选择固定说明，绝不拼接原文或上游参数。
-function failureLabel(message) {
-  const value=typeof message==='string'?message:'';
-  if(/^(?:ENOSPC\b|EDQUOT\b|可用空间不足)/.test(value))return '可用空间不足，请释放空间后重试';
-  if(/^(?:EACCES|EPERM|EROFS)\b/.test(value))return '文件写入受限，请核对存储目录权限';
-  if(/^(?:ETIMEDOUT\b|ECONNABORTED\b|TIMEOUT\b|请求超时|连接超时)/i.test(value))return '请求超时，请稍后重试';
-  if(/^(?:ECONNRESET\b|ENOTFOUND\b|ECONNREFUSED\b|源没有返回播放地址|上游没有返回分集长度)/.test(value))
-    return '未能取得视频，请检查来源状态后重试';
-  if(/^(?:ffmpeg 处理失败|转码文件|首块不是 MP4|分块长度不一致|新视频校验未通过)/i.test(value))
-    return '视频处理或校验失败，请核对片源后重试';
-  if(/^(?:已有同名文件|原分集已变化|原片已变化|请先.*核对分集顺序)/.test(value))
-    return '原文件或分集顺序有变化，请在文件管理中核对';
-  if(/^平台文件已再次变化/.test(value))return '平台文件已再次变化，请重新检查本季片源';
-  if(/^新版分集|^平台视频和本地原片|^分集被改动/.test(value))return '新版与原片相同或校验未通过，已保留原片';
-  return '下载未完成，请检查来源状态和存储空间后重试';
-}
-
 const mediaLabels=new Set(['分季 JSON 档案','整剧海报','分季海报','整剧 NFO','分季 NFO','背景图','海报','本地档案']);
 const mediaMessages=new Set(['档案与应用记录不符，已保留原文件','无法核验媒体目录或档案','上次整理中断']);
 const natural=n=>Number.isSafeInteger(n)&&n>=0?n:0;
@@ -83,7 +67,7 @@ function failureOf(t,ep,i,canRetry) {
   const index=Number.isSafeInteger(ep.index)&&ep.index>=0?ep.index:i;
   const number=natural(ep.number);
   return {taskId:t.id,status:'failed',canRetry,index,
-    name:number?'第 '+number+' 集':'分集（原索引 '+index+'）',error:failureLabel(ep.error)};
+    name:number?'第 '+number+' 集':'分集（原索引 '+index+'）',...failureFields(ep.error)};
 }
 
 const displayTitle=s=>typeof s==='string'&&!/[\\/\x00-\x1f]|(?:authorization|cookie|token|password)\s*[:=]/i.test(s)?s:'';
@@ -201,7 +185,12 @@ export async function groupSummary(owners,{rows,verify,excluded,recovered,member
     row.finalizationFailed=true;
     row.error='视频已下载，任务收尾失败，请在文件管理中核对分集和资料';
   } else if(!running&&!unresolved&&total&&done+removed===total)row.status='done';
-  else if(row.status==='failed')row.error=failureLabel(primaryRow.error);
+  else if(row.status==='failed'){
+    const uniform=failed.length&&failed.every(ep=>ep.failure.kind===failed[0].failure.kind);
+    if(uniform)Object.assign(row,{failure:failed[0].failure,error:failed[0].error});
+    else if(failed.length)row.error='多种原因导致分集失败，请展开查看各集情况';
+    else Object.assign(row,failureFields(primaryRow.error));
+  }
   if(row.retryTaskId&&(['interrupted','canceled'].includes(primary.status)||primary.episodes.some(ep=>ep.status==='pending')))
     row.retryWhole=true;
   const writing=running?.episodes.find(e=>e.status==='running');

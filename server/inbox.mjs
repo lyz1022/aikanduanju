@@ -1,5 +1,6 @@
 // 只接收已核实的站内事件。来源提交、按事项聚合、每个账号的阅读状态彼此独立。
 // 收件人及可见范围在每次读取和打开时重新核实。网页只能提交阅读动作。
+import {knownFailure} from './download-failure.mjs';
 import {createHash} from 'node:crypto';
 import {fail} from './errors.mjs';
 import {sourceFailureText,posterFailureText} from './source-health.mjs';
@@ -7,7 +8,7 @@ import {isProbeReason,probeText} from './sources/probe-reasons.mjs';
 
 const access=new Map([
   ['reservation','watch'],['date','watch'],['released','watch'],['download','watch'],['filled','watch'],
-  ['premiere','subscribe'],['attention','tasks'],['source','admin'],['hub','admin'],['storage','admin'],['files','files']
+  ['premiere','subscribe'],['seasonCheck','subscribe'],['attention','tasks'],['source','admin'],['hub','admin'],['storage','admin'],['files','files']
 ]);
 const invalid=()=>{throw fail('BAD_INPUT','消息参数无效');};
 const number=n=>Number.isSafeInteger(n)&&n>0;
@@ -33,6 +34,7 @@ function fields(e){
     if(clean(e[k]))row[k]=clean(e[k]);
   }
   for(const k of ['count','season','nextCheckAt','at'])if(number(e[k]))row[k]=e[k];
+  if(e.kind==='attention'&&e.reason==='episodes'&&knownFailure(e.failureKind))row.failureKind=e.failureKind;
   if(e.kind==='premiere'&&/^[0-9a-f]{64}$/.test(e.premiereRef))row.premiereRef=e.premiereRef;
   if(e.kind==='storage'){
     for(const k of ['freeBytes','requiredBytes','index'])if(Number.isSafeInteger(e[k])&&e[k]>=0)row[k]=e[k];
@@ -118,7 +120,11 @@ function describe(e,view,resolved){
     case 'released':return season+'已上线 · '+(view.auto?'按订阅规则追季':'可查看分集');
     case 'download':return season+(e.count?e.count+' 集':'全季')+'已下载'+(e.metadataPending?'，资料待补':'');
     case 'filled':return season+'已补回'+(e.numbers?.length?'第 '+e.numbers.join('、')+' 集':'缺集');
-    case 'attention':return season+(e.reason==='metadata'?'资料待补':'分集下载未完成')+' · '+retry;
+    case 'attention':{
+      const cause=e.reason==='episodes'&&knownFailure(e.failureKind);
+      const label=e.reason==='metadata'?'资料待补':e.count?e.count+' 集下载未完成':'分集下载未完成';
+      return season+label+(cause?' · '+cause.label:'')+' · '+retry;
+    }
     case 'hub':{
       const labels={available:'有新的来源版本',updated:'来源已更新',installed:'来源已安装',failed:'来源更新失败，保留原版本',rollback:'已手动回退',reverted:'检测到异常，已回退并固定版本'};
       const version=e.change?' · '+e.change:'';
@@ -145,7 +151,41 @@ function describe(e,view,resolved){
   }
 }
 
-export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed:false})}){
+export const seasonCheckLifetime=24*60*60*1000;
+const checkToken=(uid,id)=>hash(['seasonCheck',uid,id]);
+const checkStream=(uid,adult)=>hash(['seasonCheck',uid,adult]);
+const checkId=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
+const seriesId=id=>typeof id==='string'&&/^[1-9]\d{9,29}$/.test(id);
+// 仅保留后续逐项核验需要的结果。消息列表不返回任务号、剧名、选择凭据或下载参数。
+function checkSnapshot({id,owner,adult,total,checked,failed,doneAt,items}){
+  if(!checkId(id)||!(owner===0||number(owner))||typeof adult!=='boolean'||!number(doneAt)||
+      !Number.isSafeInteger(total)||total<0||total!==checked||!Number.isSafeInteger(failed)||failed<0||
+      failed>total||!Array.isArray(items))invalid();
+  const keys=new Set(),targets=new Set();
+  const rows=items.map(r=>{
+    if(r?.source!=='hongguo'||!seriesId(r.id)||!seriesId(r.targetId)||r.id===r.targetId||
+        !checkId(r.key)||!number(r.season)||!number(r.episodes)||r.adult&&!adult||
+        keys.has(r.key)||targets.has(r.targetId)||r.downloadable===false||r.local||r.queued)invalid();
+    keys.add(r.key);targets.add(r.targetId);
+    return {key:r.key,source:r.source,id:r.id,targetId:r.targetId,season:r.season,episodes:r.episodes,
+      adult:!!r.adult,title:clean(r.title)||'新季',date:clean(r.date),downloadable:true};
+  });
+  return {id,owner,adult,total,checked,failed,doneAt,items:rows};
+}
+function checkMessage(row,result,time,open,remaining){
+  const original=result.items.length,failed=result.failed;
+  const expiresAt=row.at+seasonCheckLifetime;
+  const active=original>0&&time>=row.at&&time<expiresAt;
+  const n=active?remaining():original;
+  const item={id:row.id,kind:row.kind,title:'追剧检查完成',at:row.at,read:!!row.opened};
+  if(active&&!n)return {...item,level:'info',processed:true,subtitle:'已全部处理'};
+  const updates=n?(active?'有 ':'检查时发现 ')+n+' 季更新':!failed&&'暂无更新';
+  const subtitle=[updates,failed&&failed+' 部暂未核实，请稍后重试'].filter(Boolean).join(' · ');
+  return {...item,subtitle,level:failed?'warning':'info',...(n>0&&{expiresAt}),
+    ...(active&&{actionLabel:'处理更新'}),...(open&&active&&{target:{kind:row.kind,job:result.id,expiresAt}})};
+}
+
+export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed:false}),seasonAccess=()=>false,seasonRemaining}){
   db.exec(`
     CREATE TABLE IF NOT EXISTS inbox_event (
       id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE, topic TEXT NOT NULL,
@@ -170,10 +210,16 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     SET event_id=excluded.event_id WHERE excluded.event_id>event_id`);
   const sent=db.prepare('UPDATE inbox_event SET published=1 WHERE id=?');
   const resolveOld=db.prepare("DELETE FROM inbox_head WHERE event_id IN (SELECT id FROM inbox_event WHERE stream=? AND kind='attention' AND id<?)");
-  const visible=db.prepare(`SELECT e.*,r.opened,r.removed FROM inbox_head h JOIN inbox_event e ON e.id=h.event_id
+  const visibleSql=`SELECT e.*,r.opened,r.removed FROM inbox_head h JOIN inbox_event e ON e.id=h.event_id
     LEFT JOIN inbox_read r ON r.event_id=e.id AND r.uid=?
-    WHERE (e.owner IS NULL OR e.owner=?) AND (coalesce(r.removed,0)=0 OR e.kind IN ('storage','source')) AND e.id<=?
-    ORDER BY e.id DESC`);
+    WHERE (e.owner IS NULL OR e.owner=?) AND (coalesce(r.removed,0)=0 OR e.kind IN ('storage','source'))`;
+  const visible=db.prepare(visibleSql+' AND e.id<=? ORDER BY e.id DESC');
+  const one=db.prepare(visibleSql+' AND e.id=?');
+  const checkSql=`SELECT e.payload,e.at,r.removed FROM inbox_event e
+    LEFT JOIN inbox_read r ON r.uid=e.owner AND r.event_id=e.id
+    WHERE e.owner=? AND e.kind='seasonCheck' AND e.adult=?`;
+  const byCheck=db.prepare(checkSql+' AND e.token=?');
+  const latestChecks=db.prepare(checkSql+' AND e.stream=? AND e.seq>? ORDER BY e.seq DESC,e.id DESC');
   const read=db.prepare(`INSERT INTO inbox_read VALUES(?,?,?,?) ON CONFLICT(uid,event_id)
     DO UPDATE SET opened=excluded.opened,removed=excluded.removed`);
   const getPrefs=db.prepare('SELECT value FROM inbox_prefs WHERE uid=?');
@@ -186,9 +232,40 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     try{const value=fn();db.exec('RELEASE inbox_write');return value;}
     catch(err){db.exec('ROLLBACK TO inbox_write; RELEASE inbox_write');throw err;}
   };
+  // 每次检查各用一个主题。新一轮不撤销前一轮，重复投递也不能延长处理期限。
+  function seasonChecked(uid,snapshot){
+    const result=checkSnapshot(snapshot);
+    if(!number(uid)||!user.get(uid)||!seasonAccess(uid,result.owner)||result.doneAt>now())invalid();
+    const token=checkToken(uid,result.id),stream=checkStream(uid,result.adult);
+    return put.run(token,token,stream,result.doneAt,'seasonCheck',uid,Number(result.adult),result.doneAt,
+      JSON.stringify(result),stream,result.doneAt,token).changes>0;
+  }
+  function loadCheck(uid,adult,id){
+    if(!number(uid)||typeof adult!=='boolean')return;
+    const time=now();
+    const rows=id?[byCheck.get(uid,Number(adult),checkToken(uid,id))]:
+      latestChecks.iterate(uid,Number(adult),checkStream(uid,adult),time-seasonCheckLifetime);
+    let failed;
+    for(const row of rows){
+      if(!row||row.removed||time<row.at||time-row.at>=seasonCheckLifetime)break;
+      const result=JSON.parse(row.payload);
+      if(result.adult!==adult||result.doneAt!==row.at||!seasonAccess(uid,result.owner))break;
+      if(id)return result.id===id?result:undefined;
+      // 全部未核实不能覆盖上次的待处理提示。已移除、已处理或已核实为空的轮次不能跨过。
+      if(result.total>0&&result.failed===result.total&&!result.items.length){
+        failed??=result;
+        continue;
+      }
+      if(!failed||result.items.length&&seasonRemaining({uid,adult},result))return result;
+      break;
+    }
+    return failed;
+  }
+  const seasonResult=(uid,id,adult)=>checkId(id)?loadCheck(uid,adult,id):undefined;
+  const seasonPending=(uid,adult)=>loadCheck(uid,adult);
   function record(input){
     const {kind,version,sequence}=input,owner=input.owner||null;
-    if(!access.has(kind)||!number(sequence)||typeof version!=='string'||!version||owner!==null&&(!number(owner)||!user.get(owner)))invalid();
+    if(kind==='seasonCheck'||!access.has(kind)||!number(sequence)||typeof version!=='string'||!version||owner!==null&&(!number(owner)||!user.get(owner)))invalid();
     const data=fields(input);
     if(kind==='files')data.versionKey=hash(version);
     if(kind==='premiere'&&(data.source!=='hongguo'||!data.premiereRef))invalid();
@@ -226,12 +303,17 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
   }
   function authorized(actor,through=Number.MAX_SAFE_INTEGER,id){
     const items=[],closedTopics=new Set(),closedStreams=new Set();
-    for(const row of visible.all(actor.uid,actor.uid,through)){
-      if(id&&row.id!==id)continue;
+    for(const row of (id?one:visible).all(actor.uid,actor.uid,id||through)){
       const cap=access.get(row.kind);
       if(!cap||cap!=='watch'&&!(row.kind==='source'&&row.owner===actor.uid)&&!(actor.uid&&can(actor.uid,cap)===true))continue;
       if(row.adult&&!actor.adult)continue;
-      const e={...JSON.parse(row.payload),kind:row.kind,owner:row.owner,adult:!!row.adult,sequence:row.seq};
+      const data=JSON.parse(row.payload);
+      if(row.kind==='seasonCheck'){
+        if(row.owner===actor.uid&&data.adult===actor.adult&&data.doneAt===row.at&&seasonAccess(actor.uid,data.owner))
+          items.push(checkMessage(row,data,now(),!!id,()=>seasonRemaining(actor,data)));
+        continue;
+      }
+      const e={...data,kind:row.kind,owner:row.owner,adult:!!row.adult,sequence:row.seq};
       const system=e.kind==='storage'||e.kind==='source'&&!e.primaryReturn;
       if(row.removed&&!(system&&e.recovered))continue;
       const view=resolve(actor,e);
@@ -277,9 +359,13 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     const [row]=authorized(actor,id,id);
     if(!row)return {ok:true,changed:true};
     if(uid)read.run(uid,id,now(),Number(action==='remove'));
-    if(action==='open')return row.target?{ok:true,target:row.target}:{ok:true,changed:true};
+    if(action==='open'){
+      // 持久化已读可能跨过截止时刻，此时只返回已读回执。
+      if(!row.target||row.kind==='seasonCheck'&&now()>=row.expiresAt)return {ok:true,changed:true};
+      return {ok:true,target:row.target};
+    }
     return {ok:true};
   }
-  return {record,list,action,deliver,atomic,position:k=>getPosition.get(k)?.value,
+  return {record,list,action,deliver,atomic,seasonChecked,seasonResult,seasonPending,position:k=>getPosition.get(k)?.value,
     checkpoint:(k,v)=>putPosition.run(k,String(v))};
 }

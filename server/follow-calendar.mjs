@@ -4,6 +4,7 @@ import {calendarChange,keepChange,trackReleases,weakerDate} from './release-chan
 import {seasonTag} from './library.mjs';
 import {seasonTable} from './subscriptions.mjs';
 import {isOfficialReservation} from './season-calendar.mjs';
+import {canReplaceReservation,confirmsReservationRelease} from './reservation-release.mjs';
 import {premiereId} from './hongguo-premiere.mjs';
 import {isMature} from './recommend-pool.mjs';
 const k=(source,id)=>JSON.stringify([source,id]);
@@ -35,6 +36,10 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
   const read=db.prepare('SELECT * FROM follow_calendar_log WHERE kind=? AND owner=? AND source=? AND series=?');
   const subscribed=db.prepare('SELECT created_at FROM subscriptions WHERE owner=? AND source=? AND vod_id=? AND revision=?');
   const followed=db.prepare('SELECT created_at FROM follows WHERE user_id=? AND source=? AND vod_id=?');
+  const related=db.prepare(`SELECT l.series,l.info FROM follow_calendar_log l JOIN subscriptions s
+    ON l.owner=s.owner AND l.source=s.source AND l.series=s.vod_id AND l.started=s.created_at
+    WHERE l.kind='subscription' AND l.owner=? AND l.source='hongguo' AND
+    CASE WHEN json_valid(l.info) THEN json_extract(l.info,'$.firstId') END=?`);
   const upsert=db.prepare('INSERT OR REPLACE INTO follow_calendar_log VALUES(?,?,?,?,?,?,?,?)');
   // 只能由同一账号、同一生命周期的原季证明预约。供派发核对，不向浏览器公开内部剧号。
   function reserved({kind,owner,source,id,started,revision,firstId,parentSeason,target,season}={}){
@@ -57,7 +62,65 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
     const verified=parse(previous?.snapshot)?.verified;
     return verified?.firstId===firstId&&verified.parentSeason===parentSeason&&count(verified.counts?.[id]);
   }
-  function observe({kind,owner,source,id,rev,started,prev,verified,rows}){
+  // 同一时刻多个发起季只查一次目标详情，账号和父季证据仍逐个核对。
+  const lookingUp=new Map();
+  async function lookup(id,load){
+    if(lookingUp.has(id))return lookingUp.get(id);
+    const request=load(id);
+    lookingUp.set(id,request);
+    try{return await request;}finally{lookingUp.delete(id);}
+  }
+  // 订阅和独立追剧各自只读取这一次关注持有的预约。只有发生换号的行才需要额外反查。
+  async function review({kind,owner,source,id,rev,started,rows},load,release,seen){
+    const changes=new Map();
+    if(source!=='hongguo')return changes;
+    const table=seasonTable({id,seasons:rows});
+    if(!table?.current)return changes;
+    const present=kind==='subscription'?subscribed.get(owner,source,id,rev):followed.get(owner,source,id);
+    if(!present||present.created_at!==started)return changes;
+    const snapshot=read.get(kind,owner,source,id);
+    const info=snapshot?.started===started&&parse(snapshot.info);
+    const before=Array.isArray(info?.next)?info.next:[];
+    const bySeason=new Map(before.map(r=>[r.season,r])),byId=new Map(before.map(r=>[r.id,r]));
+    for(const target of table.playable){
+      if(target.id===id||release&&target.id!==release.seriesId)continue;
+      const prior=bySeason.get(target.season);
+      const hint=release?.reservation?.previousId&&release.reservation;
+      const moved=byId.has(target.id)&&byId.get(target.id).season!==target.season;
+      // 日历主动检查不更新订阅基准。即使日历已显示新号，首次自动派发仍复验原预约和旧号保护。
+      const replay=prior?.id===target.id&&prior.available&&prior.reserved&&prior.previousId&&
+        (hint||seen&&!seen.has(target.id));
+      if(!moved&&!hint&&!replay&&(!prior||prior.id===target.id))continue;
+      const previousId=hint?.previousId||(replay?prior.previousId:prior?.id);
+      const change={previousId,adult:!!prior?.adult,reason:'预约剧号或分季归属冲突'};
+      changes.set(target.id,change);
+      // 已播季被改号、原剧号仍在另一季、系列变更，都不能冒充新上线。
+      if(moved||bySeason.size!==before.length||byId.size!==before.length||hint&&(
+          hint.id!==target.id||hint.season!==target.season||hint.firstId!==table.firstId||
+          typeof release.isCurrent!=='function'||!release.isCurrent()))continue;
+      if(prior&&(prior.reserved!==true||info.firstId!==table.firstId||info.season!==table.current.season||
+          (replay?prior.previousId!==previousId:prior.id!==previousId||prior.available)))continue;
+      const reservation={id:previousId,season:target.season,firstId:table.firstId};
+      const proof={reservation,rows,parentId:id,parentSeason:table.current.season,target};
+      if(!canReplaceReservation(proof)||before.some(r=>r.available&&
+          !table.playable.some(s=>s.season===r.season&&s.id===r.id)))continue;
+      let detail;
+      try{detail=await lookup(target.id,load);}
+      catch(error){
+        change.failed=error?.code!=='EPISODE_CONFLICT';
+        change.reason=change.failed?'预约剧号已变更，新季详情暂时无法读取':'预约剧号已变更，分集目录待核实';
+        continue;
+      }
+      if(!confirmsReservationRelease({...proof,detail})){
+        change.reason='预约剧号已变更，两份季表或分集目录待核实';continue;
+      }
+      change.detail=detail;
+      change.adult ||= isMature(detail)||detail.seasons.some(s=>s.id===target.id&&isMature(s));
+      delete change.reason;
+    }
+    return changes;
+  }
+  function observe({kind,owner,source,id,rev,started,prev,verified,rows,changes,confirmed,discovered}){
     try{
       const present=kind==='subscription'?subscribed.get(owner,source,id,rev):followed.get(owner,source,id);
       if(!present||present.created_at!==started)return;
@@ -73,25 +136,47 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
         else info.updates.push({date,epCount:verified,prevCount:remaining,added:verified-remaining});
       }
       const table=source==='hongguo'&&seasonTable({id,seasons:rows});
-      if(table?.current&&rows.every(row=>row.source==null||row.source===source)){
+      const conflict=table?.current&&info.firstId&&info.next?.some(r=>r.reserved&&!r.available)&&(
+        info.firstId!==table.firstId||info.season!==table.current.season||
+        info.next.some(r=>rows.some(s=>s.id===r.id&&s.season!==r.season)||
+          r.available&&!table.playable.some(s=>s.id===r.id&&s.season===r.season)));
+      if(conflict){
+        info.next=info.next.map(r=>r.available?r:{...r,stale:true});
+      }else if(table?.current&&rows.every(row=>row.source==null||row.source===source)){
         const same=info.season===table.current.season&&info.firstId===table.firstId;
         info.season=table.current.season;
         info.firstId=table.firstId;
         const next=[];
         for(const row of rows){
           if(row.season===info.season)continue;
-          const prior=info.next?.find(r=>r.season===row.season&&r.id===row.id);
+          const previous=info.next?.find(r=>r.season===row.season);
+          const change=changes?.get(row.id);
+          const replaced=same&&change?.detail&&previous?.reserved&&!previous.available&&previous.id===change.previousId;
+          // 隐藏内容尚未核实。不能把它写成已见旧季，以免下一次检查又退回较早的作品。
+          if(confirmed&&row.playable&&!confirmed.has(row.id)&&
+              (discovered?.has(row.id)||previous?.reserved&&!previous.available)){
+            if(previous)next.push({...previous,stale:true});
+            continue;
+          }
+          if(same&&previous&&previous.id!==row.id&&!replaced){
+            next.push({...previous,stale:true});
+            continue;
+          }
+          const prior=replaced||previous?.id===row.id?previous:null;
           const expected=row.playable===false&&row.episodes===0&&row.status!=='暂不可播放';
           const earlier=row.season<info.season,official=isOfficialReservation(row);
           const released=row.playable===true&&count(row.episodes)&&!row.status;
           // 已知可播的往季只作去重基准，过时的预约不能使其重新回到预告中。
           if(earlier&&!prior&&!official&&!released)continue;
           const title=typeof row.title==='string'&&row.title.trim()||prior?.title;
-          const base={id:row.id,season:row.season,adult:!!prior?.adult||isMature(row),...(title&&{title})};
+          const previousId=replaced?previous.id:prior?.previousId;
+          const base={id:row.id,season:row.season,adult:!!prior?.adult||!!change?.adult||
+            !!confirmed?.get(row.id)?.adult||isMature(row),
+            ...(previousId&&{previousId}),...(title&&{title})};
           if((same&&prior?.reserved===true)||(official&&!prior?.available&&table.current.playable===true&&
              !table.current.status&&count(table.current.episodes)))base.reserved=true;
           if(prior?.available&&!released){
-            next.push({...base,available:true,detected:prior.detected});
+            next.push({...base,available:true,detected:prior.detected,detectedAt:prior.detectedAt});
             continue;
           }
           if(expected){
@@ -106,12 +191,29 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
             }
             next.push(candidate);
           }else if(released){
-            const firstRelease=!prior?.available&&info.next&&(!earlier||same&&prior);
-            next.push({...base,available:true,detected:prior?.detected||(firstRelease?date:'')});
+            const proof=confirmed?.get(row.id);
+            // 保留官方季表上次未列此季的时间。直接上线的低号季须以官网首次可见时间复核，
+            // 否则仅进入去重基准，不能因目录短暂漏行而把已有往季列为更新。
+            const absentAt=prior?.absentAt || (same&&!prior&&count(info.seasonsAt)?info.seasonsAt:undefined);
+            const publishedAt=proof?.publishedAt??changes?.get(row.id)?.detail?.seasonPublishedAt??prior?.publishedAt;
+            const direct=proof?.direct && count(absentAt) && publishedAt>absentAt && publishedAt<=time;
+            const firstRelease=direct || !prior?.available&&(!earlier||same&&prior)&&
+              (confirmed?confirmed.has(row.id):!!info.next);
+            const checkedEpisodes=confirmed?.get(row.id)?.episodes??prior?.checkedEpisodes;
+            next.push({...base,available:true,detected:prior?.detected||(firstRelease?date:''),
+              detectedAt:prior?.detected?prior.detectedAt:firstRelease?time:undefined,
+              ...(count(publishedAt)&&publishedAt<=time&&{publishedAt}),
+              ...(earlier&&absentAt&&!prior?.detected&&!firstRelease&&{absentAt}),
+              ...(checkedEpisodes===row.episodes&&{checkedEpisodes})});
           }else if(base.reserved&&prior?.releaseText){
             // 同一预约短暂变成不可播，只保留上次排期，不能据此认定已上线。
             next.push({...prior,...base,stale:true});
           }
+        }
+        // 目录短暂缺行时保留上次预约，避免下一轮丢失旧剧号的证据。
+        if(same)for(const prior of info.next||[]){
+          if(prior.reserved&&!prior.available&&!rows.some(r=>r.season===prior.season||r.id===prior.id))
+            next.push({...prior,stale:true});
         }
         info.next=next;
         info.seasonsAt=time;
@@ -119,11 +221,13 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
         // 兼容旧记录。仅看到分集数时不能让旧排期盖过另一路已核实的改期。
         info.seasonsAt=old.updated;
       }
-      upsert.run(kind,owner,source,id,started,Math.max(remaining,count(verified)?verified:0),time,JSON.stringify(info));
+      return upsert.run(kind,owner,source,id,started,Math.max(remaining,count(verified)?verified:0),time,JSON.stringify(info)).changes===1;
     }catch{log(JSON.stringify({event:'calendar_observation_failed'}));}
   }
   function list({uid,subscriptionUid,follows,subscriptions,local,owned=new Set(),permit,rated,adult}){
     const catalog=new Map(),items=[],plans=new Map(),seen=new Set();
+    const superseded=new Set(),published=new Set();
+    const seriesSeason=(source,first,season)=>JSON.stringify([source,first,season]);
     const today=now(),todayCN=cnDate(today);
     const premiered=new Set(),premieres=new Map();
     const known=(source,id)=>owned.has(k(source,id))||premiered.has(k(source,id));
@@ -158,12 +262,17 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
       const info=parse(snapshot.info);
       if(!info||!Array.isArray(info.updates))return;
       if(info.season){entry.season=info.season;premiered.add(key);}
+      if(info.firstId&&count(info.season))published.add(seriesSeason(source,info.firstId,info.season));
       (entry.events??=[]).push(...info.updates);
       for(const candidate of info.next||[]){
         const pair=k(source,candidate.id);
+        if(candidate.available){
+          if(candidate.previousId)superseded.add(k(source,candidate.previousId));
+          if(info.firstId)published.add(seriesSeason(source,info.firstId,candidate.season));
+        }
         const at=info.seasonsAt||snapshot.updated;
         const previous=plans.get(pair);
-        const next={key,at,row:{...candidate,detected:firstPlayable(candidate,source,id,info.season,todayCN),
+        const next={key,at,firstId:info.firstId,row:{...candidate,detected:firstPlayable(candidate,source,id,info.season,todayCN),
           comparedAt:candidate.comparedAt??info.seasonsAt}};
         // 不同锚点读取时间不一致时，旧预约晚返回也不能覆盖已上线的同一季。
         const preferKnown=previous&&previous.row.season===candidate.season&&!!previous.row.available!==!!candidate.available;
@@ -182,10 +291,14 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
     }
     for(const f of follows)collect(f,'follow',uid);
     for(const r of subscriptions)collect(r,'subscription',subscriptionUid);
-    // 本地附表可能比首播订阅先检查到上线。不能再用旧预告盖掉已上线的同一剧号。
-    if(premieres.size)for(const book of local||[]){
+    // 换号前的预告仍可能留在另一条订阅。只依据核实的旧号、同源首季及季号去重，不按标题合并。
+    for(const [key,entry] of plans)if(!entry.row.available&&entry.firstId&&
+        published.has(seriesSeason(catalog.get(entry.key).source,entry.firstId,entry.row.season)))superseded.add(key);
+    // 本地附表可能比订阅先检查到上线。不能再用旧预告盖掉已上线的同一剧号。
+    for(const book of local||[]){
       if(book.source!=='hongguo'||!permit(book.source))continue;
       for(const row of book.upcoming||[]){
+        if(row.available&&row.previousId)superseded.add(k(book.source,row.previousId));
         const slot=k(book.source,row.id);
         if(premieres.has(slot)&&row.available)premiered.add(slot);
       }
@@ -223,7 +336,7 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
       if(!book||!count(row.season))return;
       const mature=!!(row.adult||row.id&&rated({source:book.source,id:row.id}).adult);
       if(!adult&&mature)return;
-      if(!row.available&&known(book.source,row.id))return;
+      if(!row.available&&(known(book.source,row.id)||superseded.has(k(book.source,row.id))))return;
       const {events,...base}=book;
       // 未上线的目标不能用来导航。标题展示目标季或系列名，跳转仍沿用可打开的来源季。
       if(!book.localSchedule&&row.season!==book.season){
@@ -284,5 +397,55 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
     }
     return {items};
   }
-  return {observe,list,reserved};
+  // 内部日历刷新用服务端订阅行取证，禁止用名称或别的账号的观察记录推断。
+  function snapshot({owner,source,vod_id:id,created_at:started}){
+    const row=read.get('subscription',owner,source,id);
+    if(row?.started!==started)return null;
+    const info=parse(row.info);
+    if(!Array.isArray(info?.next)||!count(info.season)||!info.firstId)return null;
+    const today=cnDate(now());
+    const next=info.next.map(r=>({...r,detected:firstPlayable(r,source,id,info.season,today)}));
+    return {season:info.season,firstId:info.firstId,seasonsAt:info.seasonsAt,next,stamp:row.info};
+  }
+  // 用同一账号、同一首季的其他发起季补足当前季本身的上线证据。先取各季最早一次发现，
+  // 再比较哪一季最后上线。旧记录只有日期时，不用检查顺序、下载时间或季号打破同日平局。
+  function latestRelease(owner,table,discovered=[],at=now(),officialTimes){
+    const events=new Map(),today=cnDate(at);
+    let conflict=false;
+    function add(id,date,time,publishedAt){
+      const item=events.get(id)||{id,date,time};
+      if(date<item.date){item.date=date;item.time=time;}
+      else if(date===item.date)item.time=Math.min(item.time,time);
+      if(count(publishedAt)&&publishedAt<=at){
+        if(item.publishedAt && item.publishedAt!==publishedAt)conflict=true;
+        item.publishedAt=publishedAt;
+      }
+      events.set(id,item);
+    }
+    const playable=new Map(table.playable.map(row=>[row.id,row.season]));
+    for(const {series,info:raw} of related.all(owner,table.firstId)){
+      const info=parse(raw);
+      if(!Array.isArray(info?.next)||playable.get(series)!==info.season)continue;
+      for(const row of info.next){
+        const date=firstPlayable(row,'hongguo',series,info.season,today);
+        if(!date)continue;
+        if(playable.get(row.id)!==row.season)return {conflict:true};
+        const time=row.detectedAt;
+        add(row.id,date,count(time)&&time<=at&&cnDate(time)===date?time:0,row.publishedAt);
+      }
+    }
+    for(const id of discovered)add(id,today,at,officialTimes?.get(id));
+    if(conflict)return {conflict:true};
+    // 时间来源统一后再比较。旧缓存只有首次发现日时，不能把它误当官网首播日。
+    if(events.size && [...events.values()].every(r=>r.publishedAt)){
+      const [first,second]=[...events.values()].sort((a,b)=>b.publishedAt-a.publishedAt);
+      return first.publishedAt===second?.publishedAt?{conflict:true}:first;
+    }
+    const ordered=[...events.values()].sort((a,b)=>b.date.localeCompare(a.date)||b.time-a.time);
+    const first=ordered[0];
+    if(!first)return null;
+    return ordered.some(r=>r!==first&&r.date===first.date&&(!r.time||r.time===first.time))?
+      {conflict:true}:first;
+  }
+  return {observe,list,reserved,review,snapshot,latestRelease};
 }

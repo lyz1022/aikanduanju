@@ -16,6 +16,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { withTimeout } from "./util.mjs";
 import { probeMp4Head } from "./mp4.mjs";
+import { failureFields } from "./download-failure.mjs";
 import { matchesVariant } from "./download-quality.mjs";
 import { probeDownloadVideoInfo } from "./download-video-info.mjs";
 import { byteRange } from "./stream.mjs";
@@ -730,7 +731,7 @@ export function createDownloads({
   function publicEpisode(task,ep,position) {
     const index=Number.isInteger(ep.index)?ep.index:position;
     return {index,name:ep.name,epId:ep.epId,status:ep.status,bytes:Number(ep.bytes)||0,total:Number(ep.total)||0,
-      error:ep.error||"",codec:ep.codec||"",quality:ep.quality||"",fallback:ep.fallback||"",
+      ...(ep.status==="failed" ? failureFields(ep.error) : {error:""}),codec:ep.codec||"",quality:ep.quality||"",fallback:ep.fallback||"",
       file:ep.status==="done"&&ep.file?"/api/downloads/"+task.id+"/episodes/"+index:""};
   }
 
@@ -779,7 +780,7 @@ export function createDownloads({
     const failed=[];
     if(stat.failed)task.episodes.forEach((ep,i)=>{
       if(ep.status==="failed")failed.push({index:Number.isInteger(ep.index)?ep.index:i,
-        epId:ep.epId,name:ep.name,error:ep.error||"",status:"failed"});
+        epId:ep.epId,name:ep.name,...failureFields(ep.error),status:"failed"});
     });
     return failed;
   }
@@ -1309,6 +1310,7 @@ export function createDownloads({
         }
         const tail = stderr.replace(/https?:\/\/[^\s'"]+/gi, "[媒体地址]").trim().split(/\r?\n/).filter(Boolean).slice(-3).join(" ").slice(0, 300);
         const error = new Error("ffmpeg 处理失败（" + (signal || "退出码 " + code) + "）" + (tail ? "：" + tail : ""));
+        if (args.includes("-xerror") && task._stagedEpisode) error.transcoding = true;
         if (args.includes("h264_qsv") || args.includes("h264_vaapi")) {
           // 多行诊断的尾部可能只有退出码。优先识别磁盘错误，只有明确的设备或编码失败才允许重试。
           if (/no space left on device|disk quota exceeded/i.test(stderr)) error.code = "ENOSPC";
@@ -2741,7 +2743,8 @@ export function createDownloads({
             }
             episode.status = "failed";
             episode.bytes = 0;
-            episode.error = String((error && error.message) || error).slice(0, 300);
+            // 只保存固定文案，远端响应与 FFmpeg 原始输出不进入任务、日志和重试提示。
+            episode.error = failureFields(error).error;
             log(JSON.stringify({ event: "download_episode_failed", taskId: task.id, index: episode.index, message: episode.error }));
           } finally {
             storage.release(task);

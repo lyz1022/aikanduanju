@@ -4,7 +4,8 @@ import { fail } from "./errors.mjs";
 import { isMature } from "./recommend-pool.mjs";
 import { seasonTable, seasonMismatch } from "./subscriptions.mjs";
 import { episodeNumber } from "./episode-gaps.mjs";
-import { confirmsRelease } from "./release-changes.mjs";
+import { confirmsRelease, sameSeasonTables } from "./release-changes.mjs";
+import { canReplaceReservation, confirmsReservationRelease } from "./reservation-release.mjs";
 
 const source = "hongguo";
 const validId = id => typeof id === "string" && /^[1-9]\d{9,29}$/.test(id);
@@ -13,6 +14,17 @@ const active = t => ["queued", "running", "merging", "paused"].includes(t.status
 const available = row => row.playable === true && Number.isSafeInteger(row.episodes) && row.episodes > 0 && !row.status;
 const pending = row => row.playable === false && row.episodes === 0 && row.status !== "暂不可播放";
 const unknown = "上线时间未公布";
+const checkMessages={
+  network:"连接红果失败，请稍后重试",
+  timeout:"红果分季信息查询超时，请稍后重试",
+  unavailable:"红果数据源暂不可用，请检查数据源设置",
+  rejected:"红果暂时拒绝了分季查询，请稍后重试",
+  incomplete:"红果分季表暂不完整，已保留上次排期",
+  replacement:"预约剧号已变更，待核实新季详情后再下载",
+  directory:"新季分集目录尚未核实，已保留原预约",
+  conflict:"分季归属有冲突，未加入下载",
+  invalid:"暂未核实官方分季信息，请稍后重试"
+};
 const blocked = message => ({ok:true, state:"blocked", message, releaseText:""});
 const existing = queued => ({ok:true, state:"existing", message:queued ? "本季已有下载任务" : "本季已在本地观看中", releaseText:"已上线"});
 
@@ -81,7 +93,7 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
     const s=state(ctx,row);
     if (s.conflict || (s.mature && !ctx.adult)) return blocked("未能核实本季归属，未加入下载");
     if (s.queued || s.local) return existing(s.queued);
-    if (s.recorded || wasCleaned(source,row.id)) return blocked("本季已有历史记录，请在原任务或本地观看中处理");
+    if (s.recorded || wasCleaned(source,row.id) || previousBlocked(ctx,entry)) return blocked("本季已有历史记录，请在原任务或本地观看中处理");
     if (row.season<=ctx.last && (!reservedSeason(entry) || entry.id!==row.id || entry.season!==row.season))
       return blocked("只能从此处检查后续新季或已核实的预约季");
     if (protectedGroup(ctx) || downloads.migrationBlocked?.(source,row.id) || downloads.hasPendingOrder?.(source,row.id)) return blocked("请先核对本地档案和分集顺序");
@@ -102,9 +114,17 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
     return result;
   }
 
+  // 旧预约有过真实任务、清理、改号或迁移记录时，新剧号不能绕开原有保护。
+  function previousBlocked(ctx,entry){
+    const old=entry.reservation?.previousId;
+    return !!old && (wasCleaned(source,old) || downloads.migrationBlocked?.(source,old) ||
+      downloads.hasPendingOrder?.(source,old) || ctx.tasks.some(t=>t.source===source && t.seriesId===old ||
+        t.archiveSource===source && t.archiveSeriesId===old));
+  }
+
   function eligible(ctx,row){
     const st=state(ctx,row);
-    if(st.conflict||st.local||st.recorded&&!st.queued||wasCleaned(source,row.id))return;
+    if(st.conflict||st.local||st.recorded&&!st.queued||wasCleaned(source,row.id)||previousBlocked(ctx,row))return;
     return st;
   }
 
@@ -116,6 +136,7 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
       if(!st||st.mature&&!ctx.adult)continue;
       // 只有服务端追剧日历合并时需要预约剧号。普通列表和公开排期继续只返回季号。
       items.push({source,season:row.season,...(withTargets&&{id:row.id,comparedAt:row.comparedAt}),
+        ...(withTargets&&row.reservation?.previousId&&{previousId:row.reservation.previousId}),
         ...(releasePolicy&&ctx.uid!=null&&{tracking:releasePolicy(ctx.uid,ctx.parents.map(p=>p.id),row.id)}),
         releaseText:row.releaseText,available:row.available,queued:st.queued,
         ...(row.change&&{change:row.change,previousText:row.previousText}),...(row.verifying&&{verifying:true}),
@@ -174,7 +195,7 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
   // 只交给既有订阅检查。排期失效、本地归属变化或出现清理记录均使排队中的提示失效。
   function notify(ctx,entry,{generation,validUntil}){
     const {parentId,groupId,season,seriesDir,adult,known}=ctx;
-    const reservation=entry.season<=ctx.last && reservedSeason(entry)?{...entry.reservation}:null;
+    const reservation=(entry.season<=ctx.last || entry.reservation?.previousId) && reservedSeason(entry)?{...entry.reservation}:null;
     const isCurrent=()=>{
       if(stopped || now()>=validUntil)return false;
       const current=anchor({parentId,groupId,season,seriesDir,adult,known});
@@ -188,14 +209,65 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
       ...(reservation&&{reservation})});
   }
 
-  function observe(ctx,{rows,reason,cached},background=false){
+  // 只为确实变号的未播预约额外反查一次。浏览命中缓存不升级证据，
+  // 也不在网络请求期间写排期。调用方在提交前重新确认最新请求和本地归属。
+  async function readObservation(ctx,fresh){
+    const result=await readTable(ctx.parentId,fresh);
+    const {rows}=result;
+    if(stopped || !store || result.cached || result.reason || !catalog.detail)return result;
+    const before=store.get(ctx);
+    if(!before?.version || before.calendarStatus.lastSuccessAt===null || !verify(ctx,rows))return result;
+    const details=new Map();
+    for(const entry of before.entries){
+      if(entry.available || !reservedSeason(entry))continue;
+      const target=rows.find(r=>r.season===entry.season);
+      if(!canReplaceReservation({reservation:entry.reservation,rows,parentId:ctx.parentId,parentSeason:ctx.season,target}))continue;
+      try{
+        const detail=await catalog.detail(source,target.id,{metadataOnly:true,freshSeason:true});
+        details.set(target.id,{detail});
+      }catch(error){
+        const reason=["TIMEOUT","ETIMEDOUT","ECONNABORTED"].includes(error?.code)?"timeout":
+          error?.code==="EPISODE_CONFLICT"?"directory":"network";
+        details.set(target.id,{reason});
+      }
+    }
+    return {...result,details};
+  }
+
+  function observe(ctx,{rows,reason,cached,details},background=false){
     const before=store?.get(ctx);
     // 详情可能复用选择器的十分钟缓存。缓存命中不计新尝试，也不能使失败记录重新可用。
     if(cached && before)return savedSchedule(ctx);
     const table=verify(ctx,rows);
     // 特别篇可能比编号更小的正季先上线。只有在完整季表里确实预约过的同一季，
     // 才允许在已入库最大季号之前出现，普通未选旧季不会因一次扫描变成追季候选。
-    const previous=(before?.entries||[]).filter(r=>r.season>ctx.last || reservedSeason(r)&&eligible(ctx,r));
+    const original=(before?.entries||[]).filter(r=>r.season>ctx.last || reservedSeason(r)&&eligible(ctx,r));
+    const previous=original.map(entry=>{
+      const target=table && rows.find(r=>r.season===entry.season);
+      if(!target || target.id===entry.id || cached || reason)return entry;
+      const input={reservation:entry.reservation,rows,parentId:ctx.parentId,parentSeason:ctx.season,target};
+      const proof=details?.get(target.id);
+      if(entry.available || !reservedSeason(entry) || !before.version || before.calendarStatus.lastSuccessAt===null ||
+         !canReplaceReservation(input) || original.some(r=>r.id===target.id) ||
+         !before.parents.every(p=>rows.some(r=>p.id===r.id&&p.season===r.season&&available(r)))){
+        reason="conflict";
+        return entry;
+      }
+      const reservation={...entry.reservation,id:target.id,previousId:entry.id};
+      const detail=proof?.detail;
+      if(!confirmsReservationRelease({...input,detail})){
+        reason=proof?.reason || (!detail?.seasonLookupOk?"replacement":
+          detail.id!==target.id || !sameSeasonTables(rows,detail.seasons)?"conflict":"directory");
+        return entry;
+      }
+      if(protectedGroup(ctx) || !eligible(ctx,target) || previousBlocked(ctx,{reservation}) ||
+        downloads.migrationBlocked?.(source,target.id) || downloads.hasPendingOrder?.(source,target.id)){
+        reason="conflict";
+        return entry;
+      }
+      const adult=entry.adult || isMature(detail) || detail.seasons.some(r=>r.id===target.id && isMature(r));
+      return {...entry,id:target.id,reservation,...(adult&&{adult:true})};
+    });
     const fresh=[];
     if(table)for(const row of rows){
       if(!available(row) && !pending(row))continue;
@@ -214,10 +286,15 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
     const empty=Array.isArray(rows) && !rows.length;
     // 任一已知本地季或预约被漏掉，整组保留上次可信记录，不将残表中新出现的可播行放行。
     if(!reason && !Array.isArray(rows))reason="network";
-    if(!reason && !empty && (!table || rows.some(r=>!available(r) && !pending(r) && r.status!=="暂不可播放")))reason="invalid";
-    if(!reason && (merged.some(r=>r.stale) || (empty?ctx.parents.length>1:!includesParents(ctx,table))))reason="short";
-    const status=reason?(["short","invalid"].includes(reason)?"partial":"failed"):empty?"empty":"ok";
-    const entries=reason?previous:merged;
+    if(!reason && !empty && !table)reason=rows.some(r=>r?.id===ctx.parentId)?"conflict":"incomplete";
+    if(!reason && !empty && rows.some(r=>!available(r) && !pending(r) && r.status!=="暂不可播放"))reason="invalid";
+    if(!reason && (empty?ctx.parents.length>1:!includesParents(ctx,table)))reason="incomplete";
+    if(!reason && merged.some(r=>r.stale)){
+      const missing=previous.find(old=>!fresh.some(r=>r.id===old.id && r.season===old.season));
+      reason=!missing?"short":rows.some(r=>r.id===missing.id || r.season===missing.season)?"conflict":"incomplete";
+    }
+    const status=reason?(["short","invalid","incomplete","replacement","directory","conflict"].includes(reason)?"partial":"failed"):empty?"empty":"ok";
+    const entries=reason?original:merged;
     const hints=background && !reason && table && notifyRelease && !protectedGroup(ctx)?
       entries.filter(r=>r.available && !r.notified && !canAdd(ctx,r)):[];
     for(const entry of hints)entry.notified=true;
@@ -249,7 +326,7 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
     const ticket=Symbol();
     inflight.set(id,ticket);
     try{
-      const result=await readTable(original.parentId,background);
+      const result=await readObservation(original,background);
       if(stopped)return {ok:true,items:[]};
       const ctx=anchor(original);
       if(!ctx)return {ok:true,items:[]};
@@ -260,7 +337,8 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
         if(!item.verifying||!eligible(ctx,item))continue;
         if(stopped||inflight.get(id)!==ticket||now()>=observed.validUntil)break;
         const row=result.rows.find(r=>r.id===item.id);
-        const detail=await catalog.detail(source,row.id,{metadataOnly:true,freshSeason:true}).catch(()=>null);
+        const detail=result.details?.get(row.id)?.detail ??
+          await catalog.detail(source,row.id,{metadataOnly:true,freshSeason:true}).catch(()=>null);
         if(inflight.get(id)===ticket)confirm(ctx,result.rows,row,detail,observed,true);
       }
       return {ok:true,items,calendarStatus,...(calendarStatus && !calendarStatus.trusted && {message:"暂未取得可信的分季信息"})};
@@ -324,7 +402,7 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
     // 并发点按共用一次新季表读取。更晚的独立查询已接管时，慢响应不得覆盖其失败或短表。
     let ticket=inflight.get(ctx.groupId);
     if(ticket?.parentId!==seriesId){
-      ticket={parentId:seriesId,request:readTable(seriesId,true),readers:0};
+      ticket={parentId:seriesId,request:readObservation(ctx,true),readers:0};
       inflight.set(ctx.groupId,ticket);
     }
     ticket.readers++;
@@ -334,12 +412,14 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
     const {rows}=result;
     const current=anchor(ctx);
     if(!current || stopped)return blocked("本地剧目已变化，请重新打开");
+    if(result.cached)return blocked("未取得最新分季表，请稍后重试");
     const {table:parent,entries,trusted,generation,validUntil,calendarStatus}=observe(current,result);
     const unconfirmed=message=>({...blocked(message),...(calendarStatus&&{calendarStatus})});
     const row=parent && rows.find(r=>r.season===season);
-    if (!row) return unconfirmed("暂未核实官方分季信息，请稍后重试");
+    const reason=checkMessages[calendarStatus?.reason];
+    if (!row) return unconfirmed(reason||checkMessages.incomplete);
     const stored=entries.find(r=>r.season===season);
-    if(stored && (stored.id!==row.id || (!adult && stored.adult)))return unconfirmed("未能核实本季归属，未加入下载");
+    if(stored && (stored.id!==row.id || (!adult && stored.adult)))return unconfirmed(reason||checkMessages.conflict);
     const stop=canAdd(current,row,stored);
     if (stop) return stop;
     if (!available(row)) {
@@ -350,8 +430,9 @@ export function createOfflineSeasons({db,downloads,catalog,excluded,wasCleaned,c
     // 官方剧号移至其他季、同季换剧号以及尚未恢复的旧记录都不能作为本次下载凭据。
     const approved=list=>list?.some(r=>r.id===row.id && r.season===season && r.available &&
       !r.stale && (adult || !r.adult));
-    if(!trusted || !approved(entries))return unconfirmed("分季信息已变化，请重新核实");
-    const detail=await catalog.detail(source,row.id,{metadataOnly:true,freshSeason:true}).catch(()=>null);
+    if(!trusted || !approved(entries))return unconfirmed(reason||"分季信息已变化，请重新核实");
+    const detail=result.details?.get(row.id)?.detail ??
+      await catalog.detail(source,row.id,{metadataOnly:true,freshSeason:true}).catch(()=>null);
     if (!detail?.builtin || detail.source!==source || detail.id!==row.id || (!adult && isMature(detail)))
       return blocked("未能核实本季详情，请稍后重试");
     const table=verify(current,detail.seasons) && seasonTable(detail);

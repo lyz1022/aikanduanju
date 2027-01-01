@@ -324,19 +324,19 @@
       <p>自动匹配 AMD64 或 ARM64，无需登录 GitHub。<code>ghcr.io/lyz1022/aikanduanju:<span id="active-tag">latest</span></code>　<a href="https://github.com/lyz1022/aikanduanju/blob/main/docs/2026-12-27-Docker部署与维护.md#以后如何更新" class="inline">更新说明</a></p>
     </div>
     <div class="steps" id="terminal-route" hidden>
-      <p>使用 2.6.4 发布附件。填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
+      <p>使用 2.6.7 发布附件。填好下方设置，点击「复制部署命令」，在 Docker 主机上粘贴运行。自动识别架构、下载并校验镜像，写入配置后启动。<button type="button" id="view-command">查看命令</button></p>
       <p>自动模式会在本机 Linux x86-64 上尝试读取显卡组号。需要 Docker Compose、curl 和 SHA-256 工具。请在可写目录首次安装，检测到同名项目时退出，保留现有服务。</p>
     </div>
     <div class="steps" id="build-route" hidden>
-      <p>支持 Git 构建的 Compose 管理器只需粘贴下方配置。主机会从 GitHub 获取 2.6.4 源码并构建镜像，首次构建需要联网和额外磁盘空间。</p>
+      <p>支持 Git 构建的 Compose 管理器只需粘贴下方配置。主机会从 GitHub 获取 2.6.7 源码并构建镜像，首次构建需要联网和额外磁盘空间。</p>
       <p id="build-default">支持用 URL 导入 Compose 文件时，可<button type="button" id="build-link">复制默认配置链接</button>。链接仅限默认本机配置，修改设置后请复制或下载下方 YAML。</p>
     </div>
     <div class="steps" id="manual-route" hidden>
-      <p>选择 2.6.4 镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
+      <p>选择 2.6.7 镜像导入 Docker，再导入下方配置。管理器支持从 URL 导入镜像包时，可直接粘贴镜像链接。只有「拉取镜像」时，请下载文件后导入。</p>
       <div class="files">
-        <span><a id="amd-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.4/aikanduanju-2.6.4-linux-amd64.tar">Intel / AMD 镜像</a><button type="button" data-link="amd-file">复制链接</button></span>
-        <span><a id="arm-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.4/aikanduanju-2.6.4-linux-arm64.tar">ARM64 镜像</a><button type="button" data-link="arm-file">复制链接</button></span>
-        <span id="manual-default"><a id="default-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.4/compose.yaml">默认本机配置</a><button type="button" data-link="default-file">复制链接</button></span>
+        <span><a id="amd-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.7/aikanduanju-2.6.7-linux-amd64.tar">Intel / AMD 镜像</a><button type="button" data-link="amd-file">复制链接</button></span>
+        <span><a id="arm-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.7/aikanduanju-2.6.7-linux-arm64.tar">ARM64 镜像</a><button type="button" data-link="arm-file">复制链接</button></span>
+        <span id="manual-default"><a id="default-file" href="https://github.com/lyz1022/aikanduanju/releases/download/v2.6.7/compose.yaml">默认本机配置</a><button type="button" data-link="default-file">复制链接</button></span>
       </div>
     </div>
     <p id="copy-alt" hidden role="status"><label>请手动复制下方内容<textarea readonly rows="3"></textarea></label></p>
@@ -378,7 +378,7 @@
             <p class="help" id="media-help">留空使用 Docker 数据卷。单独保存时，请填主机上已建好的专用目录，允许 UID 1000 写入。</p>
             <div id="tag-row">
               <label>镜像版本（选填）<input type="text" id="tag" placeholder="latest" spellcheck="false" autocapitalize="off" aria-describedby="tag-help problem"></label>
-              <p class="help" id="tag-help">留空跟随最新正式版。要固定版本，请填写已发布的数字版本号，例如 2.6.4。</p>
+              <p class="help" id="tag-help">留空跟随最新正式版。要固定版本，请填写已发布的数字版本号，例如 2.6.7。</p>
             </div>
           </div>
         </details>
@@ -424,23 +424,23 @@ volumes=$(docker volume ls -q --filter 'name=^aikanduanju_aikan-data$')
 </script>
 <script type="text/plain" id="import-script">
 #!/bin/sh
-# 爱看短剧 2.6.4。自动选择并校验发布镜像。
+# 爱看短剧 2.6.7。自动选择并校验发布镜像。
 set -eu
-tag='aikanduanju:2.6.4'
+tag='aikanduanju:2.6.7'
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 target=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') || fail '请先启动 Docker 并确认当前用户有访问权限。'
 case "$target" in
   linux/amd64)
     arch=amd64
-    expected=12ae8956601075eb4a6e33e699aa991c54dcc7baceeecb72dff0bb50d0045873
-    manifest=4c498989685715b0832efb473f99c7e04b9fbae9998d360415d8c0e3abf12922
-    config=fe58e044069ebf458f82bfba690180d13ad773d6c0c42996d1974c44c8c7c7e4
+    expected=10e0be157c2d222a84e9d693c6b26a06066007d5671313e06129fcbf87616dce
+    manifest=d067356bc771c8787523875e70500a43a2cf9f0c28b1f4b62de06f3209d2ded0
+    config=18a8cf87c8aa5d53aa1dc89c25aa84af422b09e074ee437ca18978239d08d60e
     ;;
   linux/arm64)
     arch=arm64
-    expected=9b12afbf8c8ace02e4858a97e8fa31ea5002a8a39d765d3c00c5abc1090575c4
-    manifest=71ab79e6e6779fd8d6f51942e53c5206fe5585323e7925d0e61520c229938487
-    config=f160afde7dd1d06cb700ec2acdeddcc88b6d926fe8caa6b237c969425261ad04
+    expected=b50eaf634ba861c8dcd284662b5ecb329eaaf04a215d59f471b14d38f884f04d
+    manifest=9bd82cb2bcfd788a3560c228261b958893a6b706e51420118ed8a7268266a0d1
+    config=4dabc5a0f91e6b1475d9838138abf76ad473312d97b287d5e4e1c3d1b2b00e04
     ;;
   *) fail '请使用 Linux AMD64 或 ARM64 版 Docker。' ;;
 esac
@@ -469,7 +469,7 @@ import_image() {
   trap 'exit 1' HUP INT TERM
   echo "正在从 GitHub 下载 $target 镜像…"
   curl -q -fL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 25 -o "$tmp/image.tar" \
-    "https://github.com/lyz1022/aikanduanju/releases/download/v2.6.4/aikanduanju-2.6.4-linux-$arch.tar"
+    "https://github.com/lyz1022/aikanduanju/releases/download/v2.6.7/aikanduanju-2.6.7-linux-$arch.tar"
   actual=$(hash_file "$tmp/image.tar")
   [ "${actual%% *}" = "$expected" ] || fail '镜像校验失败，已停止导入。'
   docker image load -i "$tmp/image.tar"
@@ -477,7 +477,7 @@ import_image() {
   verify_id "$existing"
 }
 import_image
-echo '爱看短剧 2.6.4 镜像已就绪。'
+echo '爱看短剧 2.6.7 镜像已就绪。'
 </script>
 <script type="text/plain" id="gpu-script">
 # 仅处理当前 Linux 主机的本地 Docker，远程引擎不能使用本机设备和组号。
@@ -504,9 +504,9 @@ fi
 <script type="text/plain" id="start-script">
 umask 077
 mkdir ./aikanduanju
-cat > ./aikanduanju/compose.yaml <<'AIKAN_CONFIG_264'
+cat > ./aikanduanju/compose.yaml <<'AIKAN_CONFIG_267'
 @YAML@
-AIKAN_CONFIG_264
+AIKAN_CONFIG_267
 @GPU@
 docker compose -p aikanduanju -f ./aikanduanju/compose.yaml config --quiet
 docker compose -p aikanduanju -f ./aikanduanju/compose.yaml up -d
@@ -539,7 +539,7 @@ echo '首次登录请立即修改管理员密码。'
     const lines = [
       'services:',
       '  aikanduanju:',
-      '    image: aikanduanju:2.6.4  # 导入后核对名称和标签',
+      '    image: aikanduanju:2.6.7  # 导入后核对名称和标签',
       '    pull_policy: never         # 只用本地镜像',
       '    restart: unless-stopped',
       '    cpus: ' + cpu + '                  # 建议双核，可改为 1、1.5、4 等，填 0 不额外限核',
@@ -698,7 +698,7 @@ echo '首次登录请立即修改管理员密码。'
     yaml = compose({ip, webPort, quota, directory, acceleration, driver, hardware, group: gid.value === '' ? '' : String(Number(gid.value))});
     if (route === 'registry') {
       if (!validVersion) {
-        return invalid(tag, '请填写已发布的数字版本号，如 2.6.4，或留空跟随 latest。');
+        return invalid(tag, '请填写已发布的数字版本号，如 2.6.7，或留空跟随 latest。');
       }
       if (gpu.value === 'amd' && version !== 'latest') {
         const [major, minor, patch] = version.split('.').map(Number);
@@ -712,8 +712,8 @@ echo '首次登录请立即修改管理员密码。'
         '    pull_policy: ' + policy + '\n' + yaml.slice(yaml.indexOf('    restart:'));
     } else if (route === 'build') {
       yaml = yaml.slice(0, yaml.indexOf('    image:')) +
-        '    # 首次启动从 GitHub 下载 2.6.4 源码并构建，需要联网\n' +
-        '    build:\n      context: "https://github.com/lyz1022/aikanduanju.git#v2.6.4"\n' +
+        '    # 首次启动从 GitHub 下载 2.6.7 源码并构建，需要联网\n' +
+        '    build:\n      context: "https://github.com/lyz1022/aikanduanju.git#v2.6.7"\n' +
         yaml.slice(yaml.indexOf('    restart:'));
     }
     problem.hidden = true;
@@ -761,9 +761,9 @@ echo '首次登录请立即修改管理员密码。'
       .replace('@ADDRESS@', () => byId('address').textContent)
       .replace('@YAML@', () => yaml.trimEnd()) : '';
     // Quoted here-documents keep shell metacharacters in media paths literal.
-    return "sh <<'AIKAN_INSTALL_264'\n" +
+    return "sh <<'AIKAN_INSTALL_267'\n" +
       loader.replace('\nimport_image\n', () => '\n' + before + 'import_image\n') +
-      after + '\nAIKAN_INSTALL_264\n';
+      after + '\nAIKAN_INSTALL_267\n';
   }
   const routeToggle = byId('route-toggle'), otherRoutes = byId('other-routes');
   function toggleRoutes(open) {

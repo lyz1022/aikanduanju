@@ -141,7 +141,12 @@ test("同集在线 720P 首份缓存不被下载的多接口补查污染，下�
 test("合成新任务从候选到入库，在线旧档保持不变，文件逐字节直存且不保存取流地址",async t=>{
   if (spawnSync("ffmpeg",["-version"]).status!==0) return t.skip("requires ffmpeg");
   const root=await fs.mkdtemp(join(tmpdir(),"quality-flow-"));
-  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  // 完成事件后下载器还会提交最终索引，先排空写入再回收样本目录。
+  let manager;
+  t.after(async()=>{
+    try{await manager?.shutdown();}
+    finally{await fs.rm(root,{recursive:true,force:true});}
+  });
   await fs.mkdir(join(root,"downloads"));
   await fs.writeFile(join(root,"downloads/settings.json"),JSON.stringify({
     subdir:"fixture",library:{keepEpisodes:true,nfo:false,poster:false,fanart:false}
@@ -169,7 +174,7 @@ test("合成新任务从候选到入库，在线旧档保持不变，文件逐�
   assert.equal(playback.tiers[0].bitrate,2000000);
   const catalog={async detail(){return {source,id,title:"样片",builtin:true,totalEpisodes:1,
     episodes:[{id:epId,name:"第1集"}]}}};
-  const manager=createDownloads({dataDir:root,catalog,provider:{
+  manager=createDownloads({dataDir:root,catalog,provider:{
     async stream(key,options) {
       const selected=await provider.stream(key,options);
       const file=videos.find(v=>v.data.length===selected.total);

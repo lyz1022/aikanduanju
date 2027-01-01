@@ -67,20 +67,65 @@ function timeScale(header) {
   return scale;
 }
 
-// HEVC 重排时媒体时长可能长于所有视频样本的时长。此时只接受单个正常速度的
-// 播放区间，其时长必须等于样本时长换算到电影时标并向上取整的结果。
-function checkEdit(movie, track, ticks, scale) {
+// 只有原本无法核实的剪辑才展开显示时间表。固定样本大小和重复计数均可把
+// 数十亿帧压缩到很小的文件头，先将时间戳数组限定在 2 MiB 内。
+function checkPresentation(stts, ctts, frames, start, declared) {
+  const version = ctts.readUInt32BE(0);
+  requireValid(version === 0 || version === 0x01000000);
+  requireValid(ctts.length === 8 + ctts.readUInt32BE(4) * 8);
+  requireValid(frames <= VIDEO_INFO_HEAD_BYTES / Float64Array.BYTES_PER_ELEMENT);
+  const times = new Float64Array(frames);
+  let pos = 8, remaining = 0, offset = 0, frame = 0, dts = 0;
+  let last = -1, tail = 0;
+  for (let i = 8; i < stts.length; i += 8) {
+    const count = stts.readUInt32BE(i), delta = stts.readUInt32BE(i + 4);
+    for (let j = 0; j < count; j++) {
+      if (!remaining) {
+        requireValid(pos + 8 <= ctts.length);
+        remaining = ctts.readUInt32BE(pos);
+        requireValid(remaining && remaining <= frames - frame);
+        offset = version ? ctts.readInt32BE(pos + 4) : ctts.readUInt32BE(pos + 4);
+        pos += 8;
+      }
+      const pts = dts + offset;
+      requireValid(Number.isSafeInteger(pts) && pts >= 0);
+      times[frame++] = pts;
+      // 最后显示的帧未必最后解码。显示区间以这帧自身的解码间隔结束。
+      if (pts > last) { last = pts; tail = delta; }
+      dts += delta;
+      remaining--;
+    }
+  }
+  requireValid(remaining === 0 && pos === ctts.length && frame === frames);
+  requireValid(BigInt(last) + BigInt(tail) === start + BigInt(declared));
+  times.sort();
+  requireValid(BigInt(times[0]) === start);
+  for (let i = 1; i < frames; i++) requireValid(times[i] > times[i - 1]);
+}
+
+// 只接受单段正常速度剪辑。保留按解码时长校验的路径；可变间隔重排还可由
+// 完整显示时间表、媒体时长、轨道时长与剪辑起止共同证明，不设时间容差。
+function checkEdit(movie, track, table, {ticks, scale, declared, stts, frames}) {
   const elst = one(boxes(one(track, "edts")), "elst");
   const version = elst.readUInt32BE(0);
   requireValid((version === 0 || version === 0x01000000) && elst.length === (version ? 28 : 20));
   requireValid(elst.readUInt32BE(4) === 1 && elst.readUInt32BE(elst.length - 4) === 0x10000);
-  requireValid(version ? elst.readBigInt64BE(16) >= 0n : elst.readInt32BE(12) >= 0);
+  const start = version ? elst.readBigInt64BE(16) : BigInt(elst.readInt32BE(12));
+  requireValid(start >= 0n);
   const duration = version ? elst.readBigUInt64BE(8) : BigInt(elst.readUInt32BE(8));
   const movieScale = timeScale(one(movie, "mvhd"));
-  requireValid(duration === (BigInt(ticks) * BigInt(movieScale) + BigInt(scale) - 1n) / BigInt(scale));
+  const movieTicks = n => (BigInt(n) * BigInt(movieScale) + BigInt(scale) - 1n) / BigInt(scale);
+  if (duration === movieTicks(ticks)) return;
+  requireValid(duration === movieTicks(declared));
+  const tkhd = one(track, "tkhd");
+  requireValid(tkhd[0] === 0 || tkhd[0] === 1);
+  const trackDuration = tkhd[0] ? tkhd.readBigUInt64BE(28) : BigInt(tkhd.readUInt32BE(20));
+  requireValid(trackDuration === duration && duration !== (tkhd[0] ? 0xffffffffffffffffn : 0xffffffffn));
+  checkPresentation(stts, one(table, "ctts"), frames, start, declared);
 }
 
-function timing(mdhd, stts, movie, track) {
+function timing(mdhd, table, movie, track) {
+  const stts = one(table, "stts");
   const scale = timeScale(mdhd);
   const version = mdhd.readUInt32BE(0);
   requireValid(mdhd.length >= (version ? 36 : 24));
@@ -96,7 +141,7 @@ function timing(mdhd, stts, movie, track) {
   }
   requireValid(Number.isSafeInteger(ticks) && Number.isSafeInteger(declared) && ticks <= declared);
   requireValid(version || declared !== 0xffffffff);
-  if (ticks < declared) checkEdit(movie, track, ticks, scale);
+  if (ticks < declared) checkEdit(movie, track, table, {ticks, scale, declared, stts, frames});
   return { frames, scale, ticks };
 }
 
@@ -138,7 +183,7 @@ export function probeDownloadVideoInfo(head, totalBytes) {
     const table = boxes(one(boxes(one(video.media, "minf")), "stbl"));
     if (table.some(part => part.type === "stz2")) return null;
     const picture = description(one(table, "stsd"));
-    const { frames, scale, ticks } = timing(one(video.media, "mdhd"), one(table, "stts"), movie, video.track);
+    const { frames, scale, ticks } = timing(one(video.media, "mdhd"), table, movie, video.track);
     const duration = ticks / scale, fps = frames / duration;
     requireValid(fps >= 1 && fps <= 240);
     const bytes = videoBytes(one(table, "stsz"), frames);

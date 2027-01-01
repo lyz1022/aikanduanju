@@ -71,8 +71,27 @@ export function createSeasonMonitor({ followLog, db, catalog, downloads, canDown
       save.run(uid, id, now(), JSON.stringify({...old, verified:undefined}));
       return;
     }
+    const sample={kind:'follow',owner:uid,source:'hongguo',id,started:follow.created_at,rows};
+    const changes=await followLog?.review?.(sample,key=>inFlight.get(key)||
+      catalog.detail('hongguo',key,{metadataOnly:true,freshSeason:true}));
+    const current=read.get(uid,id);
+    if(stopped||!settings()?.detectSeasons||current?.created_at!==follow.created_at||
+        current.snapshot!==follow.snapshot)return;
     const marked = new Set(old.items.filter(s=>s.adult).map(s=>s.id));
     const known = new Set(old.known);
+    const blocked=key=>changes?.get(key)?.reason;
+    const protectedId=key=>downloads.migrationBlocked?.("hongguo",key)||downloads.hasPendingOrder?.("hongguo",key)||
+      downloads.isPaused?.("hongguo",key);
+    for(const [target,change] of changes||[]){
+      if(change.adult)marked.add(target);
+      if(!change.detail)continue;
+      if(known.has(change.previousId)||subscribed(uid,'hongguo',change.previousId)||
+          tracked(true).has(change.previousId))known.add(target);
+      if([id,target,change.previousId].some(protectedId)){
+        change.reason='分集或档案待核实';
+        delete change.detail;
+      }
+    }
     // 番外可能先于正季上线。往季只有在当前追剧持有同一预约时才能成为新季。
     // 身份随首季和发起季绑定，保留到派发后供队列逐集复核，已见过的旧季不补造预约。
     const {firstId,current:parent}=table;
@@ -85,12 +104,14 @@ export function createSeasonMonitor({ followLog, db, catalog, downloads, canDown
         const legacy=!old.reservations&&!known.has(row.id)&&old.verified?.firstId===firstId&&
           old.verified.parentSeason===parent.season&&followLog?.reserved?.({kind:'follow',owner:uid,
             source:'hongguo',id,started:follow.created_at,firstId,parentSeason:parent.season,target:row.id,season:row.season});
-        if(match||legacy===true||(!known.has(row.id)&&isOfficialReservation(row)))
+        const replaced=changes?.get(row.id)?.detail;
+        if(match||legacy===true||(!known.has(row.id)&&(isOfficialReservation(row)||replaced)))
           reservations.push({id:row.id,season:row.season,firstId,parentSeason:parent.season});
       }
     }
     const earlier=new Set(reservations.map(r=>r.id));
-    const items = table.playable.filter(s => s.season > parent.season || earlier.has(s.id)&&confirmedRow(s)).map(s => ({
+    const available=table.playable.filter(s=>!blocked(s.id));
+    const items = available.filter(s => s.season > parent.season || earlier.has(s.id)&&confirmedRow(s)).map(s => ({
       ...((isMature(s)||marked.has(s.id))&&{adult:true}),
       source: 'hongguo', id: s.id, title: s.title || follow.title, season: s.season, cover: s.cover || '', fromId: id,
     }));
@@ -102,20 +123,22 @@ export function createSeasonMonitor({ followLog, db, catalog, downloads, canDown
     const fresh = candidates.filter(s => (!recorded.has(s.id) || dispatch.has(dispatchKey(s))) &&
       !subscribed(uid, "hongguo", s.id));
     const pending = new Set(fresh.map(s => s.id));
-    for (const s of table.playable) if (!pending.has(s.id)&&(!earlier.has(s.id)||confirmedRow(s))) known.add(s.id);
-    const confirmed = table.playable.filter(confirmedRow);
+    for (const s of available) if (!pending.has(s.id)&&(!earlier.has(s.id)||confirmedRow(s))) known.add(s.id);
+    const confirmed = available.filter(confirmedRow);
     const verified = {firstId:table.firstId, parentSeason:table.current.season,
       counts:Object.fromEntries(confirmed.map(s=>[s.id,s.episodes]))};
     save.run(uid, id, now(), JSON.stringify({ known: [...known], items, verified, reservations }));
-    followLog?.observe({kind:'follow',owner:uid,source:'hongguo',id,started:follow.created_at,rows});
+    followLog?.observe({...sample,changes});
     for (const item of fresh) {
       if (!enabled()) break;
       const row = confirmed.find(s => s.id === item.id);
       if (!row) continue;
+      const change=changes?.get(item.id);
+      const previousId=change?.previousId;
       const eligible = () => {
         if (!enabled() || subscribed(uid, "hongguo", item.id) ||
-            [id,item.id].some(k => downloads.migrationBlocked?.("hongguo",k) || downloads.hasPendingOrder?.("hongguo",k) ||
-              downloads.isPaused?.("hongguo",k))) return false;
+            previousId&&(subscribed(uid,"hongguo",previousId)||protectedId(previousId)) ||
+            protectedId(id)||protectedId(item.id))return false;
         const latest = read.get(uid,id);
         if (!latest?.snapshot || latest.created_at !== follow.created_at) return false;
         const current = JSON.parse(latest.snapshot);
@@ -126,8 +149,8 @@ export function createSeasonMonitor({ followLog, db, catalog, downloads, canDown
       const checking = inFlight.get(item.id);
       try {
         // 同时追到新季只取一次反查目录。每个账号仍须独立核对父子关系和自己的开关。
-        if (!checking) inFlight.set(item.id,catalog.detail(item.source,item.id,{metadataOnly:true,freshSeason:true}));
-        const detail = await inFlight.get(item.id);
+        if (!checking&&!change) inFlight.set(item.id,catalog.detail(item.source,item.id,{metadataOnly:true,freshSeason:true}));
+        const detail = change?.detail||await inFlight.get(item.id);
         if (!verifiedChild(detail,item,table,row.episodes) || !eligible()) continue;
         if(await downloads.orderRecoveryPending?.("hongguo",id) ||
             await downloads.orderRecoveryPending?.("hongguo",item.id) || !eligible())continue;
@@ -152,7 +175,7 @@ export function createSeasonMonitor({ followLog, db, catalog, downloads, canDown
       } catch (error) {
         console.warn(JSON.stringify({ event: 'new_season_download_failed', code: error.code || 'DOWNLOAD' }));
       } finally {
-        if (!checking) inFlight.delete(item.id);
+        if (!checking&&!change) inFlight.delete(item.id);
       }
     }
   }

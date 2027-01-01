@@ -11,6 +11,8 @@ import { createPremiereNotices } from './hongguo-premiere-notices.mjs';
 import { createWishes } from './hongguo-wishes.mjs';
 import { nextInterval, premiereEvent, premiereId, premiereLookup, updatePremiere, verifiedPremiere } from './hongguo-premiere.mjs';
 import { isOfficialReservation, reservedSeason } from "./season-calendar.mjs";
+import { confirmsReservationRelease } from "./reservation-release.mjs";
+import { confirmsRelease } from "./release-changes.mjs";
 
 // owner=0 属于站点，个人订阅随账号删除。订阅不拥有媒体文件或下载队列。
 export const subscriptionSchema = `
@@ -664,7 +666,217 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
       parentSeason:table.current.season,target:target.id,season:target.season})===true;
   }
 
-  function observeSeasons(row, detail, prefs, state, table, seriesIntent) {
+  function reviewChanges(row,detail,release){
+    return followLog?.review?.({kind:"subscription",owner:row.owner,source:row.source,id:row.vod_id,
+      started:row.created_at,rev:row.revision,rows:detail.seasons},
+      id=>catalog.detail("hongguo",id,{metadataOnly:true,freshSeason:true}),release,
+      new Set(JSON.parse(row.state).seasons));
+  }
+
+  function previousProtected(uid,previousId,id){
+    const source="hongguo";
+    return has(uid,source,previousId)||seasonExcluded(uid,previousId)||
+      downloads.shelfTasks?.().some(t=>t.source===source&&t.seriesId===previousId||
+        t.archiveSource===source&&t.archiveSeriesId===previousId)||
+      [previousId,id].some(key=>libraryPolicy(source,key)?.excluded||migrationBlocked(source,key)||
+        downloads.hasPendingOrder?.(source,key)||downloads.isPaused?.(source,key));
+  }
+
+  // 手动刷新只记录日历，不改订阅行、周期、派发基准或授权。分组只认同账号核实的红果首季。
+  const calendarSource='hongguo';
+  const seasonId=id=>typeof id==='string'&&/^[1-9]\d{9,29}$/.test(id);
+  const published=r=>r?.playable===true&&!r.status&&Number.isSafeInteger(r.episodes)&&r.episodes>0;
+  const blocked=message=>({state:'blocked',message,items:[]});
+  function calendarAnchors(uid,{adult=false,permit=()=>true}={}){
+    authorize(uid);
+    if(!mayObserve(uid,calendarSource)||!followLog?.snapshot)return [];
+    const groups=new Map(),{rated}=ratings();
+    for(const row of byOwner.all(uid)){
+      const {source,vod_id:id}=row;
+      if(source!==calendarSource||!row.enabled||!seasonId(id)||!permit(source,id))continue;
+      const state=JSON.parse(row.state);
+      if(state.premiere||!adult&&rated({...state,source,id}).adult)continue;
+      const snapshot=followLog.snapshot(row);
+      const key=snapshot?.firstId||state.expectedSeason?.firstId||id;
+      // 优先已见过预约或上线事件、开启追季的发起季，避免用刚入库的子季覆盖该季自己的上线记录。
+      const score=(snapshot?8:0)+(snapshot?.next.some(r=>r.detected||r.reserved)?4:0)+
+        (prefsOf(row).autoSeasons?2:0)+(state.newSeason?0:1);
+      if(!groups.has(key)||score>groups.get(key).score)groups.set(key,{id,score});
+    }
+    return [...groups.values()].map(g=>g.id);
+  }
+
+  function calendarCurrent(uid,id,item,adult=false){
+    if(stopped||!seasonId(id)||!mayObserve(uid,calendarSource))return false;
+    const row=read.get(uid,calendarSource,id);
+    if(!row?.enabled)return false;
+    if(!item)return true;
+    // 只读本地排期。消息中的旧选择必须仍是该系列唯一的新季，重新处理也要遵守清理和退订保护。
+    const snap=followLog.snapshot(row);
+    const child=snap?.next.find(r=>r.id===item.targetId&&r.season===item.season);
+    if(!child?.detected||!child.available||child.stale||child.checkedEpisodes!==item.episodes||
+       !adult&&child.adult||!calendarStatus(uid,id,item.targetId,child.previousId).downloadable)return false;
+    const playable=[{id,season:snap.season},...snap.next.filter(r=>r.available)];
+    return followLog.latestRelease(uid,{firstId:snap.firstId,playable})?.id===item.targetId;
+  }
+
+  function calendarStatus(uid,parentId,id,previousId){
+    const source=calendarSource;
+    const child=read.get(uid,source,id),state=child&&JSON.parse(child.state);
+    const local=!!(state?.done>0);
+    const queued=state?.status==='downloading';
+    let reason='';
+    if(local)reason='已有本地记录';
+    else if(queued)reason='已加入下载';
+    else if(!mayQueue(uid,source))reason='没有下载权限';
+    else if((child&&!child.enabled)||state?.status==='downloadPaused')reason='本季已暂停';
+    else if(seasonExcluded(uid,id)||libraryPolicy(source,id)?.excluded)reason='本季已取消或已清理';
+    else if(previousId&&previousProtected(uid,previousId,id))reason='原预约存在历史记录或保护';
+    else if([id,parentId].some(k=>migrationBlocked(source,k)||downloads.hasPendingOrder?.(source,k)||
+        downloads.isPaused?.(source,k)))reason='档案或下载任务待处理';
+    return {local,queued,downloadable:!reason,reason};
+  }
+
+  // 单个系列只读取一张发起季表。多选确认时按同样的规则反查目标，不使用浏览器提供的目录。
+  async function inspectCalendar(uid,id,{adult=false,checkCurrent=()=>{}}={},selection){
+    authorize(uid);
+    const source=calendarSource;
+    checkCurrent();
+    if(stopped||!mayObserve(uid,source)||!seasonId(id)||!followLog?.snapshot)return blocked('订阅权限或来源已变化');
+    const row=read.get(uid,source,id);
+    if(!row?.enabled)return blocked('订阅已暂停或取消');
+    const state=JSON.parse(row.state),before=followLog.snapshot(row);
+    const {rated}=ratings(),hidden=entry=>!adult&&rated(entry,source)?.adult;
+    if(state.premiere||hidden({...state,source,id}))return blocked('本季暂不支持检查');
+    const current=()=>{
+      checkCurrent();
+      const latest=read.get(uid,source,id);
+      return !stopped&&mayObserve(uid,source)&&!!latest?.enabled&&latest.revision===row.revision&&
+        latest.created_at===row.created_at&&followLog.snapshot(latest)?.stamp===before?.stamp;
+    };
+    const failed=message=>({state:'failed',message,items:[]});
+    const changed=()=>blocked('订阅或排期已发生变化，请重新检查');
+    let result;
+    try{result=await catalog.loadSeasonCalendar(id,{fresh:true,local:true});}
+    catch{return failed('红果季表暂时无法读取');}
+    if(!current())return changed();
+    if(result?.cached||result?.reason||!Array.isArray(result?.rows))
+      return result?.reason==='invalid'?blocked('红果季表不完整'):failed('暂未取得最新红果季表');
+    const {rows}=result;
+    if(!rows.length&&!before&&!selection)return {state:'skipped',message:'暂无官方分季',items:[]};
+    const table=seasonTable({id,seasons:rows});
+    if(!published(table?.current)||hidden(table.current)||rows.some(r=>!seasonId(r.id)||
+        r.source!=null&&r.source!==source||!published(r)&&!(r.playable===false&&r.episodes===0))||
+        state.expectedSeason&&seasonMismatch({id,seasons:rows},table,state.expectedSeason)||
+        before&&(before.firstId!==table.firstId||before.season!==table.current.season||before.next.some(r=>
+          rows.some(s=>s.id===r.id&&s.season!==r.season)||
+          r.available&&!table.playable.some(s=>s.id===r.id&&s.season===r.season))))
+      return blocked('官方分季表不完整或与原系列不一致');
+    const sample={kind:'subscription',source,owner:uid,id,rev:row.revision,started:row.created_at,rows};
+    const load=key=>catalog.detail(source,key,{metadataOnly:true,freshSeason:true});
+    const changes=selection?new Map():await followLog.review(sample,load);
+    if(!current())return changed();
+    const known=new Set(state.seasons),items=[],confirmed=new Map();
+    const baseline=(before?.next||[]).reduce((n,r)=>r.available?Math.max(n,r.season):n,table.current.season);
+    // 旧单季的“明确无分季表”也是有效基准。查表失败或普通首次访问不具备这个标记。
+    const firstTable=!before&&state.waitingSeasonTable===true&&state.deferredFollow===true&&
+      state.observation?.verified>0&&known.size===1&&known.has(id)&&
+      table.firstId===id&&table.current.season===1;
+    const at=now(),discovered=new Set(),direct=new Set(),details=new Map();
+    const detailFor=async key=>{
+      if(!details.has(key))details.set(key,changes.get(key)?.detail || await load(key));
+      return details.get(key);
+    };
+    for(const target of table.playable){
+      if(target.id===id)continue;
+      const prior=before?.next.find(r=>r.season===target.season),change=changes.get(target.id);
+      if(change?.reason)return change.failed?failed(change.reason):blocked(change.reason);
+      // 任意季号的明确预约都可转正。没有约过的旧季、首次基线或用户主动略过的季不列为新季。
+      const booked=prior?.reserved&&!prior.available&&(prior.id===target.id||change?.detail);
+      const newSeason=!prior&&target.season>baseline&&!known.has(target.id);
+      if((before||firstTable)&&(booked||newSeason))discovered.add(target.id);
+      // 特别篇先出、正季没有预约卡。只采信同系列上次完整目录之后该剧号的首次可见时间。
+      const absentAt=prior?.id===target.id?prior.absentAt:!prior&&!known.has(target.id)&&before?.seasonsAt;
+      if(!booked && target.season<baseline && Number.isSafeInteger(absentAt) && absentAt>=row.created_at &&
+          absentAt<at && !hidden(target)){
+        let d;
+        try{d=await detailFor(target.id);}catch{return failed('本季上线日期暂时无法核实');}
+        if(!current())return changed();
+        if(Number.isSafeInteger(d?.seasonPublishedAt) && d.seasonPublishedAt>absentAt && d.seasonPublishedAt<=at){
+          discovered.add(target.id);
+          direct.add(target.id);
+        }
+      }
+      if(selection&&prior&&prior.id!==target.id)return changed();
+    }
+    // 同批出现多季时从同剧号官网详情比较时间，不以季号或接口返回顺序打破平局。
+    const officialTimes=new Map();
+    for(const key of discovered){
+      const target=table.playable.find(s=>s.id===key);
+      if(hidden(target))continue;
+      let d;
+      try{d=await detailFor(key);}catch(error){
+        return error?.code==='EPISODE_CONFLICT'?blocked('分集编号待核实'):failed('新季目录暂时无法读取，请稍后重试');
+      }
+      if(!current())return changed();
+      if(Number.isSafeInteger(d?.seasonPublishedAt)&&d.seasonPublishedAt>0&&d.seasonPublishedAt<=at)
+        officialTimes.set(key,d.seasonPublishedAt);
+    }
+    // 先确定整部剧的最新一季，最后才过滤权限、已下载和排队状态。绝不能递补到前一季。
+    const latest=followLog.latestRelease(uid,table,discovered,at,officialTimes);
+    if(selection&&(discovered.size||latest?.id!==selection.targetId))return changed();
+    for(const target of table.playable){
+      const {id:targetId,season}=target;
+      if(targetId===id||(!discovered.has(targetId)&&latest?.id!==targetId))continue;
+      const prior=before?.next.find(r=>r.season===season),change=changes.get(targetId);
+      if(hidden(target)||!adult&&(prior?.adult||change?.adult))continue;
+      const previousId=change?.previousId||prior?.previousId;
+      const status=calendarStatus(uid,id,targetId,previousId);
+      const offered=latest?.id===targetId&&status.downloadable;
+      if(!discovered.has(targetId)&&(!offered||!prior?.detected||prior.id!==targetId))continue;
+      if(selection&&(selection.season!==season||prior.checkedEpisodes!==target.episodes))return changed();
+      let detail;
+      try{detail=await detailFor(targetId);}
+      catch(error){return error?.code==='EPISODE_CONFLICT'?blocked('分集编号待核实'):failed('新季目录暂时无法读取，请稍后重试');}
+      if(!current())return changed();
+      if(hidden(detail)||detail?.seasons?.some(s=>s.id===targetId&&hidden(s)))continue;
+      const proof={reservation:{id:previousId,season,firstId:table.firstId},rows,
+        parentId:id,parentSeason:table.current.season,target,detail};
+      const verified=previousId?confirmsReservationRelease(proof):confirmsRelease(detail,rows,target);
+      if(!verified||!detail.seasonLookupOk||detail.noSeasonTable||
+          detail.seasons.some(s=>s.source!=null&&s.source!==source))return blocked('新季目录或分季归属尚未核实');
+      const mature=!!(prior?.adult||change?.adult||rated(target,source).adult||rated(detail,source)?.adult||
+        detail?.seasons?.some(s=>s.id===targetId&&rated(s,source)?.adult));
+      if(prior?.publishedAt&&detail.seasonPublishedAt&&prior.publishedAt!==detail.seasonPublishedAt)return changed();
+      confirmed.set(targetId,{publishedAt:officialTimes.get(targetId),episodes:target.episodes,adult:mature,direct:direct.has(targetId)});
+      if(!offered)continue;
+      if(selection){
+        for(const key of [id,targetId,previousId])if(key&&await downloads.orderRecoveryPending?.(source,key))
+          return blocked('分集文件改名尚待核实');
+        const review=()=>current()&&calendarStatus(uid,id,targetId,previousId).downloadable&&
+          followLog.latestRelease(uid,table)?.id===targetId;
+        return review()?{state:'ready',detail:mature?{...detail,adult:true}:detail,review}:changed();
+      }
+      items.push({source,id,targetId,season,date:latest.date,title:target.title||detail.title||state.title,
+        episodes:target.episodes,adult:mature,...status});
+    }
+    if(selection||!current())return changed();
+    if(!followLog.observe({...sample,changes,confirmed,discovered}))return failed('日历暂未保存，请稍后重试');
+    if(latest?.conflict)return blocked('多季同时发现或归属不符，暂不能核实最新一季');
+    if(items.length){
+      const item=items[0],saved=followLog.snapshot(row);
+      const entry=saved?.next.find(r=>r.id===item.targetId&&r.season===item.season);
+      const final=followLog.latestRelease(uid,table);
+      if(!entry?.detected||entry.checkedEpisodes!==item.episodes||final?.id!==item.targetId)return changed();
+      item.date=final.date;
+      if(!calendarStatus(uid,id,item.targetId,entry.previousId).downloadable)items.length=0;
+    }
+    return {state:'ok',message:'已核对官方分季表',items};
+  }
+  const refreshCalendar=(uid,id,options)=>inspectCalendar(uid,id,options);
+  const calendarDownload=(uid,selection,options)=>inspectCalendar(uid,selection?.id,options,selection);
+
+  function observeSeasons(row, detail, prefs, state, table, seriesIntent, reviews) {
     const { owner: uid, vod_id: id, revision } = row;
     if(!mayQueue(uid,row.source)||!allowsDelivery(prefs))return;
     const release = seriesIntent?.release;
@@ -699,11 +911,26 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
     const priorMax = seriesIntent?.discover ? playable.reduce((n,s)=>known.has(s.id) || seriesIntent.originalIds?.has(s.id) || has(uid,"hongguo",s.id) ? Math.max(n,s.season) : n,current?.season||0) : 0;
     for (const s of playable) {
       if (release && s.id !== release.seriesId) continue;
+      const change=reviews?.get(s.id);
+      if(change||release?.reservation?.previousId){
+        // 换号候选在反查前不能写进已见清单，否则下次正常巡检会漏追。旧号的取消和删除同样有效。
+        if(!change?.detail||detail.seasonLookupOk!==true||!detail.builtin||
+            detail.countDisputed||detail.provisional||detail.directoryPending||detail.numberConflict){
+          state.seasonNotice=change?.reason||"预约剧号已变更，分季信息待核实";
+          reviews?.delete(s.id);
+          continue;
+        }
+        if(known.has(change.previousId)||handled.has(change.previousId)||previousProtected(uid,change.previousId,s.id)){
+          state.seasonNotice="原预约或新季存在历史记录或保护，暂缓追季";
+          reviews.delete(s.id);
+          continue;
+        }
+      }
       // 追季启用后只处理首次上线的季。单次整剧检查仍遵守原来的确认范围。
       const unseen=baseline&&!known.has(s.id);
       const newer=s.season>current.season&&(prefs.autoSeasons||seriesIntent?.discover&&s.season>priorMax);
       const booked=unseen&&!newer&&prefs.autoSeasons&&!detail.countDisputed&&!detail.provisional&&
-        !detail.directoryPending&&!detail.numberConflict&&confirmedReservation(row,table,s,release);
+        !detail.directoryPending&&!detail.numberConflict&&(!!change?.detail||confirmedReservation(row,table,s,release));
       if(booked)late.add(s.id);
       const fresh=unseen&&(newer||booked);
       // “见过”与“已纳入订阅”分开。旧版基准里的季可以补，已取消的子季不会反复加入。
@@ -723,7 +950,7 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
       changes.waitingSeasonTable=undefined;
       const upcoming=detail.seasons.filter(s=>isOfficialReservation(s) && !known.has(s.id) &&
         !handled.has(s.id) && !has(uid,"hongguo",s.id) && !seasonExcluded(uid,s.id)).sort((a,b)=>a.season-b.season)[0];
-      changes.seasonNotice=upcoming?"第 "+upcoming.season+" 季"+upcoming.status+"，上线后自动追季":undefined;
+      changes.seasonNotice=state.seasonNotice||(upcoming?"第 "+upcoming.season+" 季"+upcoming.status+"，上线后自动追季":undefined);
     }
     if (include) {
       changes.included = true;
@@ -742,13 +969,15 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
     db.exec("BEGIN");
     try {
       for (const s of pending) {
+        const change=reviews?.get(s.id);
         // 已订阅（含暂停）的季由唯一键保留原设置。子季首次检查反查季表后才下载。
         // 由发起订阅的季持续发现新季。子季继承本季下载规则，不再逐级建立其他订阅。
         const inserted=add(uid, "hongguo", s.id, { ...prefs, includeSeasons: false, autoSeasons: false }, {
           title: s.title || detail.title, cover: s.cover, newSeason: true,
           ...(state.deferredFollow && {verifyRelease:true}),
           grant,grantKey,...((release||late.has(s.id))&&{fromCalendar:true}),...(selected&&{confirmedCount:s.episodes||0}),message: "等待核实分季信息",
-          ...(isMature(s)&&{adult:true}),
+          ...(change&&{previousSeasonId:change.previousId}),
+          ...((change?.adult||isMature(s))&&{adult:true}),
           expectedSeason: { parentId: id, parentSeason: current.season, firstId, season: s.season },
         });
         if(inserted.changes) insertedIds.push(s.id);
@@ -819,9 +1048,11 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
         target.playable!==true || target.status || !Number.isSafeInteger(target.episodes) || target.episodes<=0 ||
         (state.expectedSeason && (!state.expectedSeason.parentSeason || seasonMismatch(d,table,state.expectedSeason))) ||
         d.directoryPending || d.provisional || d.numberConflict || !currentEpisodes(d,source,id).length || !current()) return;
+    const reviews=await reviewChanges(row,d,intent.release);
+    if(!current())return;
     const files=await downloads.inspectSeries(source,id,d);
     if (files.active || files.paused || files.orderPending || await downloads.orderRecoveryPending?.(source,id) || !current()) return;
-    observeSeasons(row,d,JSON.parse(row.options),state,table,intent);
+    observeSeasons(row,d,JSON.parse(row.options),state,table,intent,reviews);
   }
 
   async function inspect(row, initial, automatic, seriesIntent) {
@@ -919,21 +1150,27 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
     try {
       // 下载中的复查只看本地文件。缓存寿命不超过正常的检查间隔。
       const warm = automatic && cache.get(revision);
-      let d;
+      let d,recheck;
       try {
         const fresh=!!(state.newSeason&&state.expectedSeason&&source==='hongguo');
-        if(fresh&&(state.fromCalendar||state.verifyRelease)){
+        if(fresh&&(state.fromCalendar||state.verifyRelease||state.previousSeasonId)){
           // 建立子订阅并非下载凭据，派发前直接核对最新的父表和子表。
           const expected=state.expectedSeason;
           const parent=await catalog.detail(source,expected.parentId,{metadataOnly:true,freshSeason:true});
           const table=seasonTable(parent);
           if(!shouldRun())return;
           if(!parentAllows()||table?.current?.season!==expected.parentSeason||table.firstId!==expected.firstId||
+              (state.previousSeasonId&&(parent.source!==source||parent.id!==expected.parentId||
+                !parent.builtin||parent.seasonLookupOk!==true))||
               (state.verifyRelease && (String(parent.id)!==expected.parentId || parent.source!==source || !verifiedRelease(parent,table)))||
               !table.playable.some(s=>s.id===id&&s.season===expected.season&&s.playable===true&&!s.status&&s.episodes>0)||
               parent.directoryPending||parent.provisional||parent.numberConflict||parent.countDisputed){
             revoke();record("waiting","最新父季表未确认上线，暂缓下载");return;
           }
+          if(state.previousSeasonId)recheck={
+            reservation:{id:state.previousSeasonId,season:expected.season,firstId:expected.firstId},
+            parentId:expected.parentId,parentSeason:expected.parentSeason,rows:parent.seasons,
+            target:table.playable.find(s=>s.id===id)};
         }
         d = state.premiere ? await lookup(id,automatic) : initial || (!fresh&&warm && warm.until > now() ? warm.detail : await catalog.detail(source, id, {
           subscriptionMerge:prefs.mergeOnFinish,metadataOnly:automatic||!!seriesIntent,...((fresh||state.deferredFollow)&&{freshSeason:true})
@@ -947,6 +1184,9 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
         return;
       }
       if (!shouldRun()) return;
+      if(recheck&&(!confirmsReservationRelease({...recheck,detail:d})||previousProtected(uid,state.previousSeasonId,id))){
+        revoke();record("waiting","预约剧号变更，归属、目录或历史保护待核实，暂缓下载");return;
+      }
       let ids;
       if(state.premiere){
         if(!d)return inspectPremiere(null,'missing');
@@ -1064,8 +1304,12 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
         state.observation={checkedAt:state.lastCheckAt,verified:ids.length,
           listed:Number(d.declaredEpisodes)||Number(d.totalEpisodes)||0};
       }
+      // 额外反查在读取本地文件状态前完成。网络等待结束后仍须重验本次订阅和队列权限。
+      const reviews=deferredSeasonTable?.table?.current&&!d.numberConflict&&!d.provisional&&await reviewChanges(row,d);
+      if(!shouldRun())return;
       if(!mayQueue(uid,source)||!allowsDelivery(prefs)){
         // 仅更新观测基准，不触发下载器的顺序写入、合并、重试和其他季订阅。
+        if(calendarSample)calendarSample.changes=reviews;
         state.known=[...new Set([...(state.known||[]),...ids])];
         if(deferredSeasonTable?.table?.current)state.seasons=deferredSeasonTable.table.playable.map(s=>s.id);
         record("waiting",prefs.delivery==='notify'?'只发送站内提醒，不自动下载':'已停止本订阅的自动下载');
@@ -1162,8 +1406,11 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
         partialHandoff=true;
       }
       if(!parentAllows())return record("waiting","发起季授权已变化，暂缓下载");
-      if(deferredSeasonTable&&!files.paused&&!d.numberConflict&&!d.directoryPending)
-        observeSeasons(row,d,prefs,state,deferredSeasonTable.table,seriesIntent);
+      if(deferredSeasonTable&&!files.paused&&!d.numberConflict&&!d.directoryPending){
+        if(!shouldRun()||!allowed())return;
+        if(calendarSample)calendarSample.changes=reviews;
+        observeSeasons(row,d,prefs,state,deferredSeasonTable.table,seriesIntent,reviews);
+      }
       const seen = new Set(baseline);
       const done = new Set(files.done);
       const canceled = new Set(files.canceled);
@@ -1665,5 +1912,5 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
   }
   const busy=()=>!!(wishList.busy()||checks.size||locks.size||merging.size||scanning.size||clearing||
     [...batches.values()].some(batch=>batch.result.running));
-  return { busy,withMemberClear,list,hasPremiere,wishes:wishList.list,wish:wishList.change, save, preview, policy, releasePolicy, dispatch,setLibraryPolicy:fn=>{libraryPolicy=fn;}, check, checkSeries, seriesStatus, remove, has, seasonExcluded, start, stop, scan, retryStarted, notifyRelease };
+  return { calendarCurrent,calendarAnchors,refreshCalendar,calendarDownload,busy,withMemberClear,list,hasPremiere,wishes:wishList.list,wish:wishList.change, save, preview, policy, releasePolicy, dispatch,setLibraryPolicy:fn=>{libraryPolicy=fn;}, check, checkSeries, seriesStatus, remove, has, seasonExcluded, start, stop, scan, retryStarted, notifyRelease };
 }

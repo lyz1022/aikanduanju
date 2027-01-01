@@ -144,6 +144,6 @@ export async function setup({enable=true,accounts=false}={}){
     };
     if(enable&&!accounts)await activate();
     for(const d of details)inbox.inbox.record({kind:'download',source,seriesId:d.id,version:d.id,sequence:1});
-    return {base,root,dataDir,db,access,sources,actors,req,task,grant,permit,family,playlists,inbox,users,details,downloads,siteAccess,activate,close};
+    return {base,root,dataDir,db,access,sources,actors,req,subscriptions,task,grant,permit,family,playlists,inbox,users,details,downloads,siteAccess,activate,close};
   }catch(e){await close();throw e;}
 }

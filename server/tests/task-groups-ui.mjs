@@ -19,8 +19,8 @@ try {
       const now=Date.now(),recent={createdAt:now,updatedAt:now};
       const first=task(1,[episode(3,'failed'),episode(1)],{...recent,createdAt:now-300});
       const additional=task(2,[episode(3)],{...recent,createdAt:now-200});
-      const partial=task(3,[episode(25,'failed')],{...recent,createdAt:now-100});
-      const other=task(4,[episode(28,'failed')],recent);
+      const partial=task(3,[{...episode(25,'failed'),error:'未能核实分集视频轨，请稍后重试'}],{...recent,createdAt:now-100});
+      const other=task(4,[{...episode(28,'failed'),error:'ECONNRESET https://private/token=secret'}],recent);
       const series={seriesId:'merge-error',title:'合并异常样本',dir:'other'};
       const merged=task(5,[episode(5)],{...series,merge:true,merged:{status:'failed',error:'合并未通过校验'}});
       const more=task(6,[episode(6)],series);
@@ -29,7 +29,7 @@ try {
       const finalizer=task(9,[episode(0)],{...recent,seriesId:'finish',title:'收尾异常样本',dir:'finish',
         status:'failed',subscription:false,error:'档案异常 /Users/private/token.txt'});
       const archive={seriesId:'long',title:'长季样本',dir:'long',...recent};
-      const broken=task(10,Array.from({length:300},(_,i)=>episode(i,'failed')),archive);
+      const broken=task(10,Array.from({length:300},(_,i)=>({...episode(i,'failed'),error:'未能核实分集视频轨，请稍后重试'})),archive);
       const metadata=task(11,[episode(400)],{...archive,mediaStatus:{state:'failed',missing:['分季 NFO']}});
       const rated={...recent,seriesId:'restricted',title:'分级样本',dir:'restricted'};
       const limited=task(12,[episode(0)],{...rated,libraryData:{adult:true}});
@@ -119,6 +119,10 @@ try {
       assert.equal(await row.getByRole('button',{name:'重试失败集'}).count(),0,'不能对多个子任务批量重试');
       if(process.env.TASK_EVIDENCE_DIR)await page.screenshot({path:process.env.TASK_EVIDENCE_DIR+'/r24-tasks-'+engine.name()+'-'+width+'.png'});
       const large=list.locator('.dlrow').filter({hasText:'长季样本'}).locator('.dl-timeline');
+      const longRow=list.locator('[data-row-key="'+broken.id+'"]');
+      assert.match(await longRow.locator('.dlmeta').innerText(),/视频轨校验未通过/);
+      assert.equal(await longRow.locator('.retry-cause').count(),1);
+      assert.match(await longRow.locator('.retry-cause').textContent(),/反馈剧名和集号/);
       await large.locator(':scope > summary').click();
       await large.getByText('资料待补',{exact:true}).waitFor();
       assert.equal(await large.locator('li').count(),2);
@@ -133,6 +137,10 @@ try {
       const dialog=row.getByRole('dialog');
       assert.equal(await dialog.locator('.retry-item:focus').getAttribute('data-task-id'),partial.id);
       assert.equal(await dialog.locator('.retry-item:focus').getAttribute('data-index'),'25');
+      assert.match(await row.locator('.dlmeta').innerText(),/2 种失败原因/);
+      assert.match(await dialog.locator('.retry-item:focus').innerText(),/视频轨校验未通过[\s\S]*画质或时长/);
+      assert.match(await dialog.locator('.retry-item[data-index="28"]').innerText(),/网络连接失败[\s\S]*网络和域名解析/);
+      assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'窄屏失败详情不横向溢出');
       assert.doesNotMatch(await dialog.innerHTML(),/https?:|token=|private|\/Users|\.mp4|task-events-/);
       assert.doesNotMatch(await list.textContent(),/https?:|token=|private|\/Users|\.mp4|task-events-/);
       if(process.env.TASK_EVIDENCE_DIR)await page.screenshot({path:process.env.TASK_EVIDENCE_DIR+'/r24-tasks-failure-'+engine.name()+'-'+width+'.png'});

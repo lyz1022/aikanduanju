@@ -548,3 +548,17 @@ test('B03 生产者与实际收件箱联测，同号更换任一原 ID 都使旧
   assert.equal(restarted.action(1,action).changed,true);
   restarted.stop();
 });
+
+test('下载异常通知只保留安全的失败类别，不把片源路径写入收件箱',async t=>{
+  const f=await fixture(t);
+  await f.boot();
+  f.row([1,2].map(n=>({...episode(n,'failed'),error:'未能核实分集视频轨，请稍后重试 https://example.invalid/secret.mp4'})),2);
+  await f.commit();
+  await f.boot();
+  const [notice]=f.list();
+  assert.equal(notice.category,'下载失败');
+  assert.match(notice.subtitle,/2 集下载未完成.*视频轨校验未通过/);
+  assert.equal(f.records()[0].failureKind,'track');
+  assert.doesNotMatch(JSON.stringify(f.records()),/example\.invalid|secret/);
+  assert.deepEqual(f.list(2),[]);
+});

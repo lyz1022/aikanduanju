@@ -17,6 +17,7 @@ import { createCardMetaStore, mergeCardMetadata, normalizeCoverUrl } from "./car
 import { createOfficial, dataDir } from "./official.mjs";
 import { createDeviceStore } from "./device.mjs";
 import { withTimeout } from "./util.mjs";
+import { failureFields } from "./download-failure.mjs";
 import { selectDownload } from "./download-quality.mjs";
 import { probeDownloadVideoInfo } from "./download-video-info.mjs";
 import { canDownloadVvc } from "./transcode.mjs";
@@ -1008,7 +1009,7 @@ export const provider = {
     const publication=publicationFields(seriesResult.value,sid);
     const websiteCard = series ? { ...card(listingCard(series)), id: sid,
       ...(publication?.score && {score:publication.score}),
-      ...(publication?.year && {year:publication.year}),
+      ...(publication?.year && {year:publication.year,seasonPublishedAt:Number(actual.first_visible_time)*1000}),
       completionBadge: String(actual.episode_right_text || ""),
       completionTotal: Number(actual.episode_cnt || actual.series_episode_info?.episode_cnt) || 0,
     } : null;
@@ -1213,7 +1214,10 @@ export const provider = {
           // 熔断器/通道统计只接收安全分类串，原始 message 仅在本函数内存里判语义。
           if (isUpstreamRejection(message)) reportReject(BREAKERS.official, "upstream_" + category);
           else releaseProbe(BREAKERS.official);
-          if (download?.strict) throw fail("DOWNLOAD", "高清源暂不可用，请稍后重试");
+          if (download?.strict) {
+            const {failure, error:hint} = failureFields(error);
+            throw fail("DOWNLOAD", failure.kind === "unknown" ? "高清源暂不可用，请稍后重试" : hint);
+          }
         }
       }
     }

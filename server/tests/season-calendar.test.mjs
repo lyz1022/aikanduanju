@@ -558,3 +558,143 @@ test("夹在已入库季中间的预约仍服从隐藏、归档改名、下载�
   assert.equal((await f.api.check(target)).state,"blocked");
   assert.deepEqual(f.queue,[]);
 });
+
+function changedReservation(f){
+  reverseRelease(f);
+  const old=soon(19,"预计1月1日上线"), target={...live(19),id:id(66)};
+  f.rows.push(old);
+  const publish=()=>{f.rows=f.rows.map(r=>r.season===19?target:r);};
+  const original=f.catalog.detail;
+  f.reads=0;
+  f.catalog.detail=async(s,key,opts)=>{
+    f.reads++;
+    assert.equal(key,target.id);
+    assert.deepEqual(opts,{metadataOnly:true,freshSeason:true});
+    return {...await original(s,key),seasonLookupOk:true,...f.override};
+  };
+  return {old,target,publish};
+}
+
+test("预约换号先双向核实，迟发季通知一次，前台重复检查沿用正式号，原预约不再出现",async t=>{
+  const f=setup(t),{old,target,publish}=changedReservation(f);
+  const initial=structuredClone(f.tasks);
+  await f.scan();publish();await f.scan(24);
+  assert.equal(f.reads,1);
+  assert.equal(f.events.length,1);
+  const [hint]=f.events;
+  assert.deepEqual(hint.reservation,{id:target.id,previousId:old.id,season:19,firstId:id(1)});
+  assert.ok(hint.isCurrent());
+  const events=f.changes.flatMap(c=>c.changes);
+  assert.equal(events.length,1);
+  assert.equal(events[0].previousText,old.status);
+  assert.equal(events[0].seriesId,target.id);
+  const [item]=await f.list();
+  assert.ok(item.available && !item.stale && !item.verifying);
+  assert.doesNotMatch(JSON.stringify(item),/714700|previousId/);
+  const internal=(await f.api.calendar({withTargets:true})).items[0].upcoming;
+  assert.equal(internal[0].previousId,old.id);
+  await f.scan(24);
+  assert.equal(f.events.length,1);
+  assert.equal(f.changes.flatMap(c=>c.changes).length,1);
+  assert.equal((await f.api.check(late)).state,"queued");
+  assert.deepEqual(f.tasks,initial);
+  assert.deepEqual(f.queue,[[target.id,{groupId:"local1",season:19}]]);
+  const queued={...task(19),seriesId:target.id,status:"queued",episodes:[]};
+  f.tasks.push(queued);
+  assert.equal((await f.api.check(late)).state,"existing");
+  assert.equal(f.queue.length,1);
+  f.tasks.pop();
+  f.clean.add(old.id);
+  assert.equal((await f.api.check(late)).state,"blocked");
+});
+
+test("换号前台手动核对只读一份新季详情，只有完整分集才可加入，不唤醒其他订阅",async t=>{
+  const f=setup(t),{target,publish}=changedReservation(f);
+  await f.scan();publish();
+  f.override={episodes:[{id:id(35),name:"第 2 集"}]};
+  const bad=await f.api.check(late);
+  assert.equal(bad.state,"blocked");
+  assert.equal(bad.calendarStatus.reason,"directory");
+  assert.equal(f.queue.length,0);
+  f.override={};
+  assert.equal((await f.api.check(late)).state,"queued");
+  assert.equal(f.reads,2);
+  assert.equal(f.queue[0][0],target.id);
+  assert.equal(f.events.length,0);
+});
+
+test("新剧号不能挪用原预约、部分表、跨源、重复集号或已经发布的记录",async t=>{
+  const f=setup(t),{old,publish}=changedReservation(f);
+  await f.scan();publish();
+  const liveRows=f.rows;
+  for(const extra of [
+    {seasons:liveRows.slice(1)}, {seasons:liveRows.map(r=>r.season===1?{...r,id:id(89)}:r)},
+    {source:"hema"}, {seasons:liveRows.map(r=>({...r,source:"hema"}))},
+    {id:old.id}, {countDisputed:true}, {provisional:true}, {numberConflict:true},
+    {gapRanges:[[1,1]]}, {directoryPending:true}, {seasonLookupOk:false}, {declaredEpisodes:2},
+    {episodes:[]}, {episodes:[{id:id(90),name:"第 1 集"},{id:id(90),name:"第 2 集"}]}
+  ]){
+    f.override=extra;
+    assert.equal((await f.api.check(late)).state,"blocked");
+    assert.equal((await f.list())[0].releaseText,old.status);
+  }
+  f.override={};
+  for(const rows of [
+    [...liveRows,{...old,season:21}],
+    [...liveRows,{...old,id:id(31)}],
+    liveRows.map(r=>r.season===1?{...r,id:id(91)}:r),
+    liveRows.filter(r=>r.season!==18)
+  ]){
+    f.rows=rows;
+    assert.equal((await f.api.check(late)).state,"blocked");
+    assert.equal((await f.list())[0].releaseText,old.status);
+  }
+  f.rows=liveRows.map(r=>r.season===19?live(19):r);
+  await f.scan(24);
+  assert.ok((await f.list())[0].available);
+  f.rows=liveRows;
+  assert.equal((await f.api.check(late)).state,"blocked");
+  assert.deepEqual(f.queue,[]);
+});
+
+test("换号核验失败不消耗预约，原剧号的删除、改名或归档保护在入队锁中仍有效",async t=>{
+  const f=setup(t),{old,target,publish}=changedReservation(f);
+  await f.scan();publish();
+  const read=f.catalog.detail;
+  f.catalog.detail=async()=>{throw Object.assign(new Error("hidden_url"),{code:"TIMEOUT"});};
+  const response=await f.api.check(late);
+  assert.equal(response.calendarStatus.reason,"timeout");
+  assert.doesNotMatch(JSON.stringify(response),/hidden_url/);
+  f.catalog.detail=read;
+  f.blocked.add(target.id);
+  assert.equal((await f.api.check(late)).state,"blocked");
+  f.blocked.clear();
+  f.beforeQueue=()=>f.blocked.add(old.id);
+  assert.equal((await f.api.check(late)).state,"blocked");
+  f.blocked.clear();
+  f.beforeQueue=()=>f.clean.add(old.id);
+  assert.equal((await f.api.check(late)).state,"blocked");
+  assert.deepEqual(f.queue,[]);
+});
+
+test("确认换号期间被新一次检查接管，慢响应不能发布排期或加入下载",async t=>{
+  const f=setup(t),{old,publish}=changedReservation(f);
+  await f.scan();
+  const rows=f.rows;
+  let release;
+  publish();
+  const read=f.catalog.detail;
+  f.catalog.detail=async(...args)=>{
+    const d=await read(...args);
+    await new Promise(r=>{release=r;});
+    return d;
+  };
+  const call=f.api.check(late);
+  await new Promise(r=>setImmediate(r));
+  f.rows=rows;
+  await f.api.upcoming(late);
+  release();
+  assert.equal((await call).state,"blocked");
+  assert.equal((await f.list())[0].releaseText,old.status);
+  assert.deepEqual(f.queue,[]);
+});

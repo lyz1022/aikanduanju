@@ -2,7 +2,7 @@
 // 接收范围由服务端核实。当前视图只持有本次返回的可见消息，访客仅在本机保存事件编号与偏好。
 window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=>false,go,toast,closeMenus,icon}){
   const $=id=>document.getElementById(id);
-  const kinds={premiere:'新剧预约',reservation:'新季预约',date:'日期变化',released:'正式上线',download:'下载完成',filled:'缺集补回',
+  const kinds={seasonCheck:'新季检查',premiere:'新剧预约',reservation:'新季预约',date:'日期变化',released:'正式上线',download:'下载完成',filled:'缺集补回',
     attention:'待处理',source:'来源状态',hub:'数据源更新',storage:'空间与备份',files:'文件变更'};
   const dialog=$('inboxDialog'),body=dialog.querySelector('.inbox-body'),feed=$('inboxFeed'),list=$('inboxList');
   const query=$('inboxQuery'),kind=$('inboxKind'),unread=$('inboxUnread'),all=$('inboxAll'),readAll=$('inboxReadAll');
@@ -26,7 +26,7 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
     boxes.length=0;
     for(const [key,name] of Object.entries(kinds)){
       // 订阅成员也可能收到来源状态。版本更新仅发给有管理权限的账号。
-      if(key==='hub'&&!canManage())continue;
+      if(key==='hub'&&!canManage()||key==='seasonCheck'&&scope==='guest')continue;
       kind.add(new Option(name,key));
       const label=node('label','inbox-check'),box=node('input');
       box.type='checkbox';box.value=key;
@@ -50,8 +50,11 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
     important.setAttribute('aria-label',priorityCount?'重要消息，'+priorityCount+' 条未读':'重要消息');
     for(const button of tabs)button.setAttribute('aria-pressed',String(tab===button));
   }
+  let checkTimer;
+  const hasResult=m=>m.kind==='seasonCheck'&&!m.processed&&m.actionLabel==='处理更新'&&Number.isSafeInteger(m.expiresAt)&&Date.now()<m.expiresAt;
   function current(token){return token===epoch&&!document.hidden&&scope===viewer()&&showAdult===adult();}
   function clear(){
+    clearTimeout(checkTimer);
     epoch++;data=null;busy=false;shownEnd=0;
     dialog.removeAttribute('aria-busy');
     list.replaceChildren();
@@ -170,6 +173,22 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
     if(!m.read)button('read','标为已读','check');
     meta.append(m.read?node('span','','已读'):node('span','inbox-new','未读'),node('span','inbox-kind',m.category||kinds[m.kind]),time);
     main.append(meta,node('strong','',m.title),node('span','inbox-sub',m.subtitle));
+    if(m.kind==='seasonCheck'){
+      if(hasResult(m)){
+        const action=node('span','inbox-action','处理更新');
+        action.append(icon('chevron-right'));
+        const end=new Date(m.expiresAt);
+        const expires=node('time','inbox-until','有效至 '+(end.getMonth()+1)+'月'+end.getDate()+'日 '+clockText(end));
+        expires.dateTime=end.toISOString();
+        const link=node('span','inbox-result');
+        link.append(action,expires);
+        main.append(link);
+        main.setAttribute('aria-haspopup','dialog');
+      }else{
+        if(!m.processed&&m.expiresAt&&Date.now()>=m.expiresAt)main.append(node('span','inbox-expired','处理入口已过期'));
+        if(m.read)main.setAttribute('aria-disabled','true');
+      }
+    }
     button('remove','移除消息','trash-2');
     return item;
   }
@@ -201,6 +220,10 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
     const prior=document.activeElement.closest('.inbox-row'),index=prior?Array.from(list.children).indexOf(prior):-1;
     const action=document.activeElement.dataset.action;
     list.replaceChildren(...rows.map(row));
+    // 页面一直停留在消息列表时，也应准时收起已满 24 小时的入口。
+    clearTimeout(checkTimer);
+    const upcoming=rows.filter(hasResult).map(m=>m.expiresAt);
+    if(upcoming.length)checkTimer=setTimeout(render,Math.max(1,Math.min(...upcoming)-Date.now()));
     if(index!==-1){
       const next=list.querySelector('[data-id="'+prior.dataset.id+'"]')||list.children[Math.min(index,rows.length-1)];
       (next?.querySelector('[data-action="'+action+'"]')||next?.firstChild||unread).focus({preventScroll:true});
@@ -219,7 +242,7 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
     }else toggle.focus();
   }
 
-  async function refresh(message=''){
+  async function refresh(message='',changedCheck){
     if(!started||document.hidden)return;
     if(scope!==viewer()||showAdult!==adult())return reset();
     if(!scope||busy)return;
@@ -240,6 +263,12 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
         }
         data=next;
         if(changed)render();
+        if(changedCheck){
+          const item=next.items.find(m=>m.id===changedCheck.id&&m.kind==='seasonCheck');
+          status.textContent=item?.processed?'已全部处理':Date.now()>=changedCheck.expiresAt||
+            item?.expiresAt&&!item.actionLabel?'处理入口已过期':'检查结果已变化';
+          body.scrollTop=0;
+        }
       }
       await reminders(next,token);
     }catch{if(current(token))unavailable();}
@@ -254,6 +283,11 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
   }
   async function act(action,extra){
     if(!data||busy||!current(epoch))return;
+    const check=action==='open'&&data.items.find(m=>m.id===extra.id&&m.kind==='seasonCheck');
+    if(check&&!hasResult(check)){
+      if(check.read)return;
+      action='read';
+    }
     const token=++epoch,body={scope,adult:showAdult,action,...extra};
     busy=true;status.textContent='';dialog.setAttribute('aria-busy','true');
     try{
@@ -262,6 +296,11 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
       if(!current(token))return;
       if(!result.ok)return unavailable();
       if(scope==='guest'&&!result.changed)saveGuest(body);
+      if(check&&action==='open'&&(result.changed||!hasResult(check)||result.target?.kind!=='seasonCheck'||
+         result.target.expiresAt!==check.expiresAt||!result.target.job)){
+        busy=false;dialog.removeAttribute('aria-busy');
+        return refresh('',check);
+      }
       if(result.changed||action==='open'&&!result.target){
         revoke();
         status.textContent='记录已变化';

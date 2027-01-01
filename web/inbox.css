@@ -64,6 +64,12 @@ body:has(#inboxDialog[open]){overflow:hidden}
 }
 #inboxDialog .inbox-open strong{font-size:1rem;font-weight:550;color:var(--text-strong)}
 #inboxDialog .inbox-open:has(.inbox-new) strong{font-weight:650}
+#inboxDialog .inbox-result{display:flex;align-items:center;flex-wrap:wrap;gap:2px 10px}
+#inboxDialog .inbox-until{max-width:100%;font-size:.8125rem;color:var(--muted);font-variant-numeric:tabular-nums}
+#inboxDialog .inbox-action{display:inline-flex;align-items:center;gap:3px;color:var(--brand);font-size:.875rem;font-weight:620}
+#inboxDialog .inbox-action .icon{width:15px;height:15px}
+#inboxDialog .inbox-expired{font-size:.8125rem;color:var(--muted)}
+#inboxDialog .inbox-open[aria-disabled=true]{color:inherit;cursor:default;background:none}
 .inbox-meta{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;font-size:.8125rem;color:var(--muted)}
 .inbox-meta time{font-variant-numeric:tabular-nums}
 .inbox-short{display:none}

@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { downloadFailure, headerFailure, knownFailure } from "./download-failure.mjs";
 import { fail } from "./errors.mjs";
 
 const shortSide = v => Math.min(v.width, v.height);
@@ -82,15 +83,21 @@ export async function selectDownload({ list, inspect, canConvert, signal, check,
   const checked = new Set(), verified = [];
   const limit = ceiling(quality);
   let winner = null, unavailable = false, unverified = 0;
+  const causes = new Set();
   async function read(t) {
+    let cause = knownFailure("track");
     try {
       const row = await inspect(t);
       if (row?.video && Number.isSafeInteger(row.prepared?.total) && row.prepared.total > 0) return row;
+      if (!row?.prepared) cause = knownFailure("header");
     } catch (error) {
       signal?.throwIfAborted();
       if (denied(error)) throw error;
+      cause = downloadFailure(error);
     }
     // 备用源异常仍可尝试同档。不能因高档核验失败直接采用更低档。
+    if (t.height > unverified) causes.clear();
+    if (t.height >= unverified) causes.add(cause);
     unverified = Math.max(unverified, t.height);
     return null;
   }
@@ -134,7 +141,7 @@ export async function selectDownload({ list, inspect, canConvert, signal, check,
   check?.();
   if (variant && !winner) throw fail("PROTECTED", "候选视频已变化，请重新检查画质");
   if (!variant && unverified && !verified.some(v => v.height >= unverified))
-    throw fail("DOWNLOAD", "未能核实分集视频轨，请稍后重试");
+    throw fail("DOWNLOAD", headerFailure(causes));
   if (!verified.length && !current) throw fail("DOWNLOAD", unavailable ?
     "当前环境无法转换此档视频，请检查转码条件" : "未取得可核实的下载画质，请稍后重试");
   return { winner, tiers:verified };

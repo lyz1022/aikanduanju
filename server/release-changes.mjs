@@ -63,7 +63,7 @@ export function releaseEvent(row,change){
 export function trackReleases(before,entries,at,priorAt){
   const previous=new Map(before.map(row=>[row.id,row])),changes=[];
   for(const row of entries){
-    const old=previous.get(row.id);
+    const old=previous.get(row.id) || (row.available && previous.get(row.reservation?.previousId));
     if(row.available){
       if(!old?.available||old.verifying){
         row.verifying=true;
@@ -94,13 +94,7 @@ export function trackReleases(before,entries,at,priorAt){
 export function confirmsRelease(detail,rows,target){
   if(!detail?.builtin||detail.source!=='hongguo'||detail.id!==target.id||detail.seasonLookupOk===false||
      detail.provisional||detail.directoryPending||detail.countDisputed||detail.numberConflict||
-     detail.gapRanges?.length||!Array.isArray(detail.seasons)||detail.seasons.length!==rows.length)return false;
-  const children=new Map(detail.seasons.map(row=>[row?.id,row]));
-  if(!rows.every(row=>{
-    const child=children.get(row.id);
-    return child?.season===row.season&&child.playable===row.playable&&child.episodes===row.episodes&&
-      (row.playable?!child.status:row.status===child.status);
-  }))return false;
+     detail.gapRanges?.length||!sameSeasonTables(rows,detail.seasons))return false;
   const episodes=detail.episodes,n=target.episodes,first=detail.numberStart??1;
   if(!target.playable||target.status||!Number.isSafeInteger(n)||n<1||
      !Array.isArray(episodes)||episodes.length!==n||!Number.isSafeInteger(first)||first<1||
@@ -108,4 +102,14 @@ export function confirmsRelease(detail,rows,target){
   return episodes.every((ep,i)=>typeof ep?.id==='string'&&/^[1-9]\d{9,29}$/.test(ep.id)&&
     episodeNumber(ep)===first+i&&(ep.number==null||ep.number===first+i))&&
     new Set(episodes.map(ep=>ep.id)).size===n;
+}
+
+export function sameSeasonTables(rows,other){
+  if(!Array.isArray(other)||other.length!==rows.length)return false;
+  const children=new Map(other.map(row=>[row?.id,row]));
+  return children.size===rows.length && rows.every(row=>{
+    const child=children.get(row.id);
+    return child?.season===row.season&&child.playable===row.playable&&child.episodes===row.episodes&&
+      (row.playable?!child.status:row.status===child.status);
+  });
 }

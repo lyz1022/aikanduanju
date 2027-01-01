@@ -1076,11 +1076,18 @@ SOFTWARE.
     <h3 id="followTitle" tabindex="-1">追剧提醒</h3>
     <div id="followList" class="histlist"></div>
     <div class="modal-actions">
-      <button id="btnFollowCheck" class="btn ghost">立即检查更新</button>
+      <button id="btnFollowCheck" class="btn ghost" aria-haspopup="dialog" aria-controls="followCheckDialog">立即检查更新</button>
       <button id="btnFollowClose" class="btn ghost">关闭</button>
     </div>
   </div>
 </div>
+
+<dialog id="followCheckDialog" aria-labelledby="followCheckTitle">
+  <header>
+    <h3 id="followCheckTitle" tabindex="-1" autofocus>检查新季</h3>
+    <button type="button" id="btnFollowCheckClose" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#ak-i-x"></use></svg></button>
+  </header>
+</dialog>
 
 <div id="linkedModal" class="modal hidden" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="linkedTitle" aria-describedby="linkedHint">
   <div class="modal-box">

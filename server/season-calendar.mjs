@@ -9,6 +9,8 @@ const HOUR=3600000, DAY=24*HOUR;
 export function reservedSeason(row) {
   const proof=row?.reservation;
   return !!proof && proof.id===row.id && proof.season===row.season &&
+    (proof.previousId===undefined || typeof proof.previousId==="string" &&
+      /^[1-9]\d{9,29}$/.test(proof.previousId) && proof.previousId!==row.id && proof.previousId!==proof.firstId) &&
     typeof proof.firstId==="string" && /^[1-9]\d{9,29}$/.test(proof.firstId);
 }
 
@@ -88,7 +90,7 @@ export function openSeasonCalendar(db,now,onCalendarChange) {
     const next=status==="unknown"?0:data.next_check;
     const trusted=status==="ok" || status==="empty";
     const calendarStatus={lastAttemptAt:checked,lastSuccessAt,nextCheckAt:next,status,reason,trusted};
-    return {entries,checked,next,calendarStatus,version,previousVersion:proof?.previousVersion,validUntil,generation:proof?.generation};
+    return {parents,entries,checked,next,calendarStatus,version,previousVersion:proof?.previousVersion,validUntil,generation:proof?.generation};
   }
   const snapshot=(ctx,rows)=>rows.filter(r=>r.season>ctx.last ||
     reservedSeason(r)&&!ctx.parents.some(p=>p.id===r.id && p.season===r.season)).map(({id,season,releaseText,available,adult})=>

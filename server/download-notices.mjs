@@ -4,6 +4,7 @@ import path from 'node:path';
 import {checkPath,matchesFile} from './library.mjs';
 import {displayRatings} from './display-ratings.mjs';
 import {subscriptionActiveSQL} from './season-policy.mjs';
+import {downloadFailure} from './download-failure.mjs';
 import {directoryDigest} from './task-events.mjs';
 
 const position='download-notices',orderPosition='download-order-receipts';
@@ -132,7 +133,11 @@ export function createDownloadNotices({db,downloads,inbox,subscriptions,offline,
     const unresolved=failed.filter(ep=>!ready.has(ep.epId)&&!excluded(group,t,ep));
     if(!unresolved.length)return;
     if(awaitingRetry(t,unresolved))waiting.set(t.id,e.version);
-    else items.push({...draft,kind:'attention',reason:'episodes'});
+    else {
+      const kinds=new Set(unresolved.map(ep=>downloadFailure(ep.error).kind));
+      items.push({...draft,kind:'attention',reason:'episodes',count:unresolved.length,
+        failureKind:kinds.size===1&&!kinds.has('unknown')?[...kinds][0]:undefined});
+    }
   }
 
   async function orderNotices(orders,previous,items,orderSequence){

@@ -1,6 +1,7 @@
 import { isArchivedSource } from "./source-archive.mjs";
 import {createChildRequests} from './child-requests.mjs';
 import {createFollowCalendar} from './follow-calendar.mjs';
+import {createFollowSeasonCheck} from './follow-season-check.mjs';
 import {createViewing} from './viewing.mjs';
 import {createAccountStorage} from './account-storage.mjs';
 import {createWebScope} from './web-scope.mjs';
@@ -572,6 +573,18 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
     }
   }
   // 路由表：[方法, 路径正则, 处理函数]。处理函数返回即响应完成；抛错交给统一错误层。
+  const followChecks=createFollowSeasonCheck({subscriptions,downloads,family,ratings,inbox});
+  function checkActor(ctx,adult){
+    if(!token || !access || !family?.library)throw fail("PROTECTED","请使用有订阅权限的账号");
+    const uid=requireUser(ctx).id,owner=subscriptionOwner(ctx);
+    if(typeof adult!=="boolean")throw fail("BAD_INPUT","请选择检查范围");
+    const checkCurrent=()=>{
+      ctx.req.checkCurrent?.();
+      if(currentUser(ctx)?.id!==uid || subscriptionOwner(ctx)!==owner)throw fail("UNAUTHORIZED","登录状态已变化");
+      if(maintenance?.closing || releaseReview?.held)throw fail("BUSY","站点维护中，请稍后检查");
+    };
+    return {uid,owner,adult,checkCurrent};
+  }
   const routes = [
     ["GET", /^\/health$/, ({ json }) =>
       json(200, {
@@ -1031,10 +1044,29 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       const u = requireUser(ctx);
       return ctx.json(200, users.removeFollow(u.id, decode(ctx.params[0]), decode(ctx.params[1])));
     }],
+    // 独立提醒和订阅排期分开查询。显式检查绝不等价于检查并下载所有订阅。
+    ["POST", /^\/api\/me\/follows\/season-check$/, async ctx=>{
+      const body=parseJsonBody(await readBody(ctx.req));
+      if(!body || Object.keys(body).some(k=>k!=="adult"&&k!=="recheck") ||
+         body.recheck!==undefined && typeof body.recheck!=="string")throw fail("BAD_INPUT","检查参数无效");
+      return ctx.json(200,followChecks.start(checkActor(ctx,body.adult),body.recheck));
+    }],
+    ["GET", /^\/api\/me\/follows\/season-check$/,ctx=>{
+      const adult=ctx.q.get("adult");
+      if(!["0","1"].includes(adult))throw fail("BAD_INPUT","请选择检查范围");
+      return ctx.json(200,followChecks.poll(checkActor(ctx,adult==="1"),ctx.q.get("job")));
+    }],
+    ["POST", /^\/api\/me\/follows\/season-download$/,async ctx=>{
+      const body=parseJsonBody(await readBody(ctx.req));
+      if(!body || Object.keys(body).some(k=>!["job","key","adult"].includes(k)))throw fail("BAD_INPUT","请从本次检查中选择新季");
+      return ctx.json(200,await followChecks.download(checkActor(ctx,body.adult),body.job,body.key));
+    }],
     // 检查追更：默认 10 分钟节流，?force=1 强制立即检查
     ["GET", /^\/api\/me\/follows\/updates$/, async (ctx) => {
       const u = requireUser(ctx);
       const force = ctx.q.get("force") === "1";
+      // 手动刷新日历不调用独立追剧派发，常规定时检查仍按原设置工作。
+      const calendarOnly = ctx.q.get("calendarOnly")==="1";
       const now = Date.now();
       if (force) {
         const last = forceCheckedAt.get(u.id) || 0;
@@ -1063,7 +1095,7 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
             verified=d.source===fo.source&&String(d.id)===fo.id&&!d.directoryPending&&!d.provisional&&!d.numberConflict&&!d.countDisputed;
             if(verified&&d.seasonLookupOk!==false)calendarRows=d.seasons;
             if (isMature(d,sources))fo.adult=true;
-            if (seasons && fo.source === "hongguo") await seasons.observe(u.id, fo.id, d.seasons);
+            if (!calendarOnly && seasons && fo.source === "hongguo") await seasons.observe(u.id, fo.id, d.seasons);
             // 公开分集可能只占一部分。追更以站点标注的集数为准，缺失时不猜测。
             count = (d.officialUrl || d.localIndex) ? (d.totalEpisodes || 0)
               : (d.episodes || []).length || ((d.lines && d.lines[0] && d.lines[0].episodes) || []).length;
@@ -1985,5 +2017,8 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
     sources.posterEpoch ??= new Map();
     sources.posterEpoch.set(id,Date.now());
   };
+  server.followCheckBusy=followChecks.busy;
+  server.stopFollowCheck=followChecks.close;
+  server.once("close",followChecks.close);
   return server;
 }

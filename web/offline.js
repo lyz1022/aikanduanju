@@ -1478,12 +1478,31 @@
       return !item.stale && !item.queued && !item.verifying && (mode==='live'?item.available:!item.available);
     }
     const calendarDate=v=>v?new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):'暂无记录';
+    const calendarReasons={timeout:'排期查询超时',network:'无法连接排期来源',unavailable:'排期来源不可用',rejected:'排期查询被拒绝',
+      invalid:'季表无效或存在冲突',short:'季表不完整',expired:'排期已过期',unverified:'尚未核实排期',
+      replacement:'预约剧号已变更，新季资料待核实',conflict:'分季归属冲突',directory:'分集目录待核实',incomplete:'官方季表不完整'};
     function calendarText(status){
-      const reasons={timeout:'排期查询超时',network:'无法连接排期来源',unavailable:'排期来源不可用',rejected:'排期查询被拒绝',
-        invalid:'季表无效或存在冲突',short:'季表不完整',expired:'排期已过期',unverified:'尚未核实排期'};
       return ['排期最近尝试 '+calendarDate(status.lastAttemptAt),'排期最近成功 '+calendarDate(status.lastSuccessAt),
         '排期复查 '+(status.nextCheckAt?calendarDate(status.nextCheckAt):'待检查'),
-        status.trusted?(status.status==='empty'?'已核实暂无分季记录':''):reasons[status.reason]||'排期待复查'].filter(Boolean).join(' · ');
+        status.trusted?(status.status==='empty'?'已核实暂无分季记录':''):calendarReasons[status.reason]||'排期待复查'].filter(Boolean).join(' · ');
+    }
+    // 选季按钮保持紧凑。相同检查结果再次同步时，保留手动检查返回的具体原因。
+    function seasonFeedback(book,status,detail){
+      if(!book.calendar.sources.includes(view?.season))return;
+      const bar=root.querySelector('.of-choices');
+      if(!bar)return;
+      let node=root.querySelector('.of-season-feedback');
+      const reason=status?.trusted===false&&book.upcoming.some(item=>item.stale)&&calendarReasons[status.reason];
+      if(!detail&&!reason)return node?.remove();
+      if(!detail&&node&&node.attempt===status.lastAttemptAt&&node.reason===status.reason)return;
+      if(!node){
+        node=el('p','of-note of-warn of-season-feedback');
+        node.setAttribute('role','status');
+        bar.after(node);
+      }
+      node.attempt=status?.lastAttemptAt;
+      node.reason=status?.reason;
+      node.textContent=detail||reason;
     }
     function releaseSummary(){
       const n=view?.target?.upcoming,s=view?.season;
@@ -1520,14 +1539,14 @@
         if(text&&book.calendar.sources.includes(view?.season))text.textContent=calendarText(status);
       }
       const next=visibleSchedule(book.calendar,rows);
-      if(JSON.stringify(book.upcoming)===JSON.stringify(next)){
-        if(view?.target?.upcoming&&shelfBook(view.season)===book)releaseSummary();
-        return false;
+      const changed=JSON.stringify(book.upcoming)!==JSON.stringify(next);
+      if(changed){
+        book.upcoming=next;
+        for(const s of book.calendar.sources)s.upcoming=next;
       }
-      book.upcoming=next;
-      for(const s of book.calendar.sources)s.upcoming=next;
+      seasonFeedback(book,status);
       if(view?.target?.upcoming&&shelfBook(view.season)===book)releaseSummary();
-      return true;
+      return changed;
     }
     // 停留在片库时只读服务端已落库的排期，不向平台逐项发请求，也不重载分集和海报。
     const seasonChecks=new Map();
@@ -1592,6 +1611,7 @@
         return;
       }
       const base=keyBody(anchor);
+      seasonFeedback(book,anchor.calendarStatus);
       const current=()=>visible&&page===session&&view?.season===s&&shelfBook(s)===book&&bar.isConnected&&
         deps.viewer()===viewer&&adult===!hideAdult()&&writable(s);
       bar.hidden=local.childElementCount<2&&!book.upcoming.length;
@@ -1645,23 +1665,23 @@
               if(seasonChecks.get(key)===job)seasonChecks.delete(key);
               show();
               if(updateSchedule(book,book.upcoming,response.calendarStatus))showUpcoming();
-              if(response.message)deps.toast(response.message);
-              return;
+            }else{
+              if(['waiting','queued','existing'].includes(response.state)){
+                available=response.state!=='waiting';
+                release=response.releaseText||(available?'已上线':response.stale?release:'');
+                item={...item,available,queued:available,releaseText:release,stale:response.stale===true,verifying:false};
+                updateSchedule(book,book.upcoming.map(v=>v.season===season?item:v),response.calendarStatus);
+                btn.scheduleKey=JSON.stringify([key,item]);
+              }
+              show(response.state);
             }
-            if(response.state==='waiting'){
-              available=false;
-              release=response.releaseText||(response.stale?release:'');
-            }
-            if(['waiting','queued','existing'].includes(response.state)){
-              const queued=response.state!=='waiting';
-              item={...item,available:queued,queued,releaseText:response.releaseText||release,stale:response.stale===true};
-              updateSchedule(book,book.upcoming.map(v=>v.season===season?item:v),response.calendarStatus);
-              btn.scheduleKey=JSON.stringify([key,item]);
-            }
-            show(response.state);
+            if(response.state==='blocked'&&response.message)seasonFeedback(book,response.calendarStatus,name+' · '+response.message);
             if(response.message)deps.toast(response.message);
           }catch(error){
-            if(current()){show();deps.toast(error.message||'检查失败，请稍后重试');}
+            if(current()&&btn.isConnected){
+              const text=error.message||'检查失败，请稍后重试';
+              show();seasonFeedback(book,null,name+' · '+text);deps.toast(text);
+            }
           }finally{
             if(seasonChecks.get(key)===job)seasonChecks.delete(key);
           }

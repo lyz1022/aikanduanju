@@ -1050,6 +1050,8 @@ export function createCatalog({ provider, sources, observeDirectory }) {
         title: data.title,
         cover: data.cover,
         ...(isMature(data) && {adult:true}),
+        ...(metadataOnly && entry.id==="hongguo" && Number.isSafeInteger(data.seasonPublishedAt) &&
+          data.seasonPublishedAt>0 && data.seasonPublishedAt<=Date.now() && {seasonPublishedAt:data.seasonPublishedAt}),
         desc: data.description || "",
         remarks: verified.provisional ? episodes.length + " 集" : verified.countDisputed ? "已核实 " + episodes.length + " 集" : verified.gapLabel ? "共 " + verified.totalEpisodes + " 集 · 可用 " + episodes.length + " 集" : data.badge || "",
         tags: normTags(data.tags),

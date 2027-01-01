@@ -165,6 +165,7 @@ async function isolated(){
   await reset('guest');
   await open();
   assert.equal(await count(),2);
+  assert.equal(await page.locator('#inboxKind option[value=seasonCheck]').count(),0);
   await page.click(row(1)+' [data-action=remove]');
   await page.click('#inboxReadAll');
   await page.click('#inboxPrefsToggle');
@@ -303,6 +304,48 @@ async function priority(){
   console.log('PASS 重要未读、系统故障优先、静音、已处理和旧响应兼容');
 }
 
+async function seasonCheckExpiry(changed){
+  const page=await setup({width:360,height:780},true);
+  const deadline=+time('26T07:31');
+  await page.evaluate(async ({prefs,deadline,changed})=>{
+    const doneAt=deadline-86400000;
+    const check={kind:'seasonCheck',id:88,title:'新季检查完成',subtitle:'3 季待处理',read:false,
+      at:doneAt,expiresAt:deadline,actionLabel:'处理更新'};
+    window.posts=[];window.routes=[];
+    window.inbox=createInbox({viewer:()=>'u1',adult:()=>false,closeMenus(){},icon:()=>document.createElement('i'),
+      go:t=>routes.push(t),getJson:async()=>structuredClone({scope:'u1',items:[check],prefs}),
+      postJson:async(_,body)=>{
+        posts.push(body);
+        if(body.action==='open'){
+          await new Promise(resolve=>window.resumeOpen=resolve);
+          check.read=true;
+          if(changed){
+            delete check.actionLabel;
+            return {ok:true,changed:true};
+          }
+          return {ok:true,target:{kind:'seasonCheck',job:'old-job',expiresAt:deadline}};
+        }
+        return {ok:true};
+      }
+    });
+    await inbox.start();await inbox.open();
+  },{prefs,deadline,changed});
+  await page.selectOption('#inboxKind','seasonCheck');
+  await page.click(row(88)+' .inbox-action');
+  await page.waitForFunction(()=>typeof window.resumeOpen==='function');
+  await page.clock.setFixedTime(new Date(deadline));
+  await page.evaluate(()=>resumeOpen());
+  await page.locator(row(88)+' .inbox-expired').waitFor();
+  await hidden(page,row(88)+' .inbox-action');
+  assert.equal(await page.locator('#inboxDialog').isVisible(),true);
+  assert.equal(await page.innerText('#inboxStatus'),'处理入口已过期');
+  assert.equal(await page.getAttribute(row(88)+' .inbox-open','aria-disabled'),'true');
+  assert.deepEqual(await page.evaluate(()=>routes),[],'在打开回执送达前满 24 小时，不得跳转');
+  assert.deepEqual(await page.evaluate(()=>posts),[{scope:'u1',adult:false,id:88,action:'open'}]);
+  await page.close();
+  console.log('PASS 新季检查按类筛选、打开回执到达时过期仅标已读',changed?'服务端拒绝跳转':'本机拦截迟到回执');
+}
+
 async function layout(width,height){
   const page=await setup({width,height});
   const mobile=width<=680;
@@ -399,6 +442,8 @@ async function layout(width,height){
 try{
   await isolated();
   await priority();
+  await seasonCheckExpiry(false);
+  await seasonCheckExpiry(true);
   for(const size of [[320,568],[360,800],[390,844],[768,1024],[1024,768],[1440,900]])await layout(...size);
   assert.deepEqual(external,[],'站外请求');
   assert.deepEqual(writes,[],'访客标记不得写入服务端');

@@ -175,3 +175,87 @@ html[data-theme=dark] #followModal .modal-box.wide{--fc-blue:#8fc6ff;--fc-gold:#
 }
 
 #followList .fc-date.fc-range{position:static}
+
+/* 后台查新和消息处理共用一个弹窗，底部按钮不随剧目滚动。 */
+body:has(#followCheckDialog[open]){overflow:hidden}
+#followCheckDialog{
+  --inset:24px;padding:0;margin:auto;border:none;border-radius:20px;overflow:auto;overscroll-behavior:contain;
+  width:min(540px,calc(100vw - 24px));max-width:none;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);
+  background:var(--panel);color:var(--text);box-shadow:0 30px 120px #1c120c26;
+}
+#followCheckDialog[open]{display:flex;flex-direction:column}
+#followCheckDialog::backdrop{background:#17121166;backdrop-filter:blur(3px)}
+#followCheckDialog [hidden]{display:none!important}
+#followCheckDialog>header,#followCheckDialog :is(.fc-scan-count,.fc-scan-head){
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;
+}
+#followCheckDialog>header{border-bottom:1px solid var(--line);padding:10px var(--inset)}
+#followCheckTitle{font-size:20px;line-height:1.4;font-weight:650;color:var(--text-strong);margin:0}
+#btnFollowCheckClose{
+  width:44px;height:44px;display:grid;place-items:center;margin-right:-10px;cursor:pointer;
+  padding:0;background:none;border:none;color:var(--muted);border-radius:10px;
+}
+#btnFollowCheckClose:hover{color:var(--text);background:var(--panel2)}
+#btnFollowCheckClose .icon{width:20px;height:20px}
+#followCheckDialog .fc-scan{
+  display:flex;flex-direction:column;min-width:0;min-height:0;padding:20px var(--inset) 0;
+  font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;
+}
+#followCheckDialog .fc-scan-head{min-height:48px}
+#followCheckDialog h4{margin:0;font-weight:630;font-size:17px;color:var(--text-strong)}
+#followCheckDialog .fc-scan-retry{
+  min-height:44px;white-space:nowrap;padding:0;background:none;border:none;color:var(--brand);font-size:14px;cursor:pointer;
+}
+#followCheckDialog .fc-scan-progress{font-size:15px;color:var(--text-strong);font-weight:580}
+#followCheckDialog .fc-scan-processed{padding-block:24px}
+#followCheckDialog .fc-scan-processed .fc-scan-progress{display:flex;align-items:center;gap:8px}
+#followCheckDialog .fc-scan-processed .icon{width:19px;height:19px;color:var(--ok-text)}
+#followCheckDialog .fc-scan-percent{font-size:14px;color:var(--brand);font-weight:630}
+#followCheckDialog .fc-scan progress{width:100%;height:6px;margin:10px 0 12px;flex:none;border:0;accent-color:var(--brand);border-radius:4px;overflow:hidden}
+#followCheckDialog .fc-scan progress::-webkit-progress-bar{background:var(--panel2)}
+#followCheckDialog .fc-scan progress::-webkit-progress-value{background:var(--solid);border-radius:4px}
+#followCheckDialog .fc-scan-all{display:flex;align-items:center;min-height:44px;gap:7px;white-space:nowrap;cursor:pointer}
+#followCheckDialog .fc-scan input[type=checkbox]{flex:none;width:19px;height:19px;min-height:0;min-width:0;margin:0;accent-color:var(--solid);cursor:pointer}
+#followCheckDialog .fc-scan input:disabled{cursor:default}
+#followCheckDialog .fc-scan-list{min-height:0;overflow:auto;overscroll-behavior:contain;display:grid;grid-template-columns:minmax(0,1fr);align-content:start}
+#followCheckDialog .fc-scan-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;
+  align-content:center;align-items:center;min-height:72px;padding:12px 6px;border-top:1px solid var(--line)}
+#followCheckDialog .fc-scan-row input{grid-row:1/3}
+#followCheckDialog .fc-scan-row:has(input:enabled){cursor:pointer}
+#followCheckDialog .fc-scan-row:has(input:checked){background:var(--tint)}
+#followCheckDialog .fc-scan-data{display:contents}
+#followCheckDialog .fc-scan-data :is(strong,small){grid-column:2/-1}
+#followCheckDialog .fc-scan-data strong{font-weight:620;color:var(--text-strong);font-size:16px;line-height:1.5}
+#followCheckDialog :is(.fc-scan-data span,.fc-scan-state,.fc-scan-note){color:var(--muted);font-size:13px;line-height:1.5}
+#followCheckDialog .fc-scan-note{margin:0 0 12px;display:flex;gap:3px 8px;align-items:center;flex-wrap:wrap}
+#followCheckDialog .fc-scan-until{max-width:100%;text-wrap:balance}
+#followCheckDialog .fc-scan progress[hidden]+.fc-scan-note{margin-top:6px}
+#followCheckDialog .fc-scan-msg{font-size:13px;color:var(--muted)}
+#followCheckDialog :is(.fc-scan-msg,.fc-scan-note):empty{display:none}
+#followCheckDialog .fc-scan-state{grid-column:3;grid-row:2;white-space:nowrap;text-align:right}
+#followCheckDialog .fc-scan-row:is([data-state=blocked],[data-state=error],[data-state=waiting]) :is(.fc-scan-state,.fc-scan-msg){color:var(--warn-text)}
+#followCheckDialog .fc-scan-row[data-state=added] .fc-scan-state{color:var(--ok-text)}
+#followCheckDialog .fc-scan-actions{
+  display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;flex:none;
+  border-top:1px solid var(--line);padding:14px var(--inset);
+}
+#followCheckDialog .btn{min-height:44px;white-space:nowrap;font-size:15px;padding:8px 16px}
+#followCheckDialog .btn.ghost{background:transparent}
+#followCheckDialog .fc-scan-actions .btn:disabled{cursor:default;opacity:.5}
+@media(max-width:550px){
+  #followCheckDialog{--inset:16px;border-radius:16px}
+  #followCheckDialog .fc-scan-row{padding-inline:4px;column-gap:7px}
+  #followCheckDialog .fc-scan-data strong,#followCheckDialog .fc-scan h4{font-size:15px}
+  #followCheckDialog .fc-scan-all{font-size:13px}
+  #followCheckDialog .btn{font-size:14px;padding-inline:10px}
+  #followCheckDialog .fc-scan-actions{padding-block:12px}
+}
+@media(max-height:480px){
+  #followCheckDialog>header{padding-block:3px}
+  #followCheckDialog .fc-scan{padding-top:8px}
+  #followCheckDialog .fc-scan-head{min-height:44px}
+  #followCheckDialog .fc-scan progress{margin:6px 0}
+  #followCheckDialog .fc-scan-actions{padding-block:6px}
+  #followCheckDialog .fc-scan-note{margin-bottom:2px}
+}
+#followCheckTitle:focus{outline:none}

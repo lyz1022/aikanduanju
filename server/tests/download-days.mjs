@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {chromium} from 'playwright-core';
+import {chromium,webkit} from 'playwright-core';
 
 const root='http://localhost:18897';
 const web=fileURLToPath(new URL('../../web/',import.meta.url));
-const browser=await chromium.launch(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{channel:'chrome'});
+const browser=process.argv.includes('--webkit')?await webkit.launch():await chromium.launch(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{channel:'chrome'});
 try {
   for (const width of [1120,320]) {
     const p=await browser.newPage({viewport:{width,height:820},timezoneId:'Asia/Shanghai',serviceWorkers:'block'});
@@ -23,11 +23,11 @@ try {
     const tasks=[
       task('retry',0,'failed',{retryOf:'original',subscription:true,seriesId:'original',
         episodes:[failed],progress:{total:1,done:0,failed:1}}),
-      task('running',1,'running'),
+      task('running',1,'running',{progress:{total:300,done:266,percent:89,bytes:2716566815}}),
       task('original',3,'done',{subscription:true,updatedAt:now-86400000}),
       task('partial',4,'done',{episodes:[failed],progress:{done:1,total:2,failed:1}}),
-      task('finished',3,'done',{updatedAt:now-60000}),
-      task('fixed',5,'done',{processedAt:now-120000}),
+      task('finished',3,'done',{updatedAt:now-60000,progress:{total:212,done:212,percent:100,bytes:1405894656}}),
+      task('fixed',5,'done',{processedAt:now-120000,replacement:'revision',progress:{total:2,done:2,percent:100,bytes:12320768}}),
       task('paused',2,'paused'),
       task('space',2,'paused',{pauseReason:'space'}),
       task('short',2,'failed',{subscription:true,retryMode:'short',episodes:[failed],progress:{failed:1,done:0,total:1}}),
@@ -35,7 +35,7 @@ try {
       task('queued',2,'queued'),
       task('interrupted',2,'interrupted'),
       task('merging',3,'merging'),
-      task('metadata',5,'done',{mediaStatus:{state:'processing'}}),
+      task('metadata',5,'done',{mediaStatus:{state:'processing'},merged:{status:'done',bytes:10485760},progress:{total:10,done:10,bytes:9437184}}),
       task('failed',8,'failed',{episodes:[failed],progress:{done:0,total:1,failed:1}}),
       task('mergeerror',4,'done',{merged:{status:'failed'}}),
       task('canceled',1,'canceled'),
@@ -96,14 +96,23 @@ try {
     assert.equal(await box.locator('[data-row-key=partialRetry]').count(),0,'部分下载成功但仍在重试，不能列为已完成');
     await p.locator('#downloadsModal [data-filter=全部]').click();
     assert.match(await box.locator('[data-row-key="finished"] .dlmeta').innerText(),/23:39/);
+    const size=async id=>(await box.locator('[data-row-key="'+id+'"] .dlmeta').innerText()).replaceAll('\u00a0',' ');
+    assert.match(await size('running'),/266\/300 集 · 2\.53 GB/);
+    assert.match(await size('finished'),/212\/212 集 · 1\.31 GB/);
+    assert.match(await size('fixed'),/替换片源 · 2\/2 集 · 11\.8 MB/);
+    assert.match(await size('metadata'),/长视频 10\.0 MB/);
+    assert.doesNotMatch(await size('metadata'),/9\.0 MB/);
+    assert.doesNotMatch(await size('queued'),/0 B/);
     await box.getByText('查看原任务',{exact:true}).click();
     const original=groups.nth(1).locator('[data-row-key="original"]');
     await original.waitFor();
     const img=await original.locator('img').elementHandle();
     assert.deepEqual(await expanded(),[true,true,false,false]);
+    tasks[1].progress={total:300,done:300,percent:100,bytes:3221225472};
     tasks[1].status='done';tasks[1].updatedAt=now;revision='second';
     await tick(2000);
     await today.locator('[data-row-key="running"] .dlbadge.done').waitFor();
+    assert.match(await size('running'),/300\/300 集 · 3\.00 GB/);
     assert.deepEqual(await expanded(),[true,true,false,false]);
     assert.equal(await original.locator('img').evaluate((el,prev)=>el===prev,img),true);
     assert.match(await buttons.first().innerText(),/3 进行中/);

@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {statfs,stat} from 'node:fs/promises';
 import {subscriptionActiveSQL} from './season-policy.mjs';
 import {createInbox,evidenceKey} from './inbox.mjs';
+import {recordedSeasons,remainingSeasons} from './season-check-results.mjs';
 import {displayRatings} from './display-ratings.mjs';
 import {isMature} from './recommend-pool.mjs';
 import {premiereId} from './hongguo-premiere.mjs';
@@ -25,10 +26,20 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
   const activeVolumes='space:active';
   const calendarRows=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='offline_season_calendar'").get()
     ?db.prepare('SELECT entries,verification FROM offline_season_calendar WHERE group_id=?'):null;
-  const inbox=createInbox({db,now,can,resolve});
+  // 主账号的订阅可能属于共享策略 0，检查消息仍只绑定实际发起人。
+  const seasonAccess=(uid,owner)=>owner===policyOwner(uid)&&can(uid,'personal')&&can(uid,'subscribe')&&
+    can(uid,'download')&&allowed(uid,{kind:'seasonCheck',source:'hongguo'});
+  const inbox=createInbox({db,now,can,resolve,seasonAccess,seasonRemaining});
+  function seasonRemaining(actor,result){
+    snapshot(actor);
+    actor.recordedSeasons??=recordedSeasons(actor.tasks);
+    return remainingSeasons({subscriptions,recorded:actor.recordedSeasons,ratings:()=>actor.marked,
+      permit:actor.localScope||(()=>true)},result).length;
+  }
   function snapshot(actor){
     if(actor.byKey)return;
     const tasks=downloads.shelfTasks();
+    actor.tasks=tasks;
     actor.marked=displayRatings(tasks,knownMature,sources);
     actor.byKey=new Map();
     actor.byTask=new Map();
@@ -348,6 +359,7 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
     timer.unref?.();
   }
   function stop(){closed=true;off?.();clearInterval(timer);}
-  return {start,stop,calendar,premiere,inbox,flush,list:(uid,adult=false)=>inbox.list({uid,adult}),
+  return {start,stop,calendar,premiere,inbox,flush,seasonChecked:inbox.seasonChecked,seasonResult:inbox.seasonResult,seasonPending:inbox.seasonPending,
+    list:(uid,adult=false)=>inbox.list({uid,adult}),
     action:(uid,body)=>inbox.action({uid,adult:body?.adult===true},body)};
 }

@@ -1,9 +1,9 @@
-// node server/tests/offline-calendar-ui.mjs。完整页面，排期全部来自本机演练，不读写真实片库。
+// node server/tests/offline-calendar-ui.mjs [--webkit]。完整页面，排期全部来自本机演练，不读写真实片库。
 import assert from 'node:assert/strict';
 import {existsSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {chromium} from 'playwright-core';
+import {chromium,webkit} from 'playwright-core';
 const origin='http://localhost:18982',web=fileURLToPath(new URL('../../web/',import.meta.url));
 const {CALENDAR_SHOTS:shots,CALENDAR_ART:art}=process.env;
 if(shots)mkdirSync(shots,{recursive:true});
@@ -35,7 +35,8 @@ const rows=[
   local(105,'隐藏剧目',{adult:true,upcoming:[live(2)]})
 ];
 const bucket=(i,upcoming,group=i)=>({source,seriesId:id(i),groupId:'group'+group,upcoming});
-const browser=await chromium.launch(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{channel:'chrome'});
+const browser=process.argv.includes('--webkit')?await webkit.launch():
+  await chromium.launch(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{channel:'chrome'});
 async function run(width){
   const mobile=width<600,page=await browser.newPage({viewport:{width,height:850},serviceWorkers:'block',
     isMobile:mobile,hasTouch:mobile,colorScheme:width===768?'dark':'light'});
@@ -225,8 +226,39 @@ async function run(width){
   await page.locator('#btnHome').click();
   const count=calendars.length;await trigger();assert.equal(calendars.length,count);
   assert.equal(posts.length,3);assert.deepEqual(errors,[]);
+  // 手动结果不能被同次排期缓存或切换选集标签吞掉。即使季列表没变，也要更新故障原因。
+  await page.locator('#btnOffline').click();
+  await open('偷藏');await future(2).getByText('预计3月上线').waitFor();
+  const reason=root.locator('.of-season-feedback');
+  manual={state:'blocked',message:'预约剧号已变更，新季详情待核实',calendarStatus:{
+    status:'partial',reason:'replacement',trusted:false,lastAttemptAt:1800000000000}};
+  await future(2).click();
+  await reason.getByText(manual.message,{exact:false}).waitFor();
+  const stale=bucket(9,[pending(2,'预计3月上线',{stale:true})]);
+  calendar=[{...stale,calendarStatus:manual.calendarStatus}];
+  await trigger();
+  await root.locator('.of-tabs').getByRole('button',{name:/查缺补集/}).click();
+  assert.match(await reason.innerText(),/第 2 季.*预约剧号已变更，新季详情待核实/);
+  for(const [code,text] of [['conflict','分季归属冲突'],['directory','分集目录待核实'],
+    ['incomplete','官方季表不完整'],['network','无法连接排期来源'],['replacement','预约剧号已变更']]){
+    calendar=[{...stale,calendarStatus:{trusted:false,reason:code,lastAttemptAt:1800000010000}}];
+    await trigger();
+    assert.ok((await reason.innerText()).includes(text));
+    assert.ok((await root.locator('.of-calendar-check').innerText()).includes(text));
+    await fit();
+  }
+  manual={state:'waiting',releaseText:'预计4月上线',message:'本季尚未上线',calendarStatus:{trusted:true,status:'ok'}};
+  await future(2).click();await future(2).getByText('预计4月上线').waitFor();
+  assert.equal(await reason.count(),0,'已核实待上线，不再显示冲突');
+  manual={state:'blocked',message:'官方季表暂未列出这季，未加入下载'};
+  await future(2).click();await future(2).getByText('暂不可下载').waitFor();
+  assert.match(await reason.innerText(),/官方季表暂未列出这季/);
+  manual={state:'queued',message:'本季已加入下载任务',releaseText:'已上线'};
+  await future(2).click();await future(2).getByText('已加入下载').waitFor();
+  assert.equal(await reason.count(),0);
+  assert.equal(posts.length,7);assert.deepEqual(errors,[]);
   await page.close();
-  console.log('本地排期角标、筛选、缓存与重复操作保护',width,'OK');
+  console.log('本地排期角标、筛选、核验提示、缓存与重复操作保护',browser.browserType().name(),width,'OK');
 }
 try{for(const width of [390,320,768,1280])await run(width);}
 finally{await browser.close();}
