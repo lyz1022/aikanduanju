@@ -1,5 +1,5 @@
 // 设备标识由站内账号会话分配。访客和预加载的视频都不启动设备会话。
-window.createPlayDevices=function({$,owner,login,adult=()=>false,api,postJson,putJson,merge,toast}) {
+window.createPlayDevices=function({$,inPlayerPip,owner,login,adult=()=>false,api,postJson,putJson,merge,toast}) {
   const route='/api/me/play-sessions',devices=new WeakMap();
   const names={desktop:'电脑',phone:'手机',tablet:'平板电脑',tv:'电视',browser:'浏览器'};
   const allowed=w=>w&&w.owner&&w.owner!=='guest'&&w.owner===owner();
@@ -8,7 +8,7 @@ window.createPlayDevices=function({$,owner,login,adult=()=>false,api,postJson,pu
   let generation=0;
   function sample(w,active) {
     if(!allowed(w))return;
-    active=!!active&&!document.hidden;
+    active=!!active&&(!document.hidden||!!inPlayerPip?.());
     let s=devices.get(w);
     if(!s){
       if(!active)return;

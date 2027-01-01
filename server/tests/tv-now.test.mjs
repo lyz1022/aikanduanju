@@ -34,6 +34,8 @@ test('真实账号和合成片库经 TV 接口开播，仅创建者可查看、�
     {source,id,title:'伪造的心跳剧名',session,seq,elapsedMs:(seq-1)*5000,active});
   const now=async()=> (await send(owner,view)).items;
   const list=async()=> (await send(owner,base)).items.filter(d=>d.device==='tv');
+  const local=await send(owner,base,{source,id,episodeId,device:'phone'});
+  await send(owner,base+'/status',{...local,seq:1,active:false});
   await send(tv,'tv/play',item);
   await pulse(1,true);
   assert.deepEqual(await now(),[]);
@@ -43,6 +45,8 @@ test('真实账号和合成片库经 TV 接口开播，仅创建者可查看、�
   assert.match(first.id,/^tv:[a-f0-9-]{36}$/);
   assert.equal(first.title,markers[0]);
   assert.equal(first.deviceName,'客厅 · 电视');
+  assert.deepEqual((await send(owner,base)).items.map(d=>[d.device,d.current,d.active]),
+    [['phone',true,false],['tv',false,true]]);
   assert.equal(first.episode,'第 1 集');
   assert.equal(first.season,1);
   assert.equal(first.cover,'/api/offline/poster/'+f.task(id).id);

@@ -66,6 +66,7 @@ export function updatePremiere(state,id,d,table,at,failure){
     return {action:changed?'date':null,message:text||'等待红果公布首播日期'};
   }
   if(!released(d,table))return wait('红果尚未提供可核实的第一季正片目录，暂缓下载','review');
+  if(isReleaseDate(old.releaseText))state.premiereSchedule=old.releaseText;
   state.premieredAt=at;
   state.known=[];
   if(d.gapRanges?.length)state.baselineGaps=d.gapRanges;

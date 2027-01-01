@@ -25,7 +25,7 @@ async function check(width,height){
   const items=[
     {...parent,kind:'undated',subscribed:true,followed:true,season:1},
     {...parent,epCount:undefined,subscribed:true,followed:true,kind:'released',date:'2026-12-31',
-      dateBasis:'firstPlayable',season:2,targetId:'201'},
+      dateBasis:'firstPlayable',scheduledText:'预计12月31日上线',season:2,targetId:'201'},
     {...follow[1],kind:'detected',date:'2026-12-31',prevCount:24,added:4,followed:true},
     {source:'hema',id:'302',title:'昨日的信',kind:'expected',date:'2026-12-31',season:3,subscribed:true},
     {source:'hema',id:'303',title:'海风吹过一座很远很远的城'.repeat(3),kind:'expected',releaseText:'预计2027年1月6日上线',change:'delayed',previousText:'预计2027年1月5日上线',shiftDays:1,subscribed:true},
@@ -129,7 +129,10 @@ async function check(width,height){
       await scope.selectOption(value);
       assert.equal(await list.locator('.fc-entry').count(),n,value);
       if(value==='unknown')assert.match(await list.innerText(),/未公布排期/);
-      if(value==='delayed')assert.match(await list.innerText(),/预计2027年1月5日上线.*预计2027年1月6日上线/);
+      if(value==='delayed'){
+        assert.match(await list.innerText(),/预计2027年1月6日上线/);
+        assert.doesNotMatch(await list.innerText(),/1月5日|原定|→/);
+      }
       if(value==='review'){
         assert.match(await list.innerText(),/年份待定/);
         const retry=list.getByRole('button',{name:'打开《上线待核》'});
@@ -157,10 +160,17 @@ async function check(width,height){
     assert.equal(await list.locator('.fc-entry').count(),3);
     const one=list.locator('.fc-entry').filter({hasText:parent.title});
     assert.equal(await one.locator('.fc-released').innerText(),'已上线');
-    assert.match(await one.innerText(),/首次发现可播（北京时间）/);
-    assert.match(await one.innerText(),/非官方首播时间/);
+    const scheduled=one.locator('.fc-scheduled');
+    assert.equal(await scheduled.textContent(),'预计12月31日上线 · 已上线');
+    assert(await scheduled.evaluate(el=>{
+      const dot=el.querySelector('.fc-dot'),badge=el.querySelector('.fc-released');
+      return getComputedStyle(dot).backgroundColor===getComputedStyle(badge).color&&
+        getComputedStyle(el).color!==getComputedStyle(badge).color&&
+        el.offsetHeight<=parseFloat(getComputedStyle(el).lineHeight)+1&&el.scrollWidth<=el.clientWidth+1;
+    }));
+    assert.doesNotMatch(await list.innerText(),/首次发现可播|非官方首播时间/);
     assert.equal(await list.locator('.fc-entry .fc-detected').innerText(),'发现更新');
-    assert.equal(await list.locator('.fc-status').filter({hasText:'首次发现可播'}).count(),1);
+    assert.equal(await list.locator('.fc-scheduled').count(),1);
     assert.match(await one.innerText(),/已加入下载队列/);
     assert.doesNotMatch(await one.innerText(),/28 集/);
     assert.match(await list.innerText(),/新增 4 集/);
@@ -175,7 +185,10 @@ async function check(width,height){
     await date('2027-01-20').click();
     assert.equal(await precision.count(),1);
     await list.getByText('预计1月20日上线',{exact:true}).waitFor();
+    assert.doesNotMatch(await list.innerText(),/1月22日|原定|→/);
     await date('2027-01-06').click();
+    await list.getByText('预计2027年1月6日上线',{exact:true}).waitFor();
+    assert.doesNotMatch(await list.innerText(),/1月5日|原定|→/);
     assert.equal(await precision.count(),0);
     assert.equal(await list.locator('.fc-entry').count(),1);await fit();
     await date('2027-01-03').click();assert.equal(await list.locator('.fc-entry').count(),0);
@@ -271,6 +284,10 @@ async function check(width,height){
     assert.equal(await date('2026-12-28').locator('.fc-expected').count(),1);
     await date('2026-12-28').click();
     assert.equal(await list.locator('.fc-entry').count(),2);
+    // 没有已核实预约时，不用发现日期推算排期。
+    const released=list.locator('.fc-entry').filter({hasText:offline.title});
+    assert.equal(await released.locator('.fc-status').innerText(),'已上线');
+    assert.equal(await released.locator('.fc-released .fc-dot').count(),1);
     await fit();await shot('first-playable');
     const details=requests.filter(([,path])=>path==='/api/detail').length;
     await click('本地观看《'+offline.title+'》');

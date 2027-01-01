@@ -57,6 +57,7 @@ test('预约换号后按原订阅授权追新季和迟发季，旧本地排期�
     const old=[{source,seriesId:parent,title:'旧排期',upcoming:[{...waiting,releaseText:waiting.status,available:false}]}];
     const released=f.agenda(old);
     assert.deepEqual(released.map(r=>[r.kind,r.targetId]),[['released',target]]);
+    assert.equal(released[0].scheduledText,waiting.status);
     assert(!JSON.stringify(released).includes(prior));
     f.sub.remove(0,source,target);
     await f.due();

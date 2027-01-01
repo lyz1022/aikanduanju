@@ -6,6 +6,7 @@ import {seasonTable} from './subscriptions.mjs';
 import {isOfficialReservation} from './season-calendar.mjs';
 import {canReplaceReservation,confirmsReservationRelease} from './reservation-release.mjs';
 import {premiereId} from './hongguo-premiere.mjs';
+import {releaseSchedules} from './calendar-schedule.mjs';
 import {isMature} from './recommend-pool.mjs';
 const k=(source,id)=>JSON.stringify([source,id]);
 const cnDate=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
@@ -136,7 +137,10 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
         else info.updates.push({date,epCount:verified,prevCount:remaining,added:verified-remaining});
       }
       const table=source==='hongguo'&&seasonTable({id,seasons:rows});
-      const conflict=table?.current&&info.firstId&&info.next?.some(r=>r.reserved&&!r.available)&&(
+      // 已播剧号换季时保留原位置和首次上线日期，等用户预览确认后再一起变更。
+      const moved=table?.current&&info.firstId&&(info.season!==table.current.season||
+        info.next?.some(r=>r.available&&rows.some(s=>s.id===r.id&&s.season!==r.season)));
+      const conflict=moved||table?.current&&info.firstId&&info.next?.some(r=>r.reserved&&!r.available)&&(
         info.firstId!==table.firstId||info.season!==table.current.season||
         info.next.some(r=>rows.some(s=>s.id===r.id&&s.season!==r.season)||
           r.available&&!table.playable.some(s=>s.id===r.id&&s.season===r.season)));
@@ -172,9 +176,18 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
           const previousId=replaced?previous.id:prior?.previousId;
           const base={id:row.id,season:row.season,adult:!!prior?.adult||!!change?.adult||
             !!confirmed?.get(row.id)?.adult||isMature(row),
+            ...(same&&prior?.reassigned&&{reassigned:true}),
             ...(previousId&&{previousId}),...(title&&{title})};
           if((same&&prior?.reserved===true)||(official&&!prior?.available&&table.current.playable===true&&
              !table.current.status&&count(table.current.episodes)))base.reserved=true;
+          // prior 仅来自同剧号或已双向核实的换号。保存最后一次原文，不把可播时间反推为排期。
+          if(same&&prior?.reserved&&base.reserved){
+            const text=prior.available?prior.scheduledText:prior.releaseText;
+            if(calendar.parseDate(text)){
+              base.scheduledText=text;
+              base.scheduledAt=prior.available?prior.scheduledAt:info.seasonsAt;
+            }
+          }
           if(prior?.available&&!released){
             next.push({...base,available:true,detected:prior.detected,detectedAt:prior.detectedAt});
             continue;
@@ -226,7 +239,7 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
   }
   function list({uid,subscriptionUid,follows,subscriptions,local,owned=new Set(),permit,rated,adult}){
     const catalog=new Map(),items=[],plans=new Map(),seen=new Set();
-    const superseded=new Set(),published=new Set();
+    const superseded=new Set(),published=new Set(),schedules=releaseSchedules();
     const seriesSeason=(source,first,season)=>JSON.stringify([source,first,season]);
     const today=now(),todayCN=cnDate(today);
     const premiered=new Set(),premieres=new Map();
@@ -266,6 +279,7 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
       (entry.events??=[]).push(...info.updates);
       for(const candidate of info.next||[]){
         const pair=k(source,candidate.id);
+        if(source==='hongguo')schedules.collect(info.firstId,candidate);
         if(candidate.available){
           if(candidate.previousId)superseded.add(k(source,candidate.previousId));
           if(info.firstId)published.add(seriesSeason(source,info.firstId,candidate.season));
@@ -318,7 +332,8 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
       // 日历仍可同时收到旧季表对同一剧号的预告。正式可播优先，不能在同一天重复显示。
       if(released){
         used.add(key);
-        add({...base,local,kind:'released',premiereStatus:'released',dateBasis:'firstPlayable',date:cnDate(at)});
+        add({...base,local,kind:'released',premiereStatus:'released',dateBasis:'firstPlayable',date:cnDate(at),
+          ...(calendar.parseDate(subscription.premiereSchedule)&&{scheduledText:subscription.premiereSchedule})});
       }else if(pending){
         used.add(key);
         if(status!=='upcoming'||!adult&&remote?.adult)continue;
@@ -345,9 +360,10 @@ export function createFollowCalendar({db,now=Date.now,log=console.warn}){
         base.title=target&&(!parsed.season||parsed.season===row.season)?target:parsed.title;
       }
       if(!book.localSchedule&&row.available&&row.detected){
+        const scheduledText=book.source==='hongguo'&&schedules.label(plans.get(k(book.source,row.id))?.firstId,row);
         add({...base,local:owned.has(k(book.source,row.id)),kind:'released',dateBasis:'firstPlayable',
           season:row.season,date:row.detected,targetId:row.id,epCount:undefined,adult:!!(base.adult||mature),
-          ...(row.queued&&{queued:true})});
+          ...(scheduledText&&{scheduledText}),...(row.queued&&{queued:true})});
         return;
       }
 

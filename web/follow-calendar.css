@@ -106,6 +106,8 @@ html[data-theme=dark] #followModal .modal-box.wide{--fc-blue:#8fc6ff;--fc-gold:#
 #followList .fc-meta .fc-local{display:inline-flex;align-items:center;gap:4px;color:var(--text);font-weight:520}
 #followList .fc-local .icon{width:14px;height:14px}
 #followList .fc-status b{font-weight:590;column-gap:5px}
+#followList .fc-status .fc-scheduled b{display:inline}
+#followList .fc-scheduled .fc-dot{color:var(--brand);margin-right:5px;vertical-align:1px}
 #followList .fc-move .fc-earlier{color:var(--fc-blue)}
 #followList .fc-move :is(.fc-delayed,.fc-changed){color:var(--fc-gold)}
 #followList .fc-move .fc-dot{width:6px;height:6px}
@@ -259,3 +261,110 @@ body:has(#followCheckDialog[open]){overflow:hidden}
   #followCheckDialog .fc-scan-note{margin-bottom:2px}
 }
 #followCheckTitle:focus{outline:none}
+
+/* 季号复核与可下载项共用滚动区，复核项不参与批量勾选。 */
+#followCheckDialog .fc-scan-groups{display:contents}
+#followCheckDialog .fc-scan-groups:has(.fc-shift-list:not([hidden])){
+  display:block;overflow:auto;overscroll-behavior:contain;min-height:0;
+}
+#followCheckDialog .fc-shift-list{padding-bottom:8px}
+#followCheckDialog .fc-shift-list h4{display:flex;align-items:center;gap:7px;min-height:44px}
+#followCheckDialog .fc-shift-list h4 .icon{color:var(--warn-text)}
+#followCheckDialog .fc-shift-row{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 12px;padding:13px 0;border-top:1px solid var(--line);
+}
+#followCheckDialog .fc-shift-row strong{font-size:16px;line-height:1.5;font-weight:620;color:var(--text-strong)}
+#followCheckDialog .fc-shift-row small{font-size:13px;color:var(--warn-text);grid-column:1/-1}
+#followCheckDialog .fc-shift-change{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px;margin-top:3px;color:var(--muted);
+}
+#followCheckDialog .fc-shift-change b{color:var(--text-strong);font-weight:590}
+#followCheckDialog .fc-shift-change .icon{width:15px;height:15px}
+#followCheckDialog .fc-shift-row .btn{color:var(--brand);border-color:currentColor;font-size:14px;padding-inline:13px}
+#followCheckDialog .fc-shift-row .btn:hover{background:var(--tint)}
+#followCheckDialog .fc-shift-row .btn:disabled{cursor:default;color:var(--muted);border-color:var(--line);background:var(--panel2)}
+#followCheckDialog .fc-shift-row .fc-shift-progress{color:var(--text)}
+#followCheckDialog .fc-shift-row .fc-shift-error{color:var(--danger-text)}
+#followCheckDialog .fc-shift-receipt{margin:0 0 12px;color:var(--ok-text)}
+#followCheckDialog .fc-shift-receipt:empty{display:none}
+
+/* 预览只在当前对话框中展示。目录和文件对照可滚动，确认和取消始终留在底部。 */
+#followCheckDialog.fc-shift-open{width:min(760px,calc(100vw - 24px))}
+#followCheckDialog .fc-shift-page{
+  display:flex;flex-direction:column;min-height:0;font-size:14px;line-height:1.55;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;
+}
+#followCheckDialog .fc-shift-content{min-height:0;overflow:auto;overscroll-behavior:contain;padding:20px var(--inset) 12px}
+#followCheckDialog .fc-shift-loading{margin:10px 0;color:var(--muted)}
+#followCheckDialog .fc-shift-title{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;margin-bottom:14px}
+#followCheckDialog .fc-shift-title h4{font-weight:650;font-size:20px}
+#followCheckDialog .fc-shift-title span{color:var(--muted);white-space:nowrap}
+#followCheckDialog .fc-shift-route{
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:start;
+  padding:16px 18px;gap:16px;border-radius:12px;background:var(--panel2);
+}
+#followCheckDialog .fc-shift-route>div{display:flex;gap:6px 9px;align-items:baseline;flex-wrap:wrap}
+#followCheckDialog .fc-shift-route span{font-size:13px;color:var(--muted)}
+#followCheckDialog .fc-shift-route strong{font-size:18px;font-weight:630}
+#followCheckDialog .fc-shift-route>div:last-child strong{color:var(--brand)}
+#followCheckDialog .fc-shift-route>.icon{margin-top:4px;width:21px;height:21px;color:var(--muted)}
+#followCheckDialog .fc-shift-page bdi{font:13px/1.55 Menlo,Consolas,"PingFang SC",monospace;white-space:pre-wrap}
+#followCheckDialog .fc-shift-route bdi{width:100%}
+#followCheckDialog .fc-shift-impact{
+  display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:14px 0 18px;
+}
+#followCheckDialog .fc-shift-impact .icon{color:var(--muted);margin-top:2px}
+#followCheckDialog .fc-shift-tools{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
+  padding:8px 0;background:var(--panel);position:sticky;top:0;z-index:1;
+}
+#followCheckDialog .fc-shift-total{color:var(--muted);font-size:13px;font-weight:450;margin-left:10px}
+#followCheckDialog .fc-shift-search{display:flex;align-items:center;position:relative;max-width:100%}
+#followCheckDialog .fc-shift-search .icon{position:absolute;margin-left:10px;color:var(--muted);width:16px;height:16px}
+#followCheckDialog .fc-shift-search input{padding:9px 10px 9px 34px;width:100%;min-width:0;min-height:40px;font-size:14px}
+#followCheckDialog .fc-shift-files details{border-top:1px solid var(--line)}
+#followCheckDialog .fc-shift-files summary{
+  display:flex;list-style:none;min-height:50px;align-items:center;gap:8px;padding:7px 0;
+  color:var(--text-strong);cursor:pointer;scroll-margin-top:70px;
+}
+#followCheckDialog .fc-shift-files summary::-webkit-details-marker{display:none}
+#followCheckDialog .fc-shift-files summary:focus-visible{outline:2px solid var(--brand);outline-offset:-2px;border-radius:6px}
+#followCheckDialog .fc-shift-files summary .icon{color:var(--muted);width:16px;height:16px}
+#followCheckDialog .fc-shift-files details[open] summary .icon{transform:rotate(90deg)}
+#followCheckDialog .fc-shift-files summary strong{font-size:15px;font-weight:600;flex:none}
+#followCheckDialog .fc-shift-files summary span{color:var(--muted);font-size:13px;white-space:nowrap}
+#followCheckDialog .fc-shift-files summary small{font-size:13px;color:var(--muted);margin-left:auto;text-align:right}
+#followCheckDialog .fc-shift-file{
+  display:grid;align-items:center;gap:4px 12px;grid-template-columns:70px minmax(0,1fr) auto minmax(0,1fr);
+  padding:11px 5px;border-top:1px solid var(--line);
+}
+#followCheckDialog .fc-shift-file :is(small,.icon,bdi:first-of-type){color:var(--muted)}
+#followCheckDialog .fc-shift-file small{font-size:12px}
+#followCheckDialog .fc-shift-file .icon{width:16px;height:16px}
+#followCheckDialog .fc-shift-same bdi{grid-column:2/-1}
+#followCheckDialog .fc-shift-empty{display:flex;align-items:center;flex-wrap:wrap;gap:7px;justify-content:center;padding:18px 0;
+  border-top:1px solid var(--line);color:var(--muted);margin:0}
+#followCheckDialog .fc-shift-until{align-self:center;margin-right:auto;color:var(--muted);font-size:13px}
+@media(max-width:600px){
+  #followCheckDialog .fc-shift-content{padding-top:14px}
+  #followCheckDialog .fc-shift-title h4{font-size:17px}
+  #followCheckDialog .fc-shift-route{display:flex;flex-direction:column;padding:12px 14px;gap:9px}
+  #followCheckDialog .fc-shift-route>div{row-gap:2px;width:100%}
+  #followCheckDialog .fc-shift-route strong{font-size:16px}
+  #followCheckDialog .fc-shift-route>.icon{display:none}
+  #followCheckDialog .fc-shift-search{width:100%}
+  #followCheckDialog .fc-shift-search input{min-height:44px;font-size:16px}
+  #followCheckDialog .fc-shift-files summary{scroll-margin-top:100px}
+  #followCheckDialog .fc-shift-file{grid-template-columns:16px minmax(0,1fr);gap:4px 6px;padding-inline:0}
+  #followCheckDialog .fc-shift-file small{grid-column:1/-1}
+  #followCheckDialog .fc-shift-file bdi{grid-column:2}
+  #followCheckDialog .fc-shift-file .icon{grid-column:1;transform:rotate(90deg)}
+  #followCheckDialog .fc-shift-same bdi{grid-column:1/-1}
+}
+@media(max-width:385px){
+  #followCheckDialog .fc-shift-row{grid-template-columns:1fr}
+  #followCheckDialog .fc-shift-row .btn{margin-top:4px}
+  #followCheckDialog .fc-shift-until:not(:empty){width:100%}
+}
+@media(max-height:480px){
+  #followCheckDialog .fc-shift-tools{position:static}
+}

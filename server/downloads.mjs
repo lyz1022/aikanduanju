@@ -32,6 +32,7 @@ import { episodeNumber } from "./episode-gaps.mjs";
 import { taskGroups, groupSummary } from "./task-groups.mjs";
 import { registeredFile } from "./archive-replace.mjs";
 import { inspectSeasonFiles, verifySeasonFile } from "./season-files.mjs";
+import { planSeasonNumber } from "./season-number-review.mjs";
 import { verifyIsolatedSeasonFile } from "./season-remove.mjs";
 import { readAuditArchive, versionedArchiveInfo, roster, archiveOwner, checkMetadataRoster, nfoUpdates, writeConfirmedFields, inspectSeasonArchive, rebindSeasonArchive, archiveTask, writeSeasonArchive, localMergeDetail, planLegacyRosterMigration, legacyTaskFingerprint } from "./season-archive.mjs";
 import { createArchiveMigration } from "./archive-migration.mjs";
@@ -4285,11 +4286,11 @@ export function createDownloads({
     }
   }
 
-  async function organizeFiles(task,related,all,lib,released) {
+  async function organizeFiles(task,related,all,lib,released,numberPlan) {
     const owners=related.filter(holdsMedia);
     const old=owners.find(o=>o.archiveRecord);
     const before=old&&{dir:old.dir,library:old.library,archiveRecord:old.archiveRecord};
-    const assets=task.library?await inspectSeasonFiles({root:dataRoot,tasks:owners,allTasks:all.filter(holdsMedia)}):{files:[]};
+    const assets=numberPlan?.assets || (task.library?await inspectSeasonFiles({root:dataRoot,tasks:owners,allTasks:all.filter(holdsMedia)}):{files:[]});
     const archive=assets.files.find(r=>r.file===before?.archiveRecord.path);
     const episodeFiles=assets.files.filter(r=>r.file.endsWith(".nfo")&&path.basename(r.file)!=="season.nfo");
     if(before&&!archive){
@@ -4305,7 +4306,9 @@ export function createDownloads({
     const target=moving.filter(holdsMedia);
     const keys=["dir","library","episodes","merged","metadata","archiveRecord","archiveList","libraryData"];
     const save=async()=>{
-      if(!await readAuditArchive(dataRoot,target,{checkPublished:true}))throw fail("PROTECTED","目标档案读回未通过，未提交整理");
+      const current=await readAuditArchive(dataRoot,target,{checkPublished:true});
+      if(!current)throw fail("PROTECTED","目标档案读回未通过，未提交整理");
+      const beforeRename=numberPlan && await numberPlan.beforeCommit(current);
       const changes=[...released];
       drafts.forEach((next,i)=>{
         const edited=keys.filter(k=>next[k]!==originals[i][k]);
@@ -4314,16 +4317,33 @@ export function createDownloads({
           throw fail("BUSY","整理期间原任务已变化，请重新核对");
         changes.push([all[i],Object.fromEntries(edited.map(k=>[k,next[k]]))]);
       });
+      if(numberPlan){
+        // 等到真实索引写入槽再切换内存登记。只有能证明原索引仍在时才能撤回新路径。
+        const version=async()=>{
+          const s=await fsp.lstat(stateFile,{bigint:true});
+          return [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs,s.nlink].join(":");
+        };
+        let prior,undo;
+        return persistApi("season_number",()=>undo?.(),{
+          prepare:async()=>{prior=await version();},
+          apply(){numberPlan.guard();undo=applyPathChanges(changes);},
+          beforeRename,
+          assertRename:numberPlan.guard,
+          verifyFailure:async()=>!undo || prior===await version()?"old":"unknown"
+        });
+      }
       const rollback=applyPathChanges(changes);
       await persistApi("organize",rollback);
     };
     const commit=async()=>{
+      numberPlan?.progress("正在复核新季档案并提交任务索引");
       const doc=await writeSeasonArchive({root:dataRoot,owners:target,ffmpeg,excluded:policy.excluded,organizing:true,save});
       if(!doc)throw fail("PROTECTED","无法建立本季档案，未提交整理");
     };
     // 新索引已落盘。撤下其他旧文件前完成新档读回和旧档核验，避免源目录
     // 视图在撤下同级文件时改变。读回失败必须保留两侧，不得走提交前回滚。
     const afterCommit=async()=>{
+      numberPlan?.progress("任务索引已提交，正在复核新档案和原路径");
       const after=owners.find(o=>o.archiveRecord)?.archiveRecord;
       const confirmTarget=async()=>{
         if(!after||!owners.some(o=>o.archiveRecord===after)||!await readAuditArchive(dataRoot,owners,{checkPublished:true}))
@@ -4336,7 +4356,9 @@ export function createDownloads({
       return 1;
     };
     const retained=await moveSeason(moving,drafts,lib,dataRoot,commit,
-      {episodeFiles,verifyEpisode:row=>verifySeasonFile(dataRoot,row),afterCommit});
+      {episodeFiles,verifyEpisode:row=>verifySeasonFile(dataRoot,row),afterCommit,numberPlan});
+    // 改季确认只包含清单中的资料，不借整理触发联网补图或写入其他附属文件。
+    if(numberPlan)return retained;
     const result=await metadata(task);
     if(result.updated)await writeSeasonArchive({root:dataRoot,owners,ffmpeg,excluded:policy.excluded,organizing:true,
       save:undo=>persistApi("organized_metadata",undo)});
@@ -4345,6 +4367,48 @@ export function createDownloads({
     await persistApi("organized_metadata");
     if(status.archive!=="ok")throw fail("PROTECTED","整理后的分季档案与登记不符，请核对");
     return retained;
+  }
+
+  async function reviewSeasonNumber({source,seriesId,from,to,episodeIds,expected,guard,onProgress}={}) {
+    const validId=id=>typeof id==="string" && /^[1-9]\d{9,29}$/.test(id);
+    if(source!=="hongguo" || !validId(seriesId) || from===to ||
+       ![from,to].every(n=>Number.isSafeInteger(n) && n>1 && n<=999) ||
+       !Array.isArray(episodeIds) || !episodeIds.length || !episodeIds.every(validId) ||
+       new Set(episodeIds).size!==episodeIds.length || typeof guard!=="function" ||
+       expected!==undefined && (typeof expected!=="string" || !/^[a-f0-9]{64}$/.test(expected)))
+      throw fail("BAD_INPUT","请重新核对改季的剧号、季号和分集清单");
+    const ids=[...episodeIds];
+    // 进度只用于展示，观察者故障不能中断已经提交的文件核退。
+    const progress=text=>{
+      try{onProgress?.(text);}
+      catch{log(JSON.stringify({event:"season_number_progress_failed"}));}
+    };
+    return withOfflineLock(source,seriesId,async({tasks:owners,group})=>{
+      const all=[...tasks.values()],task=owners[0],old=task?.library;
+      const check=()=>{
+        if(guard()!==true)throw fail("PROTECTED","改季授权已失效，请重新预览");
+        if(closing || migrationBusy || migration.frozen || migration.pendingCount || migration.blocked(group) ||
+           group.some(t=>reserved(t) || readers.has(keyFor(t)) || pendingOrder.has(keyFor(t)) ||
+             running.has(t) || t._runToken || t._runDone || t.merged?.status==="running" ||
+             t.partialOrderHandoff || t.mediaStatus?.state==="processing" || policy.checking?.(t.source,t.seriesId)) ||
+           owners.some(t=>protectedSeries(t) || unresolvedRecycle(t) || t.episodes.some(e=>excluded(t,e.epId))) ||
+           policy.autoOrderIdle?.(source,seriesId,ids)===false)
+          throw fail("PROTECTED","请等待播放、下载和整理结束，并核对保留、回收或迁移记录");
+      };
+      check();
+      progress("正在核对季目录、分集文件和档案");
+      if(!old || ![from,to].includes(old.season) || all.some(t=>t.source===source && t.seriesId===seriesId && !owners.includes(t)))
+        throw fail("PROTECTED","原季归属或任务已变化，请重新预览");
+      const lib={...old,season:to};
+      await requireNoOrderRecovery(owners,seasonDir(lib),to);
+      const plan=await planSeasonNumber({root:dataRoot,owners,all,lib,from,episodeIds:ids,guard:check,progress});
+      check();
+      if(expected===undefined)return plan.preview;
+      if(plan.preview.fingerprint!==expected)throw fail("PROTECTED","文件清单已变化，请重新预览");
+      if(plan.preview.aligned)return {ok:true,aligned:true};
+      const retained=await organizeFiles(task,owners,all,lib,[],plan);
+      return {ok:true,...(retained&&{retained,message:"部分原路径需人工核对，已保留文件"})};
+    },{skipClean:true,editScope:"series"});
   }
 
   async function organize(id, body) {
@@ -4901,6 +4965,7 @@ export function createDownloads({
     retry,
     remove,
     organize,
+    reviewSeasonNumber,
     refreshMetadata,
     serveFile,
     active: runningCount,

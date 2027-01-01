@@ -228,7 +228,10 @@ async function check({start,mode,lock,turns,manual=false}){
     await pressed(true);
     const requests=await p.evaluate(()=>window.testTablet.requests);
     if(mode==='missing')assert.deepEqual(requests,[]);
-    else assert(requests.length===1&&requests[0].startsWith(axis(lock)),label+' '+JSON.stringify(requests));
+    else {
+      const exact=axis(lock)+(lock>=180?'-secondary':'-primary');
+      assert.deepEqual(requests,mode==='NotSupportedError'?[exact,axis(lock)]:[exact],label);
+    }
     for(const [index,angle] of turns.entries()){
       const before=await state();
       await turn(angle);
@@ -273,6 +276,7 @@ try{
   await check({start:90,mode:'SecurityError',lock:0,turns:[90,180,270],manual:true});
   await check({start:0,mode:'NotSupportedError',lock:90,turns:[0,270]});
   await check({start:0,mode:'missing',lock:270,turns:[0],manual:true});
+  await check({start:270,mode:'ignored',lock:180,turns:[270,0,90]});
   await check({start:270,mode:'ignored',lock:0,turns:[270,0,90]});
   if(shots)console.log('本机截图',shots);
 }finally{await browser?.close();await close();}

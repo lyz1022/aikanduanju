@@ -9,6 +9,7 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
   const important=$('inboxImportant'),tabs=[all,unread,important];
   const isImportant=m=>m.level==='error'||m.level==='warning';
   const prefs=$('inboxPrefs'),toggle=$('inboxPrefsToggle'),quiet=$('inboxQuiet'),from=$('inboxStart'),to=$('inboxEnd');
+  const autoCleanup=$('inboxAutoCleanup'),retentionDays=$('inboxRetentionDays'),dayMs=86400000;
   const status=$('inboxStatus'),summary=$('inboxSummary'),guestKey='hg_inbox_guest_v1';
   const triggers=document.querySelectorAll('#btnInbox,[data-profile-action="btnInbox"]');
   let started=false,epoch=0,scope='',showAdult=false,busy=false,data=null,tab=all,shownEnd=0;
@@ -18,6 +19,29 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
     if(text)el.textContent=text;
     return el;
   }
+  const pageSize=10;
+  let page=1,pages=0;
+  const pager=node('nav','inbox-pager'),pageCount=node('span','inbox-page-count');
+  const previous=node('button'),next=node('button');
+  pager.setAttribute('aria-label','消息翻页');
+  pageCount.setAttribute('role','status');
+  previous.append(icon('chevron-left'),'上一页');
+  next.append('下一页',icon('chevron-right'));
+  for(const button of [previous,next]){
+    button.type='button';
+    button.setAttribute('aria-controls',list.id);
+  }
+  pager.hidden=true;
+  pager.append(previous,pageCount,next);
+  body.after(pager);
+  function showPage(number){
+    if(!data||!current(epoch))return;
+    page=number;
+    render();
+    body.scrollTop=0;
+  }
+  previous.onclick=()=>showPage(page-1);
+  next.onclick=()=>showPage(page+1);
   const boxes=[];
   const canManage=()=>!!scope && scope!=='guest' && admin();
   function setupKinds(){
@@ -55,15 +79,17 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
   function current(token){return token===epoch&&!document.hidden&&scope===viewer()&&showAdult===adult();}
   function clear(){
     clearTimeout(checkTimer);
+    resetCleanup();
     epoch++;data=null;busy=false;shownEnd=0;
     dialog.removeAttribute('aria-busy');
     list.replaceChildren();
+    page=1;pages=0;pager.hidden=true;pageCount.textContent='';
     $('inboxRequests').hidden=true;
     query.value=kind.value=status.textContent=summary.textContent=$('inboxEmpty').textContent='';
     tab=all;updateTabs();
     $('inboxTitle').textContent='消息';
-    summary.hidden=prefs.hidden=feed.hidden=toggle.hidden=$('inboxRetry').hidden=true;
-    prefs.reset();body.scrollTop=0;
+    summary.hidden=prefs.hidden=$('inboxPrefsFooter').hidden=feed.hidden=toggle.hidden=$('inboxRetry').hidden=true;
+    prefs.reset();setAutoCleanup(false);body.scrollTop=0;
   }
   function revoke(){
     clear();badge(false);
@@ -94,12 +120,31 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
   function guestState(){return JSON.parse(localStorage.getItem(guestKey)||'{"read":[],"removed":[]}');}
   function applyGuest(result){
     const saved=guestState(),removed=new Set(saved.removed),read=new Set(saved.read);
-    return {prefs:saved.prefs||result.prefs,items:result.items.filter(m=>!removed.has(m.id)).map(m=>({...m,read:read.has(m.id)}))};
+    const prefs=saved.prefs||result.prefs,rule=prefs.autoCleanup,now=Date.now();
+    // 访客没有服务端阅读回执。只在本浏览器刷新时，处理服务器明确标为普通的可见消息。
+    if(rule?.enabled===true&&validDays(rule.days)&&(!saved.lastCleanupAt||now-saved.lastCleanupAt>=dayMs)){
+      const cutoff=now-rule.days*dayMs;
+      for(const m of result.items){
+        if(read.has(m.id)&&m.level==='info'&&Number.isSafeInteger(m.at)&&m.at>0&&m.at<cutoff){
+          read.delete(m.id);removed.add(m.id);
+        }
+      }
+      localStorage.setItem(guestKey,JSON.stringify({...saved,read:[...read],removed:[...removed],lastCleanupAt:now}));
+    }
+    return {prefs,items:result.items.filter(m=>!removed.has(m.id)).map(m=>({...m,read:read.has(m.id)}))};
   }
-  function saveGuest({action,id,prefs}){
+  function saveGuest({action,id,ids,prefs}){
     const saved=guestState();
-    if(action==='prefs')saved.prefs=prefs;
-    else if(action==='remove')saved.removed.push(id);
+    if(action==='prefs'){
+      const prior=saved.prefs?.autoCleanup;
+      if(!prior?.enabled||!prefs.autoCleanup.enabled||prior.days!==prefs.autoCleanup.days)delete saved.lastCleanupAt;
+      saved.prefs=prefs;
+    }
+    else if(action==='removeMany'){
+      const removed=new Set([...saved.removed,...ids]);
+      saved.removed=[...removed];
+      saved.read=saved.read.filter(value=>!removed.has(value));
+    }else if(action==='remove')saved.removed.push(id);
     else{
       // 不用全局水位。关闭分级时，即使被隐藏消息的编号更小，也不会变为已读。
       const ids=new Set(saved.read);
@@ -192,6 +237,141 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
     button('remove','移除消息','trash-2');
     return item;
   }
+  function selection(){
+    const q=query.value.trim().toLowerCase(),filter=Boolean(q||kind.value);
+    const items=data.items.filter(m=>(!kind.value||m.kind===kind.value)&&m.title.toLowerCase().includes(q));
+    const fresh=items.filter(m=>!m.read);
+    const rows=tab===unread?fresh:tab===important?items.filter(isImportant):items;
+    return {rows,fresh,filter};
+  }
+
+  const cleanup=$('inboxCleanup'),form=$('inboxCleanupForm'),age=$('inboxCleanupAge'),date=$('inboxCleanupDate');
+  const includeUnread=$('inboxCleanupUnread'),allKinds=$('inboxCleanupAll'),choices=$('inboxCleanupKinds');
+  const preview=$('inboxCleanupPreview'),review=$('inboxCleanupReview'),confirmCleanup=$('inboxCleanupConfirm');
+  const cancel=$('inboxCleanupCancel'),breakdown=$('inboxCleanupBreakdown');
+  let batch=null;
+  function resetCleanup(){
+    batch=null;
+    form.hidden=preview.hidden=confirmCleanup.hidden=true;
+    body.hidden=review.hidden=$('inboxCleanupFilters').hidden=false;
+    cancel.disabled=confirmCleanup.disabled=false;
+    cancel.textContent='取消';
+    form.reset();
+    choices.replaceChildren();breakdown.replaceChildren();
+    for(const key of ['Scope','Range','Count','Note','Warning'])$('inboxCleanup'+key).textContent='';
+  }
+  function leaveCleanup(message=''){
+    resetCleanup();
+    $('inboxTitle').textContent='消息';
+    toggle.hidden=false;
+    pager.hidden=pages<=1;
+    status.textContent=message;
+    if(message)body.scrollTop=0;
+    (cleanup.disabled||message?tab:cleanup).focus({preventScroll:true});
+  }
+
+  // 以打开面板时的可见结果为上限。跨页筛选不纳入后来收到的同类消息。
+  cleanup.onclick=()=>{
+    if(!current(epoch)||busy||!data||batch)return;
+    const {rows,filter}=selection();
+    if(!rows.length)return;
+    const now=new Date();
+    batch={rows,at:+now,groups:[],request:null};
+    const range=tab===important?'重要消息':tab===unread?'未读消息':'全部消息';
+    $('inboxCleanupScope').textContent=range+(filter?' · 当前筛选':'')+' · 所有页共 '+rows.length+' 条';
+    date.max=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+    const present=new Set(rows.map(r=>r.kind));
+    for(const [key,label]of Object.entries(kinds)){
+      if(!present.has(key))continue;
+      const control=node('label','inbox-check'),input=node('input'),amount=node('span','inbox-cleanup-amount');
+      input.type='checkbox';input.value=key;input.checked=true;
+      control.append(input,label,amount);
+      choices.append(control);
+      batch.groups.push({key,label,input,amount});
+    }
+    body.hidden=pager.hidden=toggle.hidden=true;
+    $('inboxTitle').textContent='批量清理';
+    form.hidden=false;
+    updateCleanup();
+    form.firstElementChild.scrollTop=0;
+    age.focus({preventScroll:true});
+  };
+  function updateCleanup(){
+    if(!batch||batch.request)return;
+    const custom=age.value==='custom';
+    $('inboxCleanupDateRow').hidden=!custom;
+    // 自定义日期包含所选当天。按本地次日零点截止，支持夏令时切换。
+    const day=new Date(date.value+'T00:00:00');
+    const end=custom?day.setDate(day.getDate()+1):age.value==='all'?Infinity:batch.at-Number(age.value)*dayMs;
+    const invalid=custom&&(!date.value||!date.validity.valid||!Number.isFinite(end));
+    const counts=new Map(),selected=new Set(batch.groups.filter(g=>g.input.checked).map(g=>g.key));
+    allKinds.checked=selected.size===batch.groups.length;
+    allKinds.indeterminate=selected.size>0&&!allKinds.checked;
+    let skipped=0;
+    batch.matches=batch.rows.filter(m=>{
+      if(invalid||!Number.isSafeInteger(m.at)||m.at>=end)return false;
+      if(!includeUnread.checked&&!m.read){
+        if(selected.has(m.kind))skipped++;
+        return false;
+      }
+      counts.set(m.kind,(counts.get(m.kind)||0)+1);
+      return selected.has(m.kind);
+    });
+    for(const g of batch.groups)g.amount.textContent=String(counts.get(g.key)||0);
+    const total=batch.matches.length,unseen=batch.matches.filter(m=>!m.read).length;
+    const importantCount=batch.matches.filter(isImportant).length;
+    const excess=scope!=='guest'&&total>50000;
+    $('inboxCleanupCount').textContent='将清理 '+total+' 条';
+    $('inboxCleanupNote').textContent=invalid?'请选择有效的截止日期':!selected.size?'请选择消息类型':
+      excess?'数量超过 5 万条，请缩小范围':!total&&!skipped?'没有符合条件的消息':
+      [skipped?'已排除 '+skipped+' 条未读':'未读 '+unseen+' 条','重要 '+importantCount+' 条'].join(' · ');
+    review.disabled=!total||excess;
+  }
+  form.onchange=e=>{
+    if(!batch||batch.request)return;
+    if(e.target===allKinds)for(const {input}of batch.groups)input.checked=allKinds.checked;
+    updateCleanup();
+  };
+  form.onsubmit=e=>e.preventDefault();
+  review.onclick=()=>{
+    if(!batch||busy||!current(epoch)||batch.request)return;
+    updateCleanup();
+    if(review.disabled)return;
+    batch.request={ids:batch.matches.map(m=>m.id),includeUnread:includeUnread.checked};
+    const period=age.value==='custom'?date.value+' 及以前':age.selectedOptions[0].textContent;
+    $('inboxCleanupRange').textContent=period+' · '+(includeUnread.checked?'含未读消息':'仅已读消息');
+    breakdown.replaceChildren();
+    for(const g of batch.groups){
+      if(!g.input.checked||g.amount.textContent==='0')continue;
+      const line=node('li','',g.label);
+      line.append(node('strong','',g.amount.textContent+' 条'));
+      breakdown.append(line);
+    }
+    $('inboxCleanupWarning').textContent=(scope==='guest'?'仅清理本浏览器的访客消息。':'仅从当前账号的消息中心移除，无法撤销。')+
+      '保留视频、下载任务和订阅。'+(batch.matches.some(hasResult)?'所选消息中的处理更新入口也会移除。':'');
+    review.hidden=$('inboxCleanupFilters').hidden=true;
+    preview.hidden=confirmCleanup.hidden=false;
+    cancel.textContent='返回修改';
+    form.firstElementChild.scrollTop=0;
+    preview.querySelector('h3').focus({preventScroll:true});
+  };
+  function cancelCleanup(){
+    if(!batch||busy)return;
+    if(!batch.request)return leaveCleanup();
+    batch.request=null;
+    review.hidden=$('inboxCleanupFilters').hidden=false;
+    preview.hidden=confirmCleanup.hidden=true;
+    cancel.textContent='取消';
+    updateCleanup();
+    review.focus();
+  }
+  cancel.onclick=cancelCleanup;
+  confirmCleanup.onclick=()=>{
+    if(!current(epoch)||busy||!batch?.request)return;
+    cancel.disabled=confirmCleanup.disabled=true;
+    act('removeMany',batch.request);
+  };
+
   function render(){
     if(!data)return;
     const banner=$('inboxRequests'),requests=data.requests;
@@ -204,10 +384,8 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
         close();go({kind:parent?'accountRequests':'childRequests'});
       };
     }
-    const q=query.value.trim().toLowerCase(),filter=Boolean(q||kind.value);
-    const items=data.items.filter(m=>(!kind.value||m.kind===kind.value)&&m.title.toLowerCase().includes(q));
-    const fresh=items.filter(m=>!m.read);
-    const rows=tab===unread?fresh:tab===important?items.filter(isImportant):items;
+    const {rows,fresh,filter}=selection();
+    cleanup.disabled=!rows.length;
     // 仅重要栏优先显示未读、系统故障。同级沿用投递顺序，已读后仍能回来处理。
     if(tab===important)rows.sort((a,b)=>a.read-b.read||(b.level==='error')-(a.level==='error'));
     updateTabs(fresh.length,fresh.filter(isImportant).length);
@@ -217,27 +395,52 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
     const empty=$('inboxEmpty');
     empty.hidden=rows.length>0||(!banner.hidden&&!filter&&tab!==important);
     empty.textContent=filter?'没有符合筛选条件的消息':tab===unread?'暂无未读消息':tab===important?'暂无重要消息':'暂无消息';
-    const prior=document.activeElement.closest('.inbox-row'),index=prior?Array.from(list.children).indexOf(prior):-1;
-    const action=document.activeElement.dataset.action;
-    list.replaceChildren(...rows.map(row));
+    // 先对全部可见消息筛选、统计和排序。翻页只改变展示范围，不改已读操作的范围。
+    const focus=document.activeElement,prior=focus.closest('.inbox-row');
+    const index=prior?Array.from(list.children).indexOf(prior):-1;
+    pages=Math.ceil(rows.length/pageSize);
+    const clamped=page>Math.max(1,pages);
+    if(clamped){page=Math.max(1,pages);body.scrollTop=0;}
+    const start=(page-1)*pageSize,visible=rows.slice(start,start+pageSize);
+    list.replaceChildren(...visible.map(row));
+    pager.hidden=!!batch||!prefs.hidden||pages<=1;
+    previous.disabled=page===1;next.disabled=page>=pages;
+    const count=pages>1?page+' / '+pages:'';
+    if(pageCount.textContent!==count)pageCount.textContent=count;
     // 页面一直停留在消息列表时，也应准时收起已满 24 小时的入口。
     clearTimeout(checkTimer);
-    const upcoming=rows.filter(hasResult).map(m=>m.expiresAt);
+    const upcoming=visible.filter(hasResult).map(m=>m.expiresAt);
     if(upcoming.length)checkTimer=setTimeout(render,Math.max(1,Math.min(...upcoming)-Date.now()));
     if(index!==-1){
-      const next=list.querySelector('[data-id="'+prior.dataset.id+'"]')||list.children[Math.min(index,rows.length-1)];
-      (next?.querySelector('[data-action="'+action+'"]')||next?.firstChild||unread).focus({preventScroll:true});
+      const target=list.querySelector('[data-id="'+prior.dataset.id+'"]')||list.children[clamped?0:Math.min(index,visible.length-1)];
+      (target?.querySelector('[data-action="'+focus.dataset.action+'"]')||target?.firstChild||unread).focus({preventScroll:true});
+    }else if(pager.contains(focus)&&(pager.hidden||focus.disabled)){
+      (pager.hidden?tab:page===1?next:previous).focus({preventScroll:true});
     }
   }
+  function validDays(days){return Number.isInteger(days)&&days>=1&&days<=3650;}
+  function setAutoCleanup(enabled){
+    autoCleanup.setAttribute('aria-checked',String(enabled));
+    autoCleanup.textContent=enabled?'已开启':'已关闭';
+    $('inboxRetentionRow').hidden=retentionDays.disabled=!enabled;
+    retentionDays.setCustomValidity('');
+  }
+  autoCleanup.onclick=()=>setAutoCleanup(retentionDays.disabled);
+  retentionDays.oninput=()=>retentionDays.setCustomValidity(validDays(retentionDays.valueAsNumber)?'':'请输入 1 至 3650 之间的整数天数');
   function settings(on){
     status.textContent='';
-    prefs.hidden=!on;feed.hidden=toggle.hidden=on;
+    prefs.hidden=$('inboxPrefsFooter').hidden=!on;feed.hidden=toggle.hidden=on;
+    pager.hidden=on||pages<=1;
     $('inboxTitle').textContent=on?'消息设置':'消息';
     body.scrollTop=0;
     if(on){
       const p=data.prefs;
       for(const box of boxes)box.checked=!p.muted.includes(box.value);
       quiet.checked=p.quiet.enabled;from.value=p.quiet.start;to.value=p.quiet.end;
+      retentionDays.value=validDays(p.autoCleanup?.days)?p.autoCleanup.days:30;
+      setAutoCleanup(p.autoCleanup?.enabled===true);
+      $('inboxRetentionHelp').textContent=(scope==='guest'?'本浏览器每天刷新时清理。':'每天按接收时间清理。')+
+        '重要消息和未读消息始终保留。';
       quiet.focus();
     }else toggle.focus();
   }
@@ -262,7 +465,16 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
           feed.hidden=toggle.hidden=false;
         }
         data=next;
-        if(changed)render();
+        if(changed){
+          render();
+          if(batch){
+            const latest=new Map(next.items.map(m=>[m.id,m]));
+            if(batch.rows.some(m=>{
+              const row=latest.get(m.id);
+              return !row||row.kind!==m.kind||row.at!==m.at||row.read!==m.read||row.level!==m.level;
+            }))leaveCleanup('消息已变化，请重新选择清理范围');
+          }
+        }
         if(changedCheck){
           const item=next.items.find(m=>m.id===changedCheck.id&&m.kind==='seasonCheck');
           status.textContent=item?.processed?'已全部处理':Date.now()>=changedCheck.expiresAt||
@@ -294,8 +506,13 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
       const result=scope==='guest'&&action!=='open'?{ok:true}:
         await postJson('/api/inbox/action',body,{timeoutMs:8000});
       if(!current(token))return;
-      if(!result.ok)return unavailable();
+      if(!result.ok||action==='removeMany'&&scope!=='guest'&&!result.changed&&result.removed!==body.ids.length)return unavailable();
       if(scope==='guest'&&!result.changed)saveGuest(body);
+      if(action==='removeMany'){
+        busy=false;dialog.removeAttribute('aria-busy');
+        leaveCleanup(result.changed?'消息已变化，未清理，请重新选择':'已清理 '+body.ids.length+' 条消息');
+        return refresh();
+      }
       if(check&&action==='open'&&(result.changed||!hasResult(check)||result.target?.kind!=='seasonCheck'||
          result.target.expiresAt!==check.expiresAt||!result.target.job)){
         busy=false;dialog.removeAttribute('aria-busy');
@@ -310,13 +527,17 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
       if(action==='open'){
         close();refresh();
         return go(result.target);
-      }else if(action==='prefs')settings(false);
+      }else if(action==='prefs'){
+        data.prefs=body.prefs;
+        settings(false);
+      }
       busy=false;dialog.removeAttribute('aria-busy');
       return refresh();
     }catch{if(current(token))unavailable();}
   }
 
   function back(){
+    if(batch)return cancelCleanup();
     if(prefs.hidden)return close();
     settings(false);return refresh();
   }
@@ -324,9 +545,9 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
   $('inboxBack').onclick=back;
   $('inboxRetry').onclick=()=>refresh();
   toggle.onclick=()=>settings(true);
-  query.oninput=kind.onchange=render;
-  for(const button of tabs)button.onclick=()=>{tab=button;render();};
-  $('inboxClear').onclick=()=>{query.value=kind.value='';render();query.focus();};
+  query.oninput=kind.onchange=()=>showPage(1);
+  for(const button of tabs)button.onclick=()=>{tab=button;showPage(1);};
+  $('inboxClear').onclick=()=>{query.value=kind.value='';showPage(1);query.focus();};
   readAll.onclick=()=>{
     const through=data.items.reduce((n,m)=>Math.max(n,m.id),0);
     if(through)act('all',{through});
@@ -341,8 +562,11 @@ window.createInbox=function createInbox({getJson,postJson,viewer,adult,admin=()=
       status.textContent='开始和结束时间不能相同。';
       body.scrollTop=0;to.focus();return;
     }
+    const days=retentionDays.valueAsNumber;
+    if(!retentionDays.disabled&&!validDays(days))return retentionDays.reportValidity();
     act('prefs',{prefs:{muted:boxes.filter(b=>!b.checked).map(b=>b.value),
-      quiet:{enabled:quiet.checked,start:from.value,end:to.value}}});
+      quiet:{enabled:quiet.checked,start:from.value,end:to.value},
+      autoCleanup:{enabled:!retentionDays.disabled,days:validDays(days)?days:data.prefs.autoCleanup?.days??30}}});
   };
   dialog.onkeydown=e=>{
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();back();}

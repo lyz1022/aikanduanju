@@ -107,6 +107,7 @@ test('真实订阅调度先落库再发信，待定、定档、改期、上线�
     detail={...show,episodes:[ep],playable:true,seasonLookupOk:true,noSeasonTable:true,seasons:[]};
     await subscriptions.check(0,source,id);
     assert.deepEqual(agenda().map(i=>i.kind),['released']);
+    assert.equal(agenda()[0].scheduledText,date);
     assert.deepEqual(tasks,[[ep.id]]);
     assert.match(messages()[0],/队列/);
     assert.match(messages()[1],/已上线/);

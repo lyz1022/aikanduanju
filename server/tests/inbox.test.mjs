@@ -157,12 +157,82 @@ test('B04.2 隐藏时重新核对动态分级，批量已读只覆盖当时可�
   const before=f.list(1,true).items.map(r=>[r.id,r.read]);
   f.restart();assert.deepEqual(f.list(1,true).items.map(r=>[r.id,r.read]),before);
 });
+test('批量移除只处理确认过的编号，默认保护未读，保留其他账号和事件原件',t=>{
+  const f=setup(t);
+  for(let i=1;i<=25;i++)f.inbox.record(event('download',i,{seriesId:String(i)}));
+  const initial=f.list(2);
+  const remove=(ids,includeUnread=false)=>f.action(1,'removeMany',{ids,includeUnread,adult:false});
+  f.action(1,'read',{id:1});f.action(1,'read',{id:24});
+  const before=f.list(1);
+  assert.deepEqual(remove([1,2,24]),{ok:true,changed:true});
+  assert.deepEqual(f.list(1),before);
+  f.inbox.record(event('download',26,{seriesId:'26'}));
+  assert.deepEqual(remove([24,1]),{ok:true,removed:2});
+  assert.deepEqual(remove([2,24],true),{ok:true,changed:true});
+  assert.deepEqual(remove([2,25],true),{ok:true,removed:2});
+  f.restart();
+  assert.deepEqual(f.list(1).items.map(m=>m.id),[26,...initial.items.filter(m=>m.id>=3&&m.id<=23).map(m=>m.id)]);
+  assert.deepEqual(f.list(2).items.slice(1),initial.items);
+  assert.deepEqual(f.list().items,f.list(2).items);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM inbox_event').get().n,26);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM inbox_read WHERE uid=1 AND removed=1').get().n,4);
+});
+test('批量移除拒绝重复或无效编号、空清单、非布尔开关、访客与错账号',t=>{
+  const f=setup(t);
+  f.inbox.record(event('download',1));
+  const input={ids:[1],includeUnread:true,adult:false};
+  for(const ids of [null,undefined,'1',{},[],[1,1],[0],[-1],[1.5],['1'],[true],[null],
+    [Number.MAX_SAFE_INTEGER+1],Array.from({length:50_001},(_,i)=>i+1)])
+    assert.throws(()=>f.action(1,'removeMany',{...input,ids}),{code:'BAD_INPUT'});
+  for(const patch of [{adult:1},{adult:true},{adult:undefined},{includeUnread:1},{includeUnread:'false'},{includeUnread:undefined}])
+    assert.throws(()=>f.action(1,'removeMany',{...input,...patch}),{code:'BAD_INPUT'});
+  assert.throws(()=>f.action(0,'removeMany',input),{code:'UNAUTHORIZED'});
+  assert.throws(()=>f.action(2,'removeMany',{...input,scope:'u1'}),{code:'UNAUTHORIZED'});
+  assert.equal(f.db.prepare('SELECT count(*) n FROM inbox_read').get().n,0);
+  assert.equal(f.list(1).items.length,1);
+});
+test('批量移除重验动态分级、消息归属与权限。任一条失效均不移除',t=>{
+  const f=setup(t);
+  for(const [i,patch] of [{},{adult:true},{owner:2},{kind:'files'},{}].entries())
+    f.inbox.record(event('download',i+1,{seriesId:String(i+1),...patch}));
+  const remove=(ids,adult=false)=>f.action(1,'removeMany',{ids,includeUnread:true,adult},adult);
+  assert.equal(f.list(1,true).items.length,4);
+  f.files.clear();f.adult.add('5');
+  for(const id of [2,3,4,5,999])assert.deepEqual(remove([1,id]),{ok:true,changed:true});
+  f.blocked.add('5');
+  assert.deepEqual(remove([1,5],true),{ok:true,changed:true});
+  assert.equal(f.db.prepare('SELECT count(*) n FROM inbox_read').get().n,0);
+  assert.deepEqual(remove([2,1],true),{ok:true,removed:2});
+  f.blocked.clear();
+  assert.deepEqual(f.list(1,true).items.map(m=>m.id),[5]);
+});
+test('旧主题被替换、写入中断均回滚整批，保留未投递回执与原已读时间',t=>{
+  const f=setup(t);
+  f.inbox.record(event('download',1));f.inbox.record(event('download',2,{seriesId:'102'}));
+  f.action(1,'read',{id:2});f.step(500);
+  f.inbox.record(event('download',3));
+  const remove=ids=>f.action(1,'removeMany',{ids,includeUnread:true,adult:false});
+  const snapshot=()=>['inbox_event','inbox_head','inbox_read'].map(table=>f.db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all());
+  const before=snapshot();
+  assert.deepEqual(remove([2,1]),{ok:true,changed:true});
+  assert.deepEqual(snapshot(),before);
+  f.db.exec("CREATE TEMP TRIGGER stop_batch BEFORE INSERT ON inbox_read WHEN NEW.event_id=3 BEGIN SELECT RAISE(ABORT,'batch fault'); END");
+  assert.throws(()=>remove([2,3]),/batch fault/);
+  assert.deepEqual(snapshot(),before);
+  f.db.exec('DROP TRIGGER stop_batch');
+  f.db.exec('CREATE TEMP TRIGGER skip_batch BEFORE INSERT ON inbox_read WHEN NEW.event_id=3 BEGIN SELECT RAISE(IGNORE); END');
+  assert.deepEqual(remove([2,3]),{ok:true,changed:true});
+  assert.deepEqual(snapshot(),before);
+  f.db.exec('DROP TRIGGER skip_batch');
+  assert.deepEqual(remove([2,3]),{ok:true,removed:2});
+  assert.deepEqual(f.list(1).items,[]);
+});
 test('B04.3 免打扰与类型设置按账号保存，撤权和旧链接立即失效',t=>{
   const f=setup(t);
   f.inbox.record(event('files',1));f.inbox.record(event('storage',2));
   const prefs={muted:['reservation'],quiet:{enabled:true,start:'22:00',end:'08:00'}};
   f.action(1,'prefs',{prefs});f.restart();
-  assert.deepEqual(f.list(1).prefs,prefs);
+  assert.deepEqual(f.list(1).prefs,{...prefs,autoCleanup:{enabled:false,days:30}});
   assert.notDeepEqual(f.list(2).prefs,prefs);
   assert.throws(()=>f.action(1,'prefs',{prefs:{...prefs,muted:['webhook']}}),{code:'BAD_INPUT'});
   const id=f.list(1).items.find(v=>v.kind==='files').id;

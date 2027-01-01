@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { fail } from "./errors.mjs";
 import { isMature } from "./recommend-pool.mjs";
 import { seasonCheckLifetime as ttl } from "./inbox.mjs";
-import { remainingSeasons } from "./season-check-results.mjs";
+import { checkId, remainingSeasons, remainingSeasonReviews, shiftText, validSeasonReview } from "./season-check-results.mjs";
 
 const source="hongguo";
 const stale=()=>fail("BAD_INPUT","本次检查已过期，请重新检查更新");
@@ -12,15 +12,18 @@ const existing=()=>({ok:true,state:"existing",message:"已在本地或下载队�
 const active=t=>["queued","running","merging"].includes(t.status);
 const saved=t=>t.merged?.status==="done" || t.episodes?.some(e=>e.status==="done" && !e.superseded && e.bytes>0);
 
-export function createFollowSeasonCheck({subscriptions,downloads,family,ratings,inbox,now=Date.now,log=console.warn}){
-  const jobs=new Map(),submitting=new Map();
+export function createFollowSeasonCheck({subscriptions,downloads,family,ratings,inbox,access,maintenance,releaseReview,now=Date.now,log=console.warn}){
+  const jobs=new Map(),submitting=new Map(),reviewing=new Set();
   let closed=false;
-  function verify(actor){
-    actor.checkCurrent();
-    if(closed || !family?.can(actor.uid,"personal") || !family.can(actor.uid,"subscribe") ||
-       !family.can(actor.uid,"download") || !family.platform(actor.uid,source) || family.limited(actor.uid))
+  function verifyScope(uid){
+    if(closed || !family?.can(uid,"personal") || !family.can(uid,"subscribe") ||
+       !family.can(uid,"download") || !family.platform(uid,source) || family.limited(uid))
       throw fail("PROTECTED","没有检查红果订阅的权限");
     if(!subscriptions?.refreshCalendar || !downloads?.enqueueNewSeason)throw fail("NOT_FOUND","订阅服务未启用");
+  }
+  function verify(actor){
+    actor.checkCurrent();
+    verifyScope(actor.uid);
   }
   function current(actor,job){
     verify(actor);
@@ -40,9 +43,20 @@ export function createFollowSeasonCheck({subscriptions,downloads,family,ratings,
           const result=await subscriptions.refreshCalendar(actor.owner,id,{adult:actor.adult,checkCurrent});
           checkCurrent();
           if(result.state!=="ok" && result.state!=="skipped")job.failed++;
+          const review=result.review;
+          if(result.state==="blocked"&&review?.id===id&&validSeasonReview(review)){
+            const prior=job.reviews.find(r=>r.targetId===review.targetId);
+            if(!prior){
+              job.reviews.push({...review,title:shiftText(review.title)||"待复核剧目",key:randomUUID()});
+            }else{
+              prior.adult ||= !!review.adult;
+              if(["firstId","from","to","episodes"].some(k=>review[k]!==prior[k]))prior.conflict=true;
+            }
+            job.items.delete(review.targetId);
+          }
           for(const row of result.items||[]){
             if(row.source!==source || row.id!==id || !row.targetId || row.targetId===id || !row.season ||
-               !row.downloadable || row.local || row.queued)continue;
+               !row.downloadable || row.local || row.queued || job.reviews.some(r=>r.targetId===row.targetId))continue;
             const prior=job.items.get(row.targetId);
             if(prior){
               if(prior.season!==row.season){
@@ -70,12 +84,15 @@ export function createFollowSeasonCheck({subscriptions,downloads,family,ratings,
     job.done=true;
     job.doneAt=now();
     if(inbox?.seasonChecked){
-      const ready=new Set(project(actor,job).items.map(r=>r.key));
+      const visible=project(actor,job);
+      const ready=new Set(visible.items.map(r=>r.key));
+      const pending=new Set(visible.reviews.map(r=>r.key));
       const items=[...job.items.values()].filter(r=>ready.has(r.key));
       job.items=new Map(items.map(r=>[r.targetId,r]));
-      const {id,owner,adult,total,checked,failed,doneAt}=job;
+      job.reviews=job.reviews.filter(r=>pending.has(r.key));
+      const {id,owner,adult,total,checked,failed,doneAt,reviews}=job;
       try{
-        const stored=inbox.seasonChecked(actor.uid,{id,owner,adult,total,checked,failed,doneAt,items});
+        const stored=inbox.seasonChecked(actor.uid,{id,owner,adult,total,checked,failed,doneAt,items,reviews});
         if(!stored && !inbox.seasonResult?.(actor.uid,id,adult))throw Error("检查消息未保存");
         jobs.delete(actor.uid);
       }catch{
@@ -85,22 +102,33 @@ export function createFollowSeasonCheck({subscriptions,downloads,family,ratings,
     }
   }
 
+  // 整理文件沿用下载任务的管理员权限和个人片库独占规则，不能以站点订阅的 owner=0 代替登录账号。
+  function canApply(uid,row){
+    return family.can(uid,"admin")&&family.can(uid,"files")&&family.library?.exclusive?.(uid,source,row.targetId)===true;
+  }
   function project(actor,job){
     current(actor,job);
-    const snapshot={owner:job.owner,adult:job.adult,items:[...job.items.values()]};
-    const ready=remainingSeasons({subscriptions,downloads,ratings,permit:family.localScope(actor.uid)},snapshot);
+    const snapshot={owner:job.owner,adult:job.adult,items:[...job.items.values()],reviews:job.reviews};
+    const scope={subscriptions,downloads,ratings,permit:family.localScope(actor.uid)};
+    const ready=remainingSeasons(scope,snapshot);
+    const reviews=remainingSeasonReviews(scope,snapshot).map(row=>{
+      const {key,from,to,episodes,title,processing,progressText,error}=row;
+      return {key,from,to,episodes,title,canApply:!processing&&canApply(actor.uid,row),
+        ...(processing&&{processing,progressText}),...(error&&{error})};
+    });
     const items=ready.map(row=>({key:row.key,source,title:row.title||"新季",season:row.season,
       episodes:row.episodes,state:"ready",date:row.date}));
     items.sort((a,b)=>String(b.date||"").localeCompare(a.date||"") || a.title.localeCompare(b.title,"zh-CN"));
-    return {ok:true,job:job.id,done:job.done,checked:job.checked,total:job.total,failed:job.failed,items,
-      ...(job.done&&job.items.size>0&&!items.length&&{processed:true}),
+    const failed=job.failed-job.reviews.length+reviews.length;
+    return {ok:true,job:job.id,done:job.done,checked:job.checked,total:job.total,failed,items,reviews,
+      ...(job.done&&(job.items.size||job.reviews.length)&&!items.length&&!reviews.length&&{processed:true}),
       ...(job.done&&{doneAt:job.doneAt,expiresAt:job.doneAt+ttl}),...(job.noticeFailed&&{noticeFailed:true})};
   }
 
   function restore(actor,result){
     if(!result)return;
     const items=new Map(result.items.map(row=>[row.targetId,row]));
-    return {...result,uid:actor.uid,done:true,items};
+    return {...result,uid:actor.uid,done:true,items,reviews:result.reviews||[],stored:true};
   }
   function start(actor,recheck){
     verify(actor);
@@ -115,14 +143,14 @@ export function createFollowSeasonCheck({subscriptions,downloads,family,ratings,
     if(recheck!==undefined && (!prev || prev.id!==recheck))throw stale();
     if(prev && recheck===undefined){
       const prior=project(actor,prev);
-      if(prior.items.length)return {...prior,pending:true};
-      if(!prev.items.size && now()-prev.doneAt<30000)return prior;
+      if(prior.items.length||prior.reviews.length)return {...prior,pending:true};
+      if(!prev.items.size&&!prev.reviews.length&&now()-prev.doneAt<30000)return prior;
     }
     if([...jobs.values()].filter(j=>!j.done).length>=4)throw fail("BUSY","正在检查其他订阅，请稍后重试");
     const {has}=ratings();
     const permit=(s,id)=>s===source && (actor.adult || !has(source+"|"+id));
     const anchors=[...new Set(subscriptions.calendarAnchors(actor.owner,{adult:actor.adult,permit}))];
-    const job={id:randomUUID(),uid:actor.uid,owner:actor.owner,adult:actor.adult,done:false,total:anchors.length,checked:0,failed:0,items:new Map()};
+    const job={id:randomUUID(),uid:actor.uid,owner:actor.owner,adult:actor.adult,done:false,total:anchors.length,checked:0,failed:0,items:new Map(),reviews:[]};
     jobs.set(actor.uid,job);
     void scan(actor,job,anchors).catch(()=>{
       if(jobs.get(actor.uid)===job)jobs.delete(actor.uid);
@@ -138,6 +166,66 @@ export function createFollowSeasonCheck({subscriptions,downloads,family,ratings,
     current(actor,job);
     if(job.id!==id)throw stale();
     return job;
+  }
+
+  function checkFiles(uid,adult,row){
+    const {has}=ratings();
+    if(!family.localScope(uid)(source,row.targetId)||!canApply(uid,row)||
+       !adult&&(row.adult||has(source+"|"+row.id)||has(source+"|"+row.targetId)))
+      throw fail("PROTECTED","需要管理员文件整理权限，且本剧须由本人独占");
+  }
+
+  // 接收后仅持有账号、复核范围和本次确认。关闭页面、退出登录、原检查到期都不撤销已确认的整理。
+  function startShift(uid,owner,adult,job,row,token){
+    const checkCurrent=()=>{
+      verifyScope(uid);
+      if(access&&(access.primary(uid)?0:uid)!==owner)throw fail("PROTECTED","订阅身份已变化");
+      if(maintenance?.closing||releaseReview?.held||downloads.migrationStatus?.().frozen)
+        throw fail("BUSY","站点或档案正在维护");
+      checkFiles(uid,adult,row);
+    };
+    let finished=false;
+    const onFinish=result=>{
+      if(finished)return;
+      finished=true;
+      reviewing.delete(row.targetId);
+      if(result.state==="applied"){
+        try{family.audit?.(uid,"season-shift");}
+        catch{log(JSON.stringify({event:"season_shift_audit_failed"}));}
+      }
+      try{inbox?.seasonShiftFinished(uid,{owner,adult,job,row,state:result.state,message:result.message});}
+      catch{log(JSON.stringify({event:"season_shift_notice_failed"}));}
+    };
+    let accepted=false;
+    try{
+      checkCurrent();
+      const result=subscriptions.startSeasonShift(owner,row,{adult,actorId:uid,job,token,checkCurrent,onFinish});
+      accepted=result.state==="processing";
+      return result;
+    }finally{if(!accepted)reviewing.delete(row.targetId);}
+  }
+
+  async function shift(actor,id,key,token){
+    const job=find(actor,id);
+    if(!job.done)throw fail("BUSY","请等本次检查完成");
+    const row=job.reviews.find(r=>r.key===key);
+    if(!row||row.conflict||token!==undefined&&!checkId(token))throw stale();
+    const {uid,owner,adult}=actor;
+    const checkCurrent=()=>{
+      current(actor,job);
+      if(job.stored&&!inbox.seasonResult(uid,id,adult))throw stale();
+      checkFiles(uid,adult,row);
+    };
+    checkCurrent();
+    if(!subscriptions.seasonShiftCurrent?.(owner,row,adult))return blocked("本次复核已失效，请重新检查更新");
+    if(reviewing.has(row.targetId))return blocked("本剧正在复核或整理，请勿重复提交");
+    reviewing.add(row.targetId);
+    if(token!==undefined)return startShift(uid,owner,adult,id,row,token);
+    try{
+      const result=await subscriptions.reviewSeasonShift(owner,row,{adult,actorId:uid,job:id,checkCurrent});
+      checkCurrent();
+      return result;
+    }finally{reviewing.delete(row.targetId);}
   }
 
   async function submit(actor,job,row){
@@ -201,7 +289,7 @@ export function createFollowSeasonCheck({subscriptions,downloads,family,ratings,
       return result;
     }finally{submitting.delete(key);}
   }
-  return {start,poll:(actor,id)=>project(actor,find(actor,id)),download,
-    busy:()=>submitting.size>0 || [...jobs.values()].some(j=>!j.done),
+  return {start,poll:(actor,id)=>project(actor,find(actor,id)),download,shift,
+    busy:()=>submitting.size>0 || reviewing.size>0 || [...jobs.values()].some(j=>!j.done),
     close(){closed=true;jobs.clear();}};
 }

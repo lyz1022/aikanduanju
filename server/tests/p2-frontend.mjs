@@ -121,7 +121,8 @@ function deferred() {
 
 function makePrefetchRuntime() {
   const app = read(APP);
-  const code = between(app, '// ---- 下一集预取', 'function closePlayer()');
+  const code = between(app, 'var pipRequest=', 'function pipMethod(') +
+    between(app, '// ---- 下一集预取', 'function closePlayer()');
   const clock = makeClock();
   const videos = [];
   const body = makeEl('body');
@@ -173,6 +174,38 @@ const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
 // ---------------- P2-13 预取 ----------------
+test('P2-13 预取：小窗申请中和播放中保持主视频，退出后允许接管预载节点', () => {
+  const { ctx, player, body } = makePrefetchRuntime();
+  const current = makeEl('video');
+  ctx.$ = id => id === 'video' ? current : id === 'player' ? player : null;
+  function handoff(expected) {
+    const next = ctx.prefetchEl = makeEl('video');
+    const url = '/sample.mp4';
+    next.readyState = 2;
+    next._next = { key: ctx.episodePlayKey(0, 0), url };
+    body.appendChild(next);
+    const result = ctx.takeNextVideo(url, false);
+    assert.equal(ctx.prefetchEl, null);
+    if (expected) assert.equal(result.el, next);
+    else {
+      assert.equal(result, null);
+      assert.equal(next.parentNode, null);
+      assert.equal(next.pauseCalls, 1);
+    }
+  }
+  ctx.pipRequest = { video: current };
+  handoff(false);
+  ctx.pipRequest = null;
+  ctx.document.pictureInPictureElement = current;
+  handoff(false);
+  ctx.document.pictureInPictureElement = null;
+  current.webkitPresentationMode = 'picture-in-picture';
+  handoff(false);
+  current.webkitPresentationMode = 'inline';
+  handoff(true);
+  assert.equal(current.pauseCalls, undefined);
+});
+
 test('P2-13 预取：/api/play 带 AbortSignal，stopPrefetch 取消在途并清 timer，迟到响应不缓存不预热', async () => {
   const rt = makePrefetchRuntime();
   rt.visible();
@@ -679,7 +712,8 @@ function makeSourceRuntime({ token = true, scheduler = true } = {}) {
   const ctx = {
     $: el, state: { mode: 'category', tokenRequired: token, sources: [] }, offlinePage: null,
     profileAvatar: null, playDevices: null,
-    document: { createElement: tag => makeEl(tag) },
+    document: { ...makeEl('document'), createElement: tag => makeEl(tag) },
+    setInterval() {}, // 此处仅测试手动更新，不启动常驻的海报轮询。
     window: { scrollY: 194, scrollTo(_, y) { this.scrollY = y; } },
     setView(mode) { ctx.state.mode = mode; }, setNav(id) { ctx.nav = id; }, renderSourceOptions() {}, closeMenus() {}, closeMobileMenu() {},
     closeManage() { el('manageModal').classList.add('hidden'); },

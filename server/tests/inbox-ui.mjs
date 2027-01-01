@@ -213,7 +213,7 @@ async function isolated(){
   await page.check('#inboxQuiet');
   await page.click('#inboxSave');
   assert.deepEqual(await page.evaluate(()=>posts.at(-1)),{scope:'u1',adult:false,action:'prefs',
-    prefs:{muted:['date'],quiet:{enabled:true,start:'22:00',end:'08:00'}}});
+    prefs:{muted:['date'],quiet:{enabled:true,start:'22:00',end:'08:00'},autoCleanup:{enabled:false,days:30}}});
   await hidden(page,dot);
   assert.equal(await count(),3);
   await hidden(page,'#inboxSummary');
@@ -260,6 +260,38 @@ async function isolated(){
   assert.deepEqual(await page.evaluate(()=>[asked,...notes]),[0]);
   await page.close();
   console.log('PASS 免打扰静默入箱、跨午夜摘要每段一次、撤权后清空');
+}
+
+async function guestCleanup(){
+  const page=await setup({width:390,height:844},true);
+  const now=+time('26T07:30'),day=86400000;
+  await page.evaluate(async({prefs,items,now,day})=>{
+    const result={scope:'guest',prefs,items:items.slice(0,6).map((m,i)=>({...m,
+      level:['info','info','warning','error','info',undefined][i],at:now-(i===4?7:40)*day}))};
+    localStorage.setItem('hg_inbox_guest_v1',JSON.stringify({read:[1,3,4,5,6],removed:[]}));
+    window.inbox=createInbox({viewer:()=>'guest',adult:()=>false,closeMenus(){},icon:()=>document.createElement('i'),
+      getJson:async()=>structuredClone(result),postJson:()=>{throw Error('访客不能写入服务端');}});
+    await inbox.start();await inbox.open();
+  },{prefs,items,now,day});
+  const ids=()=>page.locator('#inboxList li').evaluateAll(rows=>rows.map(r=>+r.dataset.id));
+  const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('hg_inbox_guest_v1')));
+  await page.click('#inboxPrefsToggle');
+  await page.click('#inboxAutoCleanup');
+  await page.fill('#inboxRetentionDays','7');
+  assert.equal((await saved()).prefs,undefined);
+  await page.click('#inboxSave');await hidden(page,row(1));
+  assert.deepEqual(await ids(),[2,3,4,5,6]);
+  assert.deepEqual((await saved()).removed,[1]);
+  await page.click(row(2)+' [data-action=read]');
+  await page.clock.setFixedTime(new Date(now+day-1));
+  await page.evaluate(()=>inbox.refresh());
+  assert.deepEqual(await ids(),[2,3,4,5,6]);
+  await page.clock.setFixedTime(new Date(now+day));
+  await page.evaluate(()=>inbox.refresh());
+  assert.deepEqual(await ids(),[3,4,6]);
+  assert.deepEqual((await saved()).read,[3,4,6]);
+  await page.close();
+  console.log('PASS 访客自动清理只写本浏览器，保留重要、未读和没有等级的旧消息');
 }
 
 async function priority(){
@@ -346,6 +378,117 @@ async function seasonCheckExpiry(changed){
   console.log('PASS 新季检查按类筛选、打开回执到达时过期仅标已读',changed?'服务端拒绝跳转':'本机拦截迟到回执');
 }
 
+async function pagination(width,height){
+  const page=await setup({width,height},true);
+  await page.evaluate(async prefs=>{
+    window.scope='u1';window.posts=[];window.routes=[];
+    window.messages=Array.from({length:21},(_,i)=>({
+      id:121-i,kind:i%2?'download':'date',title:(i%2?'山色':'春光')+' · 第 '+(i+1)+' 季',
+      subtitle:'更新记录',at:Date.now()-i*60000,read:false,
+      level:i===20?'error':i<10?'warning':'info'
+    }));
+    window.inbox=createInbox({
+      viewer:()=>scope,adult:()=>false,closeMenus(){},go:t=>routes.push(t),
+      icon:name=>{
+        const el=document.createElementNS('http://www.w3.org/2000/svg','svg');
+        el.setAttribute('class','icon');el.setAttribute('aria-hidden','true');
+        const use=document.createElementNS(el.namespaceURI,'use');
+        use.setAttribute('href','#ak-i-'+name);el.append(use);return el;
+      },
+      getJson:async()=>structuredClone({scope,prefs,items:scope==='u2'?messages.slice(0,10):messages}),
+      postJson:async(_,body)=>{
+        posts.push(body);
+        if(body.action==='read')messages.find(m=>m.id===body.id).read=true;
+        if(body.action==='remove')messages=messages.filter(m=>m.id!==body.id);
+        if(body.action==='all')messages.forEach(m=>m.read=true);
+        return {ok:true,target:{kind:'local',id:body.id}};
+      }
+    });
+    await inbox.start();await inbox.open();
+  },prefs);
+  const pager=page.getByRole('navigation',{name:'消息翻页'});
+  const prev=pager.getByRole('button',{name:'上一页'}),next=pager.getByRole('button',{name:'下一页'});
+  const ids=()=>page.locator('#inboxList li').evaluateAll(rows=>rows.map(li=>Number(li.dataset.id)));
+  const press=button=>width<681?button.tap():button.click();
+  const check=async (current,total,n)=>{
+    assert.equal((await ids()).length,n);
+    if(total<=1){assert.equal(await pager.count(),0);return;}
+    assert.equal(await pager.getByRole('status').innerText(),current+' / '+total);
+    assert.equal(await prev.isDisabled(),current===1);assert.equal(await next.isDisabled(),current===total);
+    assert(await pager.evaluate(nav=>{
+      const p=nav.getBoundingClientRect(),box=nav.parentElement.getBoundingClientRect();
+      const body=nav.previousElementSibling.getBoundingClientRect();
+      return Math.abs(box.bottom-p.bottom)<2&&body.bottom<=p.top+1&&body.height>0&&
+        nav.scrollWidth<=nav.clientWidth+1&&[...nav.querySelectorAll('button')].every(b=>{
+          const r=b.getBoundingClientRect();
+          return r.width>=44&&r.height>=44&&r.left>=0&&r.right<=innerWidth;
+        });
+    }),'页脚须固定在列表下方，按钮热区完整');
+  };
+  await check(1,3,10);
+  assert.equal(await page.innerText('#inboxUnread'),'未读 21');
+  assert.equal(await page.innerText('#inboxImportant'),'重要 11');
+  const body=page.locator('.inbox-body');
+  await body.evaluate(b=>b.scrollTop=b.scrollHeight);
+  await press(next);await check(2,3,10);
+  assert.equal(await body.evaluate(b=>b.scrollTop),0);
+  assert.deepEqual(await ids(),[111,110,109,108,107,106,105,104,103,102]);
+  if(process.env.INBOX_SCREENSHOTS)await page.screenshot({path:process.env.INBOX_SCREENSHOTS+'/inbox-page-'+engine.name()+'-'+width+'.png'});
+  await page.click('#inboxPrefsToggle');await hidden(page,'.inbox-pager');
+  await page.evaluate(()=>{messages[0].subtitle='已更新';return inbox.refresh();});
+  await hidden(page,'.inbox-pager');
+  await page.click('#inboxBack');await check(2,3,10);
+  await press(prev);await check(1,3,10);
+  await press(next);await page.fill('#inboxQuery','春光');await check(1,2,10);
+  await press(next);await check(2,2,1);
+  await page.selectOption('#inboxKind','download');await check(1,0,0);
+  await page.click('#inboxClear');await check(1,3,10);
+  await page.click('#inboxImportant');await check(1,2,10);
+  assert.equal((await ids())[0],101,'先按优先级排完整列表再分页');
+  await press(next);assert.deepEqual(await ids(),[112]);
+  await page.click('#inboxUnread');await check(1,3,10);
+  assert.deepEqual(await page.evaluate(()=>posts),[]);
+  await press(next);await press(next);await check(3,3,1);
+  await page.click(row(101)+' .inbox-read');await check(2,2,10);
+  assert.equal(await page.innerText('#inboxUnread'),'未读 20');
+  await page.click('#inboxAll');await press(next);await press(next);
+  await page.click(row(101)+' .inbox-remove');await check(2,2,10);
+  await page.click('#inboxReadAll');await check(2,2,10);
+  assert.deepEqual(await page.evaluate(()=>posts.at(-1)),{scope:'u1',adult:false,action:'all',through:121});
+  assert.equal(await page.innerText('#inboxUnread'),'未读 0');
+  await page.click(row(111)+' .inbox-open');await hidden(page,'#inboxDialog');
+  assert.deepEqual(await page.evaluate(()=>routes),[{kind:'local',id:111}]);
+  await page.evaluate(()=>inbox.open());await check(1,2,10);
+  await press(next);
+  await page.evaluate(async()=>{scope='u2';await inbox.reset();await inbox.open();});
+  await check(1,1,10);
+  assert.equal(await page.locator('.inbox-page-count').textContent(),'');
+  await page.evaluate(async()=>{
+    scope='guest';await inbox.reset();await inbox.open();
+    document.documentElement.style.fontSize='200%';
+  });
+  await check(1,2,10);
+  await page.evaluate(()=>document.documentElement.style.fontSize='');
+  await next.focus();await page.keyboard.press('Enter');await check(2,2,10);
+  assert(await prev.evaluate(b=>b===document.activeElement),'末页焦点移至可操作按钮');
+  await page.click('#inboxReadAll');
+  assert.equal(await page.innerText('#inboxUnread'),'未读 0');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.hg_inbox_guest_v1).read.length),20);
+  assert(!await page.evaluate(()=>posts.some(p=>p.scope==='guest')));
+  await page.evaluate(async()=>{
+    scope='u1';
+    messages.push({id:100,kind:'seasonCheck',title:'检查完成',subtitle:'待处理',read:false,
+      at:Date.now()-86400000+60000,expiresAt:Date.now()+60000,actionLabel:'处理更新'});
+    await inbox.reset();await inbox.open();
+  });
+  await press(next);await page.clock.setFixedTime(time('26T07:31'));await press(next);
+  await check(3,3,1);
+  await page.locator(row(100)+' .inbox-expired').waitFor();
+  assert.equal(await page.locator('.inbox-action').count(),0,'翻页不恢复已满 24 小时的入口');
+  await page.close();
+  console.log('PASS',engine.name(),width+'×'+height,'消息翻页、页脚、全量筛选和计数、末页回退、批量已读、跳转和切换账号');
+}
+
 async function layout(width,height){
   const page=await setup({width,height});
   const mobile=width<=680;
@@ -412,6 +555,22 @@ async function layout(width,height){
   await page.click('#inboxPrefsToggle');
   await page.locator('#inboxPrefs').waitFor();
   await fits();await screenshot('prefs');
+  const auto=page.getByRole('switch',{name:'自动清理已读消息'});
+  await tap(auto);
+  const keep=dialog.getByLabel('已读消息保留天数');
+  assert.equal(await keep.inputValue(),'30');
+  assert.match(await page.innerText('#inboxRetentionHelp'),/本浏览器.*重要消息和未读消息/);
+  const save=await page.locator('#inboxSave').boundingBox();
+  assert(save.y>=0&&save.y+save.height<=height,'输入保留天数时保存按钮始终可见');
+  await fits();await screenshot('auto');
+  for(const value of ['','0','1.5','3651']){
+    await keep.fill(value);
+    assert(!await keep.evaluate(el=>el.checkValidity()));
+  }
+  await page.click('#inboxSave');
+  assert(await page.isVisible('#inboxPrefs'));
+  await keep.fill('14');
+  assert(await keep.evaluate(el=>el.checkValidity()));
   await page.keyboard.press('Escape');
   await hidden(page,'#inboxPrefs');
   await page.locator('#inboxDialog[open]').waitFor();
@@ -420,6 +579,7 @@ async function layout(width,height){
   assert(await avatar.evaluate(el=>document.activeElement===el),'退出后焦点回头像');
   await open();
   await page.click('#inboxPrefsToggle');
+  assert.equal(await auto.getAttribute('aria-checked'),'false','返回时不保存自动清理规则');
   await page.goBack();
   await hidden(page,'#inboxPrefs');
   await page.locator('#inboxDialog[open]').waitFor();
@@ -431,6 +591,16 @@ async function layout(width,height){
   assert.equal(await page.locator(row(2)+' [data-action=read]').count(),0);
   await page.click('#inboxReadAll');
   await avatar.locator('.dot').waitFor({state:'hidden'});
+  await page.click('#inboxCleanup');
+  await page.selectOption('#inboxCleanupAge','all');
+  await page.click('#inboxCleanupReview');
+  await page.locator('#inboxCleanupPreview').waitFor();
+  await page.goBack();
+  await page.locator('#inboxCleanupFilters').waitFor();
+  assert.equal(await page.inputValue('#inboxCleanupAge'),'all');
+  await page.goBack();
+  await page.locator('#inboxFeed').waitFor();
+  assert.equal(await page.locator('#inboxList li').count(),items.length,'浏览器逐层返回不执行清理');
   await page.evaluate(()=>document.documentElement.style.fontSize='200%');
   await fits();
   await page.click('#inboxBack');
@@ -441,9 +611,11 @@ async function layout(width,height){
 }
 try{
   await isolated();
+  await guestCleanup();
   await priority();
   await seasonCheckExpiry(false);
   await seasonCheckExpiry(true);
+  for(const size of [[320,568],[390,844],[1440,900]])await pagination(...size);
   for(const size of [[320,568],[360,800],[390,844],[768,1024],[1024,768],[1440,900]])await layout(...size);
   assert.deepEqual(external,[],'站外请求');
   assert.deepEqual(writes,[],'访客标记不得写入服务端');

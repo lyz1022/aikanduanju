@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {statfs,stat} from 'node:fs/promises';
 import {subscriptionActiveSQL} from './season-policy.mjs';
 import {createInbox,evidenceKey} from './inbox.mjs';
-import {recordedSeasons,remainingSeasons} from './season-check-results.mjs';
+import {recordedSeasons,remainingSeasons,remainingSeasonReviews} from './season-check-results.mjs';
 import {displayRatings} from './display-ratings.mjs';
 import {isMature} from './recommend-pool.mjs';
 import {premiereId} from './hongguo-premiere.mjs';
@@ -15,7 +15,7 @@ const key=(source,id)=>JSON.stringify([source,id]);
 const playable=t=>t.merged?.status==='done'||t.episodes?.some(ep=>ep.status==='done'&&!ep.inMerged&&!ep.superseded&&ep.file&&ep.bytes>0);
 const usable=(t,e)=>t.source===e.source&&(!e.groupId||t.library?.groupId===e.groupId);
 
-export function createNoticeCenter({db,downloads,sources,subscriptions,knownMature,access,localScope,can=()=>false,allowed=()=>true,now=Date.now,log=console.warn}){
+export function createNoticeCenter({db,downloads,sources,subscriptions,knownMature,access,localScope,can=()=>false,allowed=()=>true,canCleanup=()=>true,now=Date.now,log=console.warn}){
   let timer,off,checking=false,closed=false;
   const health=sources?.health;
   // 只映射策略读取。已读、偏好、权限及个人事故仍绑定实际登录账号。
@@ -33,8 +33,11 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
   function seasonRemaining(actor,result){
     snapshot(actor);
     actor.recordedSeasons??=recordedSeasons(actor.tasks);
-    return remainingSeasons({subscriptions,recorded:actor.recordedSeasons,ratings:()=>actor.marked,
-      permit:actor.localScope||(()=>true)},result).length;
+    const scope={subscriptions,recorded:actor.recordedSeasons,ratings:()=>actor.marked,
+      permit:actor.localScope||(()=>true)};
+    const pending=remainingSeasonReviews(scope,result);
+    return {items:remainingSeasons(scope,result).length,reviews:pending.length,
+      processing:pending.filter(r=>r.processing).length};
   }
   function snapshot(actor){
     if(actor.byKey)return;
@@ -86,6 +89,11 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
   function resolve(actor,e){
     if(!allowed(actor.uid,e))return;
     if(e.kind==='premiere')return resolvePremiere(actor,e);
+    if(e.kind==='seasonShift'){
+      snapshot(actor);
+      return {allowed:!!actor.localScope?.(e.source,e.targetId),
+        adult:actor.marked.has(e.source+'|'+e.targetId)||actor.marked.has(e.source+'|'+e.id)};
+    }
     if(e.kind==='storage'){
       const info={allowed:true,valid:true,target:{kind:e.reason==='backup'?'backups':'storage'}};
       // 存储状态属于全站。剧名、季、集只在管理员本人的片库内按当前权限解析。
@@ -339,7 +347,12 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
   async function flush(){
     if(checking||closed)return;
     checking=true;
-    try{ingestSources();await capacity();if(!closed)inbox.deliver();}
+    try{
+      ingestSources();await capacity();
+      if(closed)return;
+      inbox.deliver();
+      if(canCleanup())inbox.cleanup();
+    }
     finally{checking=false;}
   }
   function start(){
@@ -360,6 +373,7 @@ export function createNoticeCenter({db,downloads,sources,subscriptions,knownMatu
   }
   function stop(){closed=true;off?.();clearInterval(timer);}
   return {start,stop,calendar,premiere,inbox,flush,seasonChecked:inbox.seasonChecked,seasonResult:inbox.seasonResult,seasonPending:inbox.seasonPending,
+    seasonShiftFinished:inbox.seasonShiftFinished,
     list:(uid,adult=false)=>inbox.list({uid,adult}),
     action:(uid,body)=>inbox.action({uid,adult:body?.adult===true},body)};
 }

@@ -228,7 +228,7 @@ function sendLoginPage(req, res, url) {
 // 来自回环/私网”放行：来源 IP 可被同网主机、反向代理配置或 XFF 伪造；默认无 TOKEN
 // 安装只提供浏览/播放等普通操作，管理写一律要求访问口令。这里列出必须受口令保护的范围，
 // 防止以后新增管理接口忘加认证。POST /api/sources/active 仅切换当前源，不是管理写。
-const ADMIN_WRITE = [/^\/api\/admin\/transcode-settings$/, /^\/api\/recycle(?:\/|$)/, /^\/api\/backups(?:\/|$)/, /^\/api\/play-metrics\/settings$/, /^\/api\/poster-cache(?:\/|$)/, /^\/api\/offline(?:\/|$)/, /^\/api\/subscriptions(?:\/|$)/, /^\/api\/sources(?!\/active$)(?:\/|$)/, /^\/api\/cache\/clear$/, /^\/api\/alerts\/check$/, /^\/api\/prewarm$/, /^\/api\/update(?:\/(?:apply|upload|rollback|factory-reset|settings))?$/, /^\/api\/downloads(?:\/|$)/];
+const ADMIN_WRITE = [/^\/api\/me\/follows\/season-shift$/, /^\/api\/admin\/transcode-settings$/, /^\/api\/recycle(?:\/|$)/, /^\/api\/backups(?:\/|$)/, /^\/api\/play-metrics\/settings$/, /^\/api\/poster-cache(?:\/|$)/, /^\/api\/offline(?:\/|$)/, /^\/api\/subscriptions(?:\/|$)/, /^\/api\/sources(?!\/active$)(?:\/|$)/, /^\/api\/cache\/clear$/, /^\/api\/alerts\/check$/, /^\/api\/prewarm$/, /^\/api\/update(?:\/(?:apply|upload|rollback|factory-reset|settings))?$/, /^\/api\/downloads(?:\/|$)/];
 
 function isAdminWrite(pathname) {
   return ADMIN_WRITE.some((pattern) => pattern.test(pathname));
@@ -573,7 +573,7 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
     }
   }
   // 路由表：[方法, 路径正则, 处理函数]。处理函数返回即响应完成；抛错交给统一错误层。
-  const followChecks=createFollowSeasonCheck({subscriptions,downloads,family,ratings,inbox});
+  const followChecks=createFollowSeasonCheck({subscriptions,downloads,family,ratings,inbox,access,maintenance,releaseReview});
   function checkActor(ctx,adult){
     if(!token || !access || !family?.library)throw fail("PROTECTED","请使用有订阅权限的账号");
     const uid=requireUser(ctx).id,owner=subscriptionOwner(ctx);
@@ -926,7 +926,8 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       if(ctx.q.get('view')==='tv')return ctx.json(200,television?.nowPlaying?.(user,adult)??{items:[]});
       const {items}=playSessions.list(user);
       items.push(...(television?.playDevices?.(user,adult)??[]));
-      return ctx.json(200,{items:items.sort((a,b)=>Number(b.active)-Number(a.active)||b.at-a.at)});
+      items.sort((a,b)=>Number(b.current)-Number(a.current)||Number(b.active)-Number(a.active)||b.at-a.at);
+      return ctx.json(200,{items});
     }],
     ["POST", /^\/api\/me\/play-sessions(?:\/(status|revoke|rename))?$/,async ctx=>{
       if(!playSessions)throw fail('NOT_FOUND','设备服务未启用');
@@ -1061,6 +1062,14 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
       if(!body || Object.keys(body).some(k=>!["job","key","adult"].includes(k)))throw fail("BAD_INPUT","请从本次检查中选择新季");
       return ctx.json(200,await followChecks.download(checkActor(ctx,body.adult),body.job,body.key));
     }],
+    ["POST", /^\/api\/me\/follows\/season-shift$/,async ctx=>{
+      const body=parseJsonBody(await readBody(ctx.req));
+      if(!body||typeof body!=="object"||Array.isArray(body)||
+         Object.keys(body).some(k=>!["job","key","adult","token"].includes(k))||
+         typeof body.job!=="string"||typeof body.key!=="string")
+        throw fail("BAD_INPUT","请从本次检查中选择待复核的季号");
+      return ctx.json(200,await followChecks.shift(checkActor(ctx,body.adult),body.job,body.key,body.token));
+    }],
     // 检查追更：默认 10 分钟节流，?force=1 强制立即检查
     ["GET", /^\/api\/me\/follows\/updates$/, async (ctx) => {
       const u = requireUser(ctx);
@@ -1140,7 +1149,9 @@ export function createServer({ followLog, transcodeSettings, maintenance, releas
     }],
     ["POST", /^\/api\/inbox\/action$/, async ctx=>{
       if(!inbox)throw fail('NOT_FOUND','消息服务未启用');
-      const body=parseJsonBody(await readBody(ctx.req,16384));
+      // 仅批量移除允许携带跨页的完整编号清单，其他动作沿用 16 KiB 限额。
+      const text=await readBody(ctx.req,1024*1024),body=parseJsonBody(text);
+      if(body.action!=='removeMany'&&Buffer.byteLength(text)>16384)throw fail('TOO_BIG','请求体过大');
       const uid=ctx.req.headers['x-auth-token']?requireUser(ctx).id:0;
       return ctx.json(200,inbox.action(uid,body));
     }],

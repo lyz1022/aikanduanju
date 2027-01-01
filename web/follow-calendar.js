@@ -109,6 +109,71 @@
     return {catalog:[...catalog.values()],days,unscheduled,changes};
   }
 
+  const fileKinds={video:'视频',nfo:'NFO 资料',poster:'海报',archive:'本季档案',other:'其他文件'};
+  const fileActions={move:'移动或改名',regenerate:'重新生成',keep:'保留'};
+  const text=value=>typeof value==='string'&&!!value.trim();
+  function validPreview(plan,item){
+    const dir=plan?.directory;
+    return plan?.ok&&plan.state==='preview'&&text(plan.token)&&count(plan.expiresAt)&&
+      plan.from===item.from&&plan.to===item.to&&plan.episodes===item.episodes&&plan.title===item.title&&
+      text(dir?.before)&&text(dir.after)&&text(plan.message)&&Array.isArray(plan.files)&&
+      (plan.files.length||dir.before===dir.after)&&plan.files.every(f=>
+        Object.hasOwn(fileKinds,f?.kind)&&Object.hasOwn(fileActions,f.action)&&
+        [f.before,f.after].every(name=>name==null||typeof name==='string')&&
+        (f.action==='move'?text(f.before)&&text(f.after):text(f.before)||text(f.after)));
+  }
+
+  // 文件名和相对目录只以纯文本展示。大量分集按类型折叠，搜索同时匹配原名和新名。
+  function shiftFiles(files,makeIcon){
+    const list=node('div','fc-shift-files');
+    const total=node('span','fc-shift-total');
+    total.setAttribute('role','status');
+    const tools=node('div','fc-shift-tools',node('h4','','文件清单',total));
+    const search=node('input','');
+    search.type='search';search.placeholder='搜索文件名或集号';
+    search.setAttribute('aria-label',search.placeholder);
+    if(files.length>10)tools.append(node('label','fc-shift-search',makeIcon('search'),search));
+    function fileRow(f){
+      const before=f.before||(f.action==='keep'?f.after:'原来没有此文件');
+      const after=f.after||(f.action==='keep'?f.before:'按新季号生成');
+      const line=node('div','fc-shift-file',node('small','',fileActions[f.action]),node('bdi','',before));
+      if(before!==after)line.append(makeIcon('arrow-right'),node('bdi','',after));
+      else line.classList.add('fc-shift-same');
+      return line;
+    }
+    function draw(){
+      const q=search.value.trim().toLowerCase();
+      const found=q?files.filter(f=>[f.before,f.after].some(n=>n?.toLowerCase().includes(q))):files;
+      total.textContent=q?'匹配 '+found.length+' / '+files.length+' 项':'共 '+files.length+' 项';
+      list.replaceChildren();
+      if(!found.length)list.append(node('p','fc-shift-empty','没有匹配的文件'));
+      for(const [kind,label] of Object.entries(fileKinds)){
+        const rows=found.filter(f=>f.kind===kind);
+        if(!rows.length)continue;
+        const actions=[...new Set(rows.map(f=>fileActions[f.action]))].join('、');
+        const summary=node('summary','',makeIcon('chevron-right'),node('strong','',label),
+          node('span','',rows.length+' 项'),node('small','',actions));
+        const group=node('details','',summary);
+        group.open=!!q||files.length<=10;
+        group.append(...rows.map(fileRow));
+        list.append(group);
+      }
+    }
+    search.oninput=draw;
+    draw();
+    return node('section','fc-shift-manifest',tools,list);
+  }
+
+  function shiftPreview(plan,makeIcon){
+    const location=(label,season,path)=>node('div','',node('span','',label),node('strong','','第 '+season+' 季'),path&&node('bdi','',path));
+    const intro=node('div','fc-shift-title',node('h4','',plan.title),node('span','',plan.episodes+' 集'));
+    const route=node('div','fc-shift-route',location('调整前',plan.from,plan.files.length&&plan.directory.before),makeIcon('arrow-right'),
+      location('调整后',plan.to,plan.files.length&&plan.directory.after));
+    const message=node('p','fc-shift-impact',makeIcon('layers'),plan.message);
+    return [intro,route,message,plan.files.length?shiftFiles(plan.files,makeIcon):
+      node('p','fc-shift-empty',makeIcon('hard-drive'),node('span','','目录和文件名保持不变'),node('bdi','',plan.directory.after))];
+  }
+
   window.createFollowCalendar=function({$,api,postJson,owner,login,adult,isAdult,allowed,canCheck,refresh,reminders,noticeChanged,toast,sourceLabel,makeCover,makeIcon,open,openLocal,remove}){
     const root=$('followList'),modal=$('followModal');
     const compact=matchMedia('(max-width:748px)');
@@ -133,6 +198,8 @@
       const s=scan;
       scan=null;
       clearTimeout(s.expiry);
+      s.stopWatch?.();
+      s.clearShift?.();
       if(dialog.open)dialog.close();
       s.panel.remove();s.actions.remove();
       $('btnFollowCheck').disabled=false;
@@ -219,6 +286,10 @@
       const all=node('label','fc-scan-all',select,'全选可下载');
       const head=node('div','fc-scan-head',heading,all);
       const results=node('div','fc-scan-list');
+      const reviews=node('section','fc-shift-list');
+      const groups=node('div','fc-scan-groups',reviews,head,results);
+      const receipt=node('p','fc-shift-receipt');
+      receipt.setAttribute('role','status');
       const note=node('p','fc-scan-note',fromInbox?'':'已启用的红果订阅按系列合并，首播预约单独检查。关闭后继续检查，结果发到消息中心。');
       const next=button('btn','下载所选',review);
       const submit=button('btn','确认下载',download,'确认下载');
@@ -226,12 +297,12 @@
       const repeat=button('btn ghost','重新检查',()=>respond(true),'重新检查');
       const handle=button('btn','现在处理',()=>respond(false),'现在处理');
       actions.append(back,cancel,submit,next,repeat,handle);
-      panel.append(node('div','fc-scan-count',summary,percent),bar,note,head,results);
+      panel.append(node('div','fc-scan-count',summary,percent),bar,note,receipt,groups);
       $('btnFollowCheck').disabled=true;
       dialog.append(panel,actions);
       dialog.showModal();
       title.focus({preventScroll:true});
-      let rows=[],done=false,confirming=false,sending=false,pending=null;
+      let rows=[],changes=[],done=false,confirming=false,sending=false,pending=null,watchVersion=0;
       const selected=()=>rows.filter(r=>r.ready&&r.box.checked);
       function sync(){
         const total=rows.filter(r=>r.ready).length,chosen=selected();
@@ -240,6 +311,7 @@
         heading.textContent=reviewing?(confirming?'确认下载 ':'本次选择 ')+count+' 季 · '+episodes+' 集':
           '待下载的新季'+(done||total?' · '+total+' 季':'');
         head.hidden=!done||!rows.length;
+        reviews.hidden=!done||!changes.length||reviewing;
         back.hidden=confirming||!!pending;
         repeat.hidden=handle.hidden=!pending;
         select.checked=count>0&&count===total;select.indeterminate=count>0&&count<total;
@@ -279,18 +351,23 @@
       }
       function deadline(){
         const end=new Date(run.expiresAt);
-        return '有效至 '+(end.getMonth()+1)+'月'+end.getDate()+'日 '+pad(end.getHours())+':'+pad(end.getMinutes());
+        return (changes.length?'检查结果':'')+'有效至 '+(end.getMonth()+1)+'月'+end.getDate()+'日 '+
+          pad(end.getHours())+':'+pad(end.getMinutes());
       }
       function expire(){
         if(!current())return;
+        const busy=changes.some(it=>it.processing);
         s.expired=true;
-        rows=[];pending=null;done=confirming=sending=false;returnButton();
-        results.replaceChildren();sync();
+        s.stopWatch();
+        s.clearShift();
+        rows=[];changes=[];pending=null;done=confirming=sending=false;returnButton();
+        results.replaceChildren();reviews.replaceChildren();sync();
         bar.hidden=true;percent.textContent='';
         summary.textContent='检查结果已过期';
-        note.textContent='检查结果保留 24 小时，请回到追剧提醒重新检查。';
+        note.textContent=busy?'检查结果保留 24 小时，已提交的季号调整不受影响。':'检查结果保留 24 小时，请回到追剧提醒重新检查。';
       }
       function valid(){
+        if(scan===s&&!sameUser(run))endScan();
         if(!current())return false;
         if(run.expiresAt&&Date.now()>=run.expiresAt){expire();return false;}
         return true;
@@ -302,13 +379,21 @@
       }
       const available=data=>data.items.filter(it=>it?.state==='ready'&&it.source==='hongguo'&&
         allowed(it)&&(run.adult||!isAdult(it)));
+      const toReview=data=>{
+        if(data.reviews!==undefined&&!Array.isArray(data.reviews))throw Error('无法读取季号复核结果');
+        return (data.reviews||[]).filter(it=>it&&(!it.source||it.source==='hongguo')&&
+          allowed({...it,source:'hongguo'})&&(run.adult||!isAdult(it)));
+      };
+      const processingMessage='已在后台调整季号，完成后会发送站内消息。可以关闭处理页。';
       s.pending=data=>{
         run.expiresAt=data.expiresAt;
         if(!valid())return;
         pending=data.job;
         title.textContent='上次检查';
         summary.textContent='存在待处理内容，是否现在处理？';
-        note.textContent='上次检查还有 '+available(data).length+' 季可下载。';
+        const n=available(data).length,list=toReview(data),busy=list.filter(it=>it.processing).length,m=list.length-busy;
+        note.textContent='上次检查还有 '+[n&&n+' 季可下载',m&&m+' 项季号变更待复核',
+          busy&&busy+' 项季号正在后台调整'].filter(Boolean).join('，')+'。';
         bar.hidden=true;
         s.expiry=setTimeout(expire,Math.max(1,run.expiresAt-Date.now()));
         sync();handle.focus({preventScroll:true});
@@ -332,21 +417,24 @@
         title.focus({preventScroll:true});
         observe(run);
       }
-      s.show=data=>{
+      s.show=(data,polling=false)=>{
         // 从消息点开到读取结果之间，订阅或另一台设备可能已经处理了最后一季。
         if(data.done===true&&data.processed===true){
           if(!current())return;
+          rows=[];changes=[];results.replaceChildren();reviews.replaceChildren();sync();
           title.textContent='检查结果';
           panel.classList.add('fc-scan-processed');
           summary.replaceChildren(makeIcon('circle-check'),'已全部处理');
           note.textContent=percent.textContent='';
           bar.hidden=true;
           returnButton();
-          if(running!==run)noticeChanged();
+          clearTimeout(s.expiry);
+          if(running!==run&&!receipt.textContent)noticeChanged();
           return;
         }
         if(!valid())return;
         done=data.done===true;
+        bar.hidden=false;
         summary.textContent=(done?'已检查 ':'正在检查 ')+data.checked+' / '+data.total+' 部';
         bar.max=data.total||1;bar.value=done?bar.max:data.checked;
         percent.textContent=Math.floor(100*bar.value/bar.max)+'%';
@@ -355,21 +443,79 @@
         run.expiresAt=data.expiresAt;
         if(!valid())return;
         // 结果由服务端按在订、可见、可下载的最新季确定。未完成时不提前展示部分项目。
-        const items=available(data);
-        if(items.length&&!count(run.expiresAt))throw Error('无法核实结果有效期，请重新检查');
+        const items=available(data),pendingChanges=toReview(data);
+        const hasResults=items.length||pendingChanges.length;
+        if(hasResults&&!count(run.expiresAt))throw Error('无法核实结果有效期，请重新检查');
         if(items.some(it=>!it.key||!count(it.season)||!count(it.episodes)))throw Error('新季资料不完整，请重新检查');
-        if(new Set(items.map(it=>it.key)).size!==items.length)throw Error('检查结果有重复，请重新检查');
-        rows=items.map(row);
-        results.replaceChildren(...rows.map(r=>r.line));
-        title.textContent=rows.length?'处理更新':'检查完成';
-        note.textContent=data.failed?data.failed+' 部暂未核实，可稍后重新检查。':
+        if(pendingChanges.some(it=>!text(it.key)||!text(it.title)||!count(it.from)||!count(it.to)||
+          it.from===it.to||!count(it.episodes)))throw Error('季号变更资料不完整，请重新检查');
+        if(new Set([...items,...pendingChanges].map(it=>it.key)).size!==items.length+pendingChanges.length)
+          throw Error('检查结果有重复，请重新检查');
+        showChanges(pendingChanges);
+        // 进度轮询不清空其他新季的勾选，服务端已移除或身份变化的项目不沿用选择。
+        const nextRows=items.map(item=>polling&&rows.find(r=>r.item.key===item.key&&r.item.title===item.title&&
+          r.item.season===item.season&&r.item.episodes===item.episodes)||row(item));
+        if(nextRows.length!==rows.length||nextRows.some((r,i)=>r!==rows[i]))results.replaceChildren(...nextRows.map(r=>r.line));
+        rows=nextRows;
+        title.textContent=hasResults?'处理更新':'检查完成';
+        const failed=data.failed-changes.length,busy=changes.some(it=>it.processing);
+        if(busy)receipt.textContent=processingMessage;
+        note.textContent=failed>0?failed+' 部暂未核实，可稍后重新检查。':
+          busy?'':changes.some(it=>it.error)?'季号调整未完成，请查看原因。':
+          changes.length?'红果调整了季号。确认前，本地文件保持原样。':
           rows.length?'请选择要下载的新季。':!data.total?'暂无可检查的红果订阅。':
             run.resultOnly?'本次更新已处理或不再可下载。':'暂无更新';
-        if(rows.length)note.append(node('span','fc-scan-until',deadline()));
+        if(hasResults)note.append(node('span','fc-scan-until',deadline()));
         if(data.noticeFailed)note.append(' 消息保存失败。');
-        if(rows.length&&run.expiresAt)s.expiry=setTimeout(expire,Math.max(1,run.expiresAt-Date.now()));
+        clearTimeout(s.expiry);
+        if(hasResults)s.expiry=setTimeout(expire,Math.max(1,run.expiresAt-Date.now()));
         sync();
       };
+      // 只在处理页可见时读取原任务。关页、过期或切换账号后，即使旧响应迟到也不能回写。
+      s.stopWatch=()=>{clearTimeout(s.watch);watchVersion++;};
+      function watch(delay=2000){
+        s.stopWatch();
+        if(!changes.some(it=>it.processing))return;
+        const version=watchVersion;
+        s.watch=setTimeout(async()=>{
+          if(!valid()||version!==watchVersion)return;
+          if(confirming||sending||s.shift)return watch();
+          try{
+            const data=await api('/api/me/follows/season-check',{job:run.job,adult:run.adult?'1':'0'},
+              {cache:'no-store',timeoutMs:15000});
+            if(!valid()||version!==watchVersion)return;
+            if(confirming||sending||s.shift)return watch();
+            if(!data?.ok||!data.done||data.job!==run.job||
+              !data.processed&&(data.expiresAt!==run.expiresAt||!Array.isArray(data.items)))
+              throw Error('检查结果已变化，请重新打开');
+            const next=toReview(data);
+            if(changes.some(r=>r.processing&&!next.some(t=>t.key===r.key&&t.processing))){
+              receipt.textContent=next.some(r=>r.error)?'':'后台调整已结束，可在消息中心查看结果。';
+              noticeChanged();
+              if(!modal.classList.contains('hidden'))refresh();
+            }
+            s.show(data,true);
+          }catch(e){
+            if(!valid()||version!==watchVersion)return;
+            if(!(e.status>=500||['NETWORK','OFFLINE','TIMEOUT'].includes(e.code))){
+              rows=[];changes=[];results.replaceChildren();reviews.replaceChildren();
+              receipt.textContent='';
+              return s.error(e);
+            }
+            receipt.textContent='暂时无法获取进度，稍后会自动重试。';
+            watch(5000);
+          }
+        },delay);
+      }
+      function showChanges(items){
+        changes=items;
+        if(!items.length){reviews.replaceChildren();s.stopWatch();return;}
+        const busy=items.filter(it=>it.processing).length;
+        const label=busy?'季号变更 · '+busy+' 项调整中'+(busy<items.length?'，'+(items.length-busy)+' 项待复核':''):
+          '季号变更待复核 · '+items.length+' 项';
+        reviews.replaceChildren(node('h4','',makeIcon(busy?'refresh-cw':'triangle-alert'),label),...items.map(shiftRow));
+        watch();
+      }
       s.error=e=>{
         if(!valid())return;
         done=false;sync();returnButton();
@@ -378,12 +524,141 @@
         note.textContent=e.message||'无法检查更新，请稍后重试。';
         if(!fromInbox&&!run.job)note.append(button('fc-scan-retry','重新检查',()=>{endScan();checkSeasons();},'重新检查'));
       };
+      const mayAdjust=item=>item.canApply===true&&globalThis.aikanFamily?.can('admin')!==false&&
+        globalThis.aikanFamily?.can('files')!==false;
+      function shiftRow(item,index){
+        const name=node('strong','',item.title);
+        const change=node('span','fc-shift-change','第 '+item.from+' 季',makeIcon('arrow-right'),
+          node('b','','第 '+item.to+' 季'),'· '+item.episodes+' 集');
+        const info=node('div','',name,change);
+        info.id='fc-shift-'+index;
+        const line=node('div','fc-shift-row',info);
+        if(item.processing){
+          const busy=button('btn ghost','后台调整中',null,'后台调整中');
+          busy.disabled=true;line.append(busy);
+          if(item.progressText)line.append(node('small','fc-shift-progress',item.progressText));
+        }else if(!mayAdjust(item))line.append(node('small','','请联系有文件整理权限的管理员处理。'));
+        else{
+          const trigger=button('btn ghost','预览调整',()=>preview(item,trigger),'预览调整');
+          trigger.setAttribute('aria-describedby',info.id);
+          line.append(trigger);
+        }
+        if(!item.processing&&item.error)line.append(node('small','fc-shift-error',item.error));
+        return line;
+      }
+      s.clearShift=()=>{
+        if(!s.shift)return;
+        clearTimeout(s.shift.timer);
+        s.shift.page.remove();
+        s.shift=null;
+        dialog.classList.remove('fc-shift-open');
+        panel.hidden=actions.hidden=false;
+        title.textContent='处理更新';
+      };
+      // 两次操作都绑定当前账号、任务和待核项。令牌只留在这次预览，绝不回传页面上的文件路径。
+      async function preview(item,trigger){
+        if(!valid()||!done||sending||confirming||s.shift||!changes.includes(item)||item.processing)return;
+        if(!mayAdjust(item))return showChanges(changes);
+        s.stopWatch();
+        const path='/api/me/follows/season-shift';
+        const body={job:run.job,key:item.key,adult:run.adult};
+        const status=node('p','fc-shift-loading','正在核对本季目录和文件…');
+        status.setAttribute('role','status');
+        const content=node('div','fc-shift-content',status);
+        const until=node('span','fc-shift-until');
+        const no=button('btn ghost','取消',leave,'取消');
+        const yes=button('btn','确认调整',apply,'确认调整');
+        yes.hidden=true;
+        const page=node('section','fc-shift-page',content,node('div','fc-scan-actions',until,no,yes));
+        const shift=s.shift={page};
+        const live=()=>s.shift===shift&&valid();
+        let applying=false,plan;
+        function leave(){
+          if(!live()||applying)return;
+          s.clearShift();
+          trigger.focus({preventScroll:true});
+          watch();
+        }
+        function blocked(message){
+          if(!live())return;
+          applying=false;plan=null;
+          clearTimeout(shift.timer);
+          title.textContent='季号调整';
+          status.textContent=message;
+          content.replaceChildren(node('h4','',item.title),status);
+          until.textContent='';
+          yes.hidden=true;no.disabled=false;
+          no.textContent='返回处理页';
+          no.setAttribute('aria-label',no.textContent);no.focus({preventScroll:true});
+        }
+        const timedOut=()=>blocked('预览已过期，请返回处理页重新预览。');
+        function background(){
+          if(!live())return;
+          s.clearShift();
+          showChanges(changes.map(it=>it===item?{...it,processing:true,canApply:false,error:''}:it));
+          note.replaceChildren(node('span','fc-scan-until',deadline()));
+          receipt.textContent=processingMessage;
+          title.focus({preventScroll:true});
+          noticeChanged();
+        }
+        async function apply(){
+          if(!live()||applying||!plan)return;
+          if(Date.now()>=plan.expiresAt)return timedOut();
+          if(!mayAdjust(item))return blocked('整理权限已变化，请联系管理员。');
+          applying=true;yes.disabled=no.disabled=true;
+          clearTimeout(shift.timer);
+          yes.textContent='正在提交…';
+          until.textContent='正在提交季号调整请求。';
+          let result;
+          try{
+            result=await postJson(path,{...body,token:plan.token},{timeoutMs:120000});
+          }catch(e){
+            return blocked(e.status?e.message:'暂未收到调整结果，请重新查看检查结果。');
+          }
+          if(result?.ok&&result.state==='processing')return background();
+          if(!result?.ok||result.state!=='applied')return blocked(result?.message||'调整未完成，请返回处理页重新核对。');
+          if(sameUser(run)){
+            noticeChanged();
+            if(!modal.classList.contains('hidden'))refresh();
+          }
+          if(!live())return;
+          s.clearShift();
+          receipt.textContent=result.message||'《'+item.title+'》已调整为第 '+item.to+' 季。';
+          done=false;rows=[];changes=[];sync();
+          results.replaceChildren();reviews.replaceChildren();
+          summary.textContent='正在刷新检查结果…';
+          bar.hidden=true;percent.textContent=note.textContent='';
+          title.focus({preventScroll:true});
+          run.resultOnly=true;
+          await observe(run);
+        }
+        panel.hidden=actions.hidden=true;
+        dialog.classList.add('fc-shift-open');
+        title.textContent='季号调整预览';
+        dialog.append(page);
+        title.focus({preventScroll:true});
+        try{
+          const data=await postJson(path,body,{timeoutMs:60000});
+          if(!live())return;
+          if(data?.ok&&data.state==='processing')return background();
+          if(!mayAdjust(item))return blocked('整理权限已变化，请联系管理员。');
+          if(data?.state==='blocked')return blocked(data.message||'暂时无法调整，请返回处理页重新核对。');
+          if(!validPreview(data,item))return blocked('预览资料不完整或已变化，请重新检查更新。');
+          const end=new Date(Math.min(run.expiresAt,data.expiresAt));
+          if(Date.now()>=end)return timedOut();
+          content.replaceChildren(...shiftPreview(data,makeIcon));
+          until.textContent='预览有效至 '+pad(end.getHours())+':'+pad(end.getMinutes());
+          shift.timer=setTimeout(timedOut,Math.max(1,end-Date.now()));
+          plan=data;
+          yes.hidden=false;
+        }catch(e){blocked(e.message||'暂时无法生成预览，请稍后重试。');}
+      }
       function review(){
-        if(!valid()||!done||sending||confirming||!selected().length)return;
+        if(!valid()||!done||sending||confirming||s.shift||!selected().length)return;
         confirming=true;sync();results.scrollTop=0;cancel.focus();
       }
       async function download(){
-        if(!valid()||!confirming||sending)return;
+        if(!valid()||!confirming||sending||s.shift)return;
         const batch=selected();
         if(!batch.length)return;
         sending=true;confirming=false;sync();
@@ -413,13 +688,14 @@
         }
         sending=false;sync();
         if(completed)noticeChanged();
-        if(rows.every(r=>!r.ready)){
+        if(!changes.length&&rows.every(r=>!r.ready)){
           title.textContent='已全部处理';
           clearTimeout(s.expiry);
           head.hidden=true;
         }
         summary.textContent='已处理 '+batch.length+' 季';
         note.textContent=completed<batch.length?(batch.length-completed)+' 季尚未加入，可查看原因后重新勾选。':'';
+        if(changes.length)note.append(node('span','fc-scan-until',deadline()));
         if(!modal.classList.contains('hidden'))refresh();
       }
       sync();
@@ -437,16 +713,16 @@
       const kind=Object.hasOwn(labels,item.kind)?item.kind:'undated';
       const undated=!dayOf(item);
       const mark=all?'':kind==='expected'&&undated?'日期待定':
-        kind==='expected'&&item.yearUnspecified&&item.releaseText?item.releaseText:labels[kind]||'日期待定';
-      const change=moved(item)&&(mark===item.releaseText?'原定'+item.previousText.slice(2):
-        item.previousText+' → '+item.releaseText);
+        kind==='expected'&&item.releaseText&&(item.yearUnspecified||moved(item))?item.releaseText:labels[kind]||'日期待定';
       const extra=all?[]:[added?'新增 '+added+' 集':'',item.stale||v.range==='review'?'待复核':'',
-        item.queued?'已加入下载队列':'',change||undated&&item.releaseText!==mark&&item.releaseText];
+        item.queued?'已加入下载队列':'',undated&&item.releaseText!==mark&&item.releaseText];
       if(v.tab==='changes')info.append(moveLine(item));
       else if(mark){
-        const line=node('span','fc-status',node('b','fc-'+kind,node('i','fc-dot'),mark));
-        if(kind==='released'&&!undated&&item.dateBasis==='firstPlayable')
-          line.append(node('span','','首次发现可播（北京时间）'),node('span','','非官方首播时间'));
+        const scheduled=kind==='released'&&text(item.scheduledText);
+        const dot=node('i','fc-dot');
+        const badge=node('b','fc-'+kind,!scheduled&&dot,mark);
+        const line=node('span','fc-status',scheduled?
+          node('span','fc-scheduled',dot,item.scheduledText+' · ',badge):badge);
         if(extra.some(Boolean))line.append(extra.filter(Boolean).join(' · '));
         info.append(line);
       }

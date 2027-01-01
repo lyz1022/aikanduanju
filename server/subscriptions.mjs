@@ -13,6 +13,7 @@ import { nextInterval, premiereEvent, premiereId, premiereLookup, updatePremiere
 import { isOfficialReservation, reservedSeason } from "./season-calendar.mjs";
 import { confirmsReservationRelease } from "./reservation-release.mjs";
 import { confirmsRelease } from "./release-changes.mjs";
+import { createSeasonShiftReview, seasonShiftNotice } from "./season-shift-review.mjs";
 
 // owner=0 属于站点，个人订阅随账号删除。订阅不拥有媒体文件或下载队列。
 export const subscriptionSchema = `
@@ -264,7 +265,13 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
   // 清理成员下载时，阻止本人的追更及其他账号在已核对的季上新增派发授权。
   let clearing=null;
   const blockedByClear=(uid,s,id)=>clearing&&(clearing.uid===uid||clearing.keys.has(JSON.stringify([s,id])));
+  const shifts=createSeasonShiftReview({db,read,followLog,catalog,downloads,now,ratings,seasonTable,
+    mayObserve,stopped:()=>stopped,cache,
+    protectedId:id=>migrationBlocked('hongguo',id)||downloads.hasPendingOrder?.('hongguo',id)||
+      downloads.isPaused?.('hongguo',id)||libraryPolicy('hongguo',id)?.excluded,
+    busy:(uid,id)=>blockedByClear(uid,'hongguo',id)||locks.has('hongguo|'+id)||merging.has('hongguo|'+id)});
   function writable(uid,s,id){
+    if(s==='hongguo'&&shifts.active(uid,id))throw fail('BUSY','正在核对本系列季号，请稍后重试');
     if(blockedByClear(uid,s,id))throw fail('BUSY','正在清理成员下载，请稍后重试');
   }
   const pendingSaves=new Map();
@@ -453,6 +460,7 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
       delistChecks: s.delistChecks || 0,
       ...(s.premiere&&{premiere:s.premiere}),
       ...(s.premieredAt&&{premieredAt:s.premieredAt}),
+      ...(s.premieredAt&&s.premiereSchedule&&{premiereSchedule:s.premiereSchedule}),
       effectiveIntervalHours: s.premiere?nextInterval(s.premiere,now())/HOUR:s.availability === "delisted" ? DELIST_HOURS : prefs.intervalHours,
       total: s.total || 0, done: s.done || 0, failed: s.failed || 0, finished: s.finished === true,
       status: paused ? "paused" : checking ? "checking" : s.status || "waiting",
@@ -661,6 +669,10 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
         !Number.isSafeInteger(target.episodes) || target.episodes<=0) return false;
     if (release) return typeof release.isCurrent==="function" && release.isCurrent()===true &&
       reservedSeason({...target,reservation:release.reservation}) && release.reservation.firstId===table.firstId;
+    // 用户确认换位时，原位恰好已有核实的正片。它也可能比当前季的季号低。
+    const confirmed=followLog?.snapshot?.(row);
+    if(confirmed?.firstId===table.firstId&&confirmed.season===table.current.season&&confirmed.next.some(r=>
+      r.reassigned&&r.available&&r.id===target.id&&r.season===target.season&&r.checkedEpisodes===target.episodes))return true;
     return followLog?.reserved?.({kind:"subscription",owner:row.owner,source:row.source,
       id:row.vod_id,started:row.created_at,revision:row.revision,firstId:table.firstId,
       parentSeason:table.current.season,target:target.id,season:target.season})===true;
@@ -743,6 +755,7 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
     const source=calendarSource;
     checkCurrent();
     if(stopped||!mayObserve(uid,source)||!seasonId(id)||!followLog?.snapshot)return blocked('订阅权限或来源已变化');
+    if(shifts.active(uid,id))return blocked('正在处理本系列的季号调整');
     const row=read.get(uid,source,id);
     if(!row?.enabled)return blocked('订阅已暂停或取消');
     const state=JSON.parse(row.state),before=followLog.snapshot(row);
@@ -751,7 +764,7 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
     const current=()=>{
       checkCurrent();
       const latest=read.get(uid,source,id);
-      return !stopped&&mayObserve(uid,source)&&!!latest?.enabled&&latest.revision===row.revision&&
+      return !stopped&&!shifts.active(uid,id)&&mayObserve(uid,source)&&!!latest?.enabled&&latest.revision===row.revision&&
         latest.created_at===row.created_at&&followLog.snapshot(latest)?.stamp===before?.stamp;
     };
     const failed=message=>({state:'failed',message,items:[]});
@@ -766,8 +779,11 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
     if(!rows.length&&!before&&!selection)return {state:'skipped',message:'暂无官方分季',items:[]};
     const table=seasonTable({id,seasons:rows});
     if(!published(table?.current)||hidden(table.current)||rows.some(r=>!seasonId(r.id)||
-        r.source!=null&&r.source!==source||!published(r)&&!(r.playable===false&&r.episodes===0))||
-        state.expectedSeason&&seasonMismatch({id,seasons:rows},table,state.expectedSeason)||
+        r.source!=null&&r.source!==source||!published(r)&&!(r.playable===false&&r.episodes===0)))
+      return blocked('官方分季表不完整或与原系列不一致');
+    const review=shifts.detect(row,before,table,adult);
+    if(review&&!selection)return {...blocked('平台季号发生变化，请核对后再调整'),review};
+    if(state.expectedSeason&&seasonMismatch({id,seasons:rows},table,state.expectedSeason)||
         before&&(before.firstId!==table.firstId||before.season!==table.current.season||before.next.some(r=>
           rows.some(s=>s.id===r.id&&s.season!==r.season)||
           r.available&&!table.playable.some(s=>s.id===r.id&&s.season===r.season))))
@@ -879,6 +895,10 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
   function observeSeasons(row, detail, prefs, state, table, seriesIntent, reviews) {
     const { owner: uid, vod_id: id, revision } = row;
     if(!mayQueue(uid,row.source)||!allowsDelivery(prefs))return;
+    if(table?.current&&shifts.detect(row,followLog?.snapshot?.(row),table,true)){
+      state.seasonNotice=seasonShiftNotice;
+      return;
+    }
     const release = seriesIntent?.release;
     const include = !release && prefs.includeSeasons && !state.included;
     // 初查未成功时保持无基准，直到取得明确空表或真实季表。已有基准不能被空响应清空。
@@ -1649,7 +1669,7 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
   async function check(uid, source, id, initial = null, automatic = false, seriesIntent = null) {
     authorize(uid);
     target(source, id);requireNoMigration(source,id);
-    if(automatic&&blockedByClear(uid,source,id))return;
+    if(automatic&&(blockedByClear(uid,source,id)||source==='hongguo'&&shifts.active(uid,id)))return;
     writable(uid,source,id);
     const row = read.get(uid, source, id);
     if(!requireObservation(uid,source,automatic)){
@@ -1864,6 +1884,7 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
   }
   function stop() {
     stopped = true;
+    shifts.clear();
     clearInterval(timer);
     cache.clear();
     dispatch.stop();
@@ -1910,7 +1931,9 @@ export function createSubscriptions({ onPremiere, followLog, mayObserve=()=>true
       });
     }finally{clearing=null;}
   }
-  const busy=()=>!!(wishList.busy()||checks.size||locks.size||merging.size||scanning.size||clearing||
+  const busy=()=>!!(shifts.busy()||wishList.busy()||checks.size||locks.size||merging.size||scanning.size||clearing||
     [...batches.values()].some(batch=>batch.result.running));
-  return { calendarCurrent,calendarAnchors,refreshCalendar,calendarDownload,busy,withMemberClear,list,hasPremiere,wishes:wishList.list,wish:wishList.change, save, preview, policy, releasePolicy, dispatch,setLibraryPolicy:fn=>{libraryPolicy=fn;}, check, checkSeries, seriesStatus, remove, has, seasonExcluded, start, stop, scan, retryStarted, notifyRelease };
+  return { seasonShiftCurrent:shifts.current,reviewSeasonShift:shifts.review,
+    startSeasonShift:shifts.start,seasonShiftStatus:shifts.status,
+    calendarCurrent,calendarAnchors,refreshCalendar,calendarDownload,busy,withMemberClear,list,hasPremiere,wishes:wishList.list,wish:wishList.change, save, preview, policy, releasePolicy, dispatch,setLibraryPolicy:fn=>{libraryPolicy=fn;}, check, checkSeries, seriesStatus, remove, has, seasonExcluded, start, stop, scan, retryStarted, notifyRelease };
 }

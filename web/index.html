@@ -407,8 +407,11 @@ SOFTWARE.
         <button id="inboxAll" type="button" aria-pressed="true">全部</button>
         <button id="inboxUnread" type="button" aria-pressed="false">未读</button>
         <button id="inboxImportant" type="button" aria-pressed="false" title="重要消息，数字为未读条数">重要</button>
-        <button id="inboxReadAll" type="button">全部已读</button>
-        <button id="inboxClear" type="button" hidden>清除筛选</button>
+        <div class="inbox-tools">
+          <button id="inboxReadAll" type="button">全部已读</button>
+          <button id="inboxClear" type="button" hidden>清除筛选</button>
+          <button id="inboxCleanup" type="button" aria-controls="inboxCleanupForm">批量清理</button>
+        </div>
       </div>
       <p id="inboxSummary" role="status" hidden></p>
       <ol id="inboxList" aria-label="消息列表"></ol>
@@ -422,16 +425,67 @@ SOFTWARE.
           <label>开始<input id="inboxStart" type="time" value="22:00" required /></label>
           <label>结束<input id="inboxEnd" type="time" value="08:00" required /></label>
         </div>
-        <p>按此设备的时间静默收取消息。时段结束后，首次查看时显示未读摘要。</p>
+        <p>按本机时间静默接收，结束后首次查看时显示未读摘要。</p>
       </fieldset>
+      <section class="inbox-retention" aria-labelledby="inboxAutoCleanupLabel">
+        <div class="inbox-retention-head">
+          <strong id="inboxAutoCleanupLabel">自动清理已读消息</strong>
+          <button id="inboxAutoCleanup" class="update-toggle" type="button" role="switch" aria-checked="false"
+            aria-labelledby="inboxAutoCleanupLabel" aria-controls="inboxRetentionRow" aria-describedby="inboxRetentionHelp">已关闭</button>
+        </div>
+        <label id="inboxRetentionRow" hidden><span>保留时长</span>
+          <input id="inboxRetentionDays" type="number" inputmode="numeric" value="30" min="1" max="3650" step="1" required disabled
+            aria-label="已读消息保留天数" aria-describedby="inboxRetentionHelp" /> 天
+        </label>
+        <p id="inboxRetentionHelp"></p>
+      </section>
       <fieldset>
         <legend>分类提醒</legend>
-        <p>取消勾选后，该类消息仍会保留在列表中，不再显示未读点或计入摘要。</p>
+        <p>取消勾选只关闭未读提示和摘要，消息仍会保留。</p>
         <div id="inboxKinds"></div>
       </fieldset>
-      <button id="inboxSave" type="submit">保存设置</button>
     </form>
   </div>
+  <footer id="inboxPrefsFooter" hidden>
+    <button id="inboxSave" type="submit" form="inboxPrefs">保存设置</button>
+  </footer>
+  <form id="inboxCleanupForm" aria-label="批量清理" hidden>
+    <div class="inbox-cleanup-main">
+      <div id="inboxCleanupFilters">
+        <p id="inboxCleanupScope"></p>
+        <label class="inbox-cleanup-period">消息时间
+          <select id="inboxCleanupAge">
+            <option value="all">不限时间</option>
+            <option value="7">超过 7 天</option>
+            <option value="30" selected>超过 30 天</option>
+            <option value="90">超过 90 天</option>
+            <option value="custom">自定义日期</option>
+          </select>
+        </label>
+        <label class="inbox-cleanup-period" id="inboxCleanupDateRow" hidden>清理至（含当天）<input id="inboxCleanupDate" type="date" /></label>
+        <label class="inbox-check"><input id="inboxCleanupUnread" type="checkbox" />包含未读消息</label>
+        <div class="inbox-cleanup-heading">
+          <strong id="inboxCleanupKindTitle">消息类型</strong>
+          <label class="inbox-check"><input id="inboxCleanupAll" type="checkbox" />全选</label>
+        </div>
+        <div id="inboxCleanupKinds" role="group" aria-labelledby="inboxCleanupKindTitle"></div>
+      </div>
+      <div id="inboxCleanupPreview" hidden>
+        <h3 tabindex="-1">确认清理这些消息？</h3>
+        <p id="inboxCleanupRange"></p>
+        <ul id="inboxCleanupBreakdown"></ul>
+        <p id="inboxCleanupWarning"></p>
+      </div>
+    </div>
+    <footer class="inbox-cleanup-footer">
+      <div role="status"><strong id="inboxCleanupCount"></strong><span id="inboxCleanupNote"></span></div>
+      <div class="inbox-cleanup-buttons">
+        <button type="button" id="inboxCleanupCancel">取消</button>
+        <button type="button" id="inboxCleanupReview">下一步</button>
+        <button type="button" id="inboxCleanupConfirm" hidden>确认清理</button>
+      </div>
+    </footer>
+  </form>
 </dialog>
 
 <main id="main">
@@ -766,11 +820,19 @@ SOFTWARE.
               <time id="playerClock" title="当前时间"></time>
               <span id="resBadge" class="resbadge hidden" title="当前播放分辨率"></span>
             </div>
+            <button id="btnPip" class="p-icon-btn" type="button" aria-label="画中画" title="画中画" aria-pressed="false" hidden>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                <path d="M21 9V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                <rect x="10.5" y="11" width="12" height="9.5" rx="1.8" fill="currentColor"/>
+                <path class="p-pip-arrow" d="M6.6 7.6 10 11m0-3.3V11H6.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
             <button id="btnClosePlayer" class="p-icon-btn p-close" type="button" title="关闭播放器（Esc）" aria-label="关闭播放器">
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#ak-i-arrow-left"></use></svg>
             </button>
           </div>
         </div>
+        <span id="pipHint" role="status"></span>
         <button id="btnCenterPlay" class="p-center" type="button" title="播放 / 暂停（空格）" aria-label="播放 / 暂停">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.9l10.2-6.8c.6-.4.6-1.4 0-1.8L9.6 4.3C8.9 3.9 8 4.4 8 5.2z" fill="currentColor"/></svg>
         </button>

@@ -143,7 +143,9 @@ const seasons = createSeasonMonitor({ followLog,
 });
 const recommend = createRecommend({ localScope:family.localScope,allowed:family.allowed, subscriptionUid, catalog, users, sources, db, downloads });
 const knownMature=k=>recommend.hasMatureKey(k);
-noticeCenter=createNoticeCenter({db,access,localScope:family.localScope,downloads,sources,subscriptions,knownMature,can:family.can,allowed:family.allowed});
+const backgroundWritable=()=>!closing&&!releaseReview.held&&!maintenance?.closing&&!backups?.busy()&&!downloads.migrationStatus().frozen;
+noticeCenter=createNoticeCenter({db,access,localScope:family.localScope,downloads,sources,subscriptions,knownMature,
+  can:family.can,allowed:family.allowed,canCleanup:backgroundWritable});
 downloadNotices=createDownloadNotices({db,downloads,offline,subscriptions,sources,knownMature,inbox:noticeCenter.inbox});
 const playMetrics=createPlayMetrics({db,sources});
 const backupOptions={db,dataDir:DATA_DIR,backupDir:process.env.AIKAN_BACKUP_DIR,version,sources,knownMature};
@@ -185,7 +187,7 @@ const server = createServer({ followLog, transcodeSettings, maintenance,
 });
 
 // 更新检查只读签名清单。激活前后均须复核当前会话、转码、存储和任务队列。
-sources.hub.writable=()=>!closing&&!releaseReview.held&&!maintenance?.closing&&!backups?.busy()&&!downloads.migrationStatus().frozen;
+sources.hub.writable=backgroundWritable;
 sources.hub.idle=()=>sources.hub.writable()&&!subscriptions.busy()&&!seasons.busy()&&!offline.busy()&&
   downloads.maintenanceIdle()&&!server.activeStreams?.()&&!server.followCheckBusy()&&!playing.get(Date.now()-60000)&&
   ![...sources.runtimes.values()].some(rt=>rt.pendingCalls?.size);

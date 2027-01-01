@@ -1,4 +1,4 @@
-window.createFamilyUI=function({$,api,post,token,setToken,reload,login,viewer,toast,adult}){
+window.createFamilyUI=function({$,inPlayerPip,api,post,token,setToken,reload,login,viewer,toast,adult}){
   const root=$('familyPanel'),panel=$('familyBody'),hint=$('familyHint'),note=$('familyStatus'),toggle=$('familyToggle');
   let info={enabled:false},generation=0,checking=false;
   const roles={guest:'只读访客',child:'儿童档案',member:'家庭成员',admin:'家庭管理员'};
@@ -202,7 +202,7 @@ window.createFamilyUI=function({$,api,post,token,setToken,reload,login,viewer,to
     }catch(err){note.textContent=err.message||'家庭设置不可用';}
   };
   async function verify(){
-    if(!enabled()||checking||document.hidden)return;
+    if(!enabled()||checking||(document.hidden&&!inPlayerPip?.()))return;
     checking=true;
     try{
       const next=await post('/api/family/session',{});

@@ -34,6 +34,7 @@ function mockScreen(){
     lock:{get:()=>test.mode==='unsupported'?undefined:async direction=>{
       test.calls.push(direction);
       if(test.mode==='denied')throw new DOMException('Testing rejection','NotAllowedError');
+      if(test.mode==='axisOnly'&&direction.includes('-'))throw new TypeError('Invalid orientation');
       if(test.mode==='pending')await new Promise(resolve=>{test.finish=resolve;});
       test.held=direction;
     }},
@@ -42,7 +43,16 @@ function mockScreen(){
       test.held=null;test.unlocks++;
     }}
   });
-  Object.defineProperty(screen,'orientation',{get:()=>['legacy','event'].includes(test.mode)?undefined:orientation});
+  Object.defineProperty(screen,'orientation',{get:()=>['legacy','event','oldLock','oldDenied','oldNoUnlock'].includes(test.mode)?undefined:orientation});
+  Object.defineProperty(screen,'lockOrientation',{get:()=>test.mode.startsWith('old')?direction=>{
+    test.calls.push('old:'+direction);
+    if(test.mode==='oldDenied')return false;
+    test.held=direction;
+    return true;
+  }:undefined});
+  Object.defineProperty(screen,'unlockOrientation',{get:()=>test.mode!=='oldNoUnlock'?()=>{
+    test.held=null;test.unlocks++;
+  }:undefined});
   Object.defineProperty(window,'orientation',{get:()=>test.mode==='event'?undefined:test.legacyAngle??orientation.angle});
   test.early=()=>{
     orientation.dispatchEvent(new Event('change'));
@@ -246,8 +256,9 @@ async function check(profile,sizes){
       }
       const direction=w>h?'landscape':'portrait',start=await status();
       await click('#btnOrientationLock');await pressed(true);
-      assert.deepEqual((await status()).calls.slice(start.calls.length),[direction]);
-      assert.equal((await status()).held,direction);
+      assert.deepEqual((await status()).calls.slice(start.calls.length),[direction+'-primary']);
+      assert.equal((await status()).held,direction+'-primary');
+      assert.equal(await lock.getAttribute('data-lock-mode'),'system');
       assert.match(await lock.innerText(),/解除锁定|解锁/);
       if(w===width){
         await page.locator('#video').evaluate(v=>v.play());
@@ -275,6 +286,7 @@ async function check(profile,sizes){
       await click('#btnOrientationLock');
       await pressed(true);
       assert.equal(await lock.getAttribute('data-lock-mode'),'player');
+      assert.match(await lock.innerText(),/画面/);
       assert.equal(await page.locator('#orientationNotice').textContent(),'');
       assert.equal((await status()).held,null);
       assert.equal((await status()).calls.length,n+Number(reason==='denied'));
@@ -287,6 +299,31 @@ async function check(profile,sizes){
       await click('#btnFull');await idle();
     }
     if(profile==='平板'){
+      for(const reason of ['axisOnly','oldLock','oldDenied','oldNoUnlock']){
+        await mode(reason);await enter(height,width);
+        const before=await status();
+        await click('#btnOrientationLock');await pressed(true);
+        const active=await status(),native=['axisOnly','oldLock'].includes(reason);
+        assert.deepEqual(active.calls.slice(before.calls.length),reason==='axisOnly'?
+          ['landscape-primary','landscape']:reason==='oldNoUnlock'?[]:['old:landscape']);
+        assert.equal(active.held,native?'landscape':null);
+        assert.equal(await lock.getAttribute('data-lock-mode'),native?'system':'player');
+        await click('#btnFull');await idle();
+        assert.equal((await status()).unlocks,before.unlocks+Number(native));
+      }
+      // 浏览器先按新方向排版，两个角度接口在同一帧稍后才更新，不再派发事件。
+      await mode('denied');await enter(width,height);
+      await click('#btnOrientationLock');await pressed(true);
+      await resize(height,width);
+      const earlyTurn=await page.evaluate(async()=>{
+        const test=window.orientationTest;
+        test.staleAngle=0;
+        test.rotate('landscape');
+        test.staleAngle=null;
+        return new Promise(resolve=>requestAnimationFrame(()=>resolve(document.getElementById('pViewport').dataset.turn)));
+      });
+      assert.equal(earlyTurn,'270','新角度就绪的第一帧就应补偿转向');
+      await click('#btnFull');await idle();
       // type 已更新，两个角度值比点击锁定慢 100 毫秒。不能用过期角度当作基准。
       await mode('denied');
       await page.evaluate(()=>{window.orientationTest.staleAngle=90;});

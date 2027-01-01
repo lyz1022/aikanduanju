@@ -1,7 +1,8 @@
 // 只接收已核实的站内事件。来源提交、按事项聚合、每个账号的阅读状态彼此独立。
 // 收件人及可见范围在每次读取和打开时重新核实。网页只能提交阅读动作。
 import {knownFailure} from './download-failure.mjs';
-import {createHash} from 'node:crypto';
+import {checkId,shiftText,validSeasonReview} from './season-check-results.mjs';
+import {createHash,randomUUID} from 'node:crypto';
 import {fail} from './errors.mjs';
 import {sourceFailureText,posterFailureText} from './source-health.mjs';
 import {isProbeReason,probeText} from './sources/probe-reasons.mjs';
@@ -16,12 +17,16 @@ const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 export const evidenceKey=value=>hash(value);
 const clean=v=>typeof v==='string'&&v.length<=256&&!/[\0-\x1f]|:\/\/|\/(Users|app|data|tmp|home)\/|(?:token|password|key)\s*=|Bearer\s/i.test(v)?v.trim():'';
 const hm=v=>typeof v==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
-const defaultPrefs=()=>({muted:[],quiet:{enabled:false,start:'22:00',end:'08:00'}});
+const dayMs=86_400_000;
+const defaultCleanup=()=>({enabled:false,days:30});
+const defaultPrefs=()=>({muted:[],quiet:{enabled:false,start:'22:00',end:'08:00'},autoCleanup:defaultCleanup()});
 function options(p){
-  const q=p?.quiet;
+  const q=p?.quiet,cleanup=p?.autoCleanup===undefined?defaultCleanup():p.autoCleanup;
   if(!Array.isArray(p?.muted)||p.muted.some(k=>!access.has(k))||
-    typeof q?.enabled!=='boolean'||!hm(q.start)||!hm(q.end)||q.enabled&&q.start===q.end)invalid();
-  return {muted:[...new Set(p.muted)],quiet:{enabled:q.enabled,start:q.start,end:q.end}};
+    typeof q?.enabled!=='boolean'||!hm(q.start)||!hm(q.end)||q.enabled&&q.start===q.end||
+    typeof cleanup?.enabled!=='boolean'||!number(cleanup.days)||cleanup.days>3650)invalid();
+  return {muted:[...new Set(p.muted)],quiet:{enabled:q.enabled,start:q.start,end:q.end},
+    autoCleanup:{enabled:cleanup.enabled,days:cleanup.days}};
 }
 function fields(e){
   const row={};
@@ -154,13 +159,12 @@ function describe(e,view,resolved){
 export const seasonCheckLifetime=24*60*60*1000;
 const checkToken=(uid,id)=>hash(['seasonCheck',uid,id]);
 const checkStream=(uid,adult)=>hash(['seasonCheck',uid,adult]);
-const checkId=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 const seriesId=id=>typeof id==='string'&&/^[1-9]\d{9,29}$/.test(id);
 // 仅保留后续逐项核验需要的结果。消息列表不返回任务号、剧名、选择凭据或下载参数。
-function checkSnapshot({id,owner,adult,total,checked,failed,doneAt,items}){
+function checkSnapshot({id,owner,adult,total,checked,failed,doneAt,items,reviews=[]}){
   if(!checkId(id)||!(owner===0||number(owner))||typeof adult!=='boolean'||!number(doneAt)||
       !Number.isSafeInteger(total)||total<0||total!==checked||!Number.isSafeInteger(failed)||failed<0||
-      failed>total||!Array.isArray(items))invalid();
+      failed>total||!Array.isArray(items)||!Array.isArray(reviews)||reviews.length>failed)invalid();
   const keys=new Set(),targets=new Set();
   const rows=items.map(r=>{
     if(r?.source!=='hongguo'||!seriesId(r.id)||!seriesId(r.targetId)||r.id===r.targetId||
@@ -170,18 +174,28 @@ function checkSnapshot({id,owner,adult,total,checked,failed,doneAt,items}){
     return {key:r.key,source:r.source,id:r.id,targetId:r.targetId,season:r.season,episodes:r.episodes,
       adult:!!r.adult,title:clean(r.title)||'新季',date:clean(r.date),downloadable:true};
   });
-  return {id,owner,adult,total,checked,failed,doneAt,items:rows};
+  const pending=reviews.map(r=>{
+    if(!validSeasonReview(r)||!checkId(r.key)||r.adult&&!adult||keys.has(r.key)||targets.has(r.targetId))invalid();
+    keys.add(r.key);targets.add(r.targetId);
+    const {key,source,id,targetId,firstId,from,to,episodes,revision}=r;
+    return {key,source,id,targetId,firstId,from,to,episodes,revision,adult:!!r.adult,title:clean(r.title)||'待复核剧目'};
+  });
+  return {id,owner,adult,total,checked,failed,doneAt,items:rows,...(pending.length&&{reviews:pending})};
 }
 function checkMessage(row,result,time,open,remaining){
-  const original=result.items.length,failed=result.failed;
+  const original={items:result.items.length,reviews:result.reviews?.length||0};
+  const failed=result.failed-original.reviews;
   const expiresAt=row.at+seasonCheckLifetime;
-  const active=original>0&&time>=row.at&&time<expiresAt;
-  const n=active?remaining():original;
+  const active=original.items+original.reviews>0&&time>=row.at&&time<expiresAt;
+  const {items:n,reviews,processing=0}=active?remaining():original;
   const item={id:row.id,kind:row.kind,title:'追剧检查完成',at:row.at,read:!!row.opened};
-  if(active&&!n)return {...item,level:'info',processed:true,subtitle:'已全部处理'};
-  const updates=n?(active?'有 ':'检查时发现 ')+n+' 季更新':!failed&&'暂无更新';
-  const subtitle=[updates,failed&&failed+' 部暂未核实，请稍后重试'].filter(Boolean).join(' · ');
-  return {...item,subtitle,level:failed?'warning':'info',...(n>0&&{expiresAt}),
+  if(active&&!n&&!reviews)return {...item,level:'info',processed:true,subtitle:'已全部处理'};
+  const updates=n?(active?'有 ':'检查时发现 ')+n+' 季更新':!reviews&&!failed&&'暂无更新';
+  const waiting=reviews-processing;
+  const shifts=waiting&&(active?waiting+' 部季号变动待复核':'检查时发现 '+waiting+' 部季号变动');
+  const subtitle=[updates,shifts,processing&&processing+' 部正在调整季号',
+    failed&&failed+' 部暂未核实，请稍后重试'].filter(Boolean).join(' · ');
+  return {...item,subtitle,level:failed||reviews?'warning':'info',...((n||reviews)&&{expiresAt}),
     ...(active&&{actionLabel:'处理更新'}),...(open&&active&&{target:{kind:row.kind,job:result.id,expiresAt}})};
 }
 
@@ -224,6 +238,11 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     DO UPDATE SET opened=excluded.opened,removed=excluded.removed`);
   const getPrefs=db.prepare('SELECT value FROM inbox_prefs WHERE uid=?');
   const putPrefs=db.prepare('INSERT OR REPLACE INTO inbox_prefs VALUES(?,?)');
+  const due=db.prepare(`SELECT uid,value FROM inbox_prefs WHERE CASE WHEN json_valid(value) THEN
+    json_type(value,'$.autoCleanup.enabled')='true' AND
+    (json_extract(value,'$.lastCleanupAt') IS NULL OR json_extract(value,'$.lastCleanupAt')<=?) END`);
+  const markCleanup=db.prepare("UPDATE inbox_prefs SET value=json_set(value,'$.lastCleanupAt',?) WHERE uid=? AND value=?");
+  const expire=db.prepare('UPDATE inbox_read SET removed=1 WHERE uid=? AND event_id=? AND opened>0 AND removed=0');
   const user=db.prepare("SELECT 1 FROM users WHERE id=?");
   const getPosition=db.prepare('SELECT value FROM inbox_position WHERE k=?');
   const putPosition=db.prepare('INSERT OR REPLACE INTO inbox_position VALUES(?,?)');
@@ -240,6 +259,40 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     return put.run(token,token,stream,result.doneAt,'seasonCheck',uid,Number(result.adult),result.doneAt,
       JSON.stringify(result),stream,result.doneAt,token).changes>0;
   }
+  // 完成回执另设主题，不覆盖原检查，也不保留预览令牌、文件清单或下载选择凭据。
+  function seasonShiftFinished(uid,{owner,adult,job,row,state,message}){
+    if(!number(uid)||!user.get(uid))return false;
+    if(!(owner===0||owner===uid)||!checkId(job)||!validSeasonReview(row)||
+       typeof adult!=='boolean'||row.adult&&!adult||!['applied','blocked'].includes(state))invalid();
+    const at=now(),reference=checkToken(uid,job);
+    const {source,id,targetId,from,to}=row;
+    const data={owner,reference,source,id,targetId,from,to,state,
+      title:shiftText(row.title)||'本地短剧',message:shiftText(message)};
+    const topic=hash(['seasonShift',uid,reference,targetId]),token=hash([topic,randomUUID()]);
+    return put.run(token,topic,topic,at,'seasonShift',uid,Number(adult),at,
+      JSON.stringify(data),topic,at,token).changes>0;
+  }
+  function shiftMessage(actor,row,data,open){
+    if(actor.uid!==row.owner||actor.adult!==!!row.adult||!seasonAccess(actor.uid,data.owner)||
+       !can(actor.uid,'admin')||!can(actor.uid,'files'))return;
+    const view=resolve(actor,{...data,kind:'seasonShift'});
+    if(!view?.allowed||!actor.adult&&view.adult)return;
+    const done=data.state==='applied';
+    const title=done?'季号调整完成':'季号调整未完成';
+    const note=data.message||(!done&&'请重新预览后再试');
+    const item={id:row.id,kind:'seasonCheck',category:'季号调整',title,at:row.at,level:done?'info':'warning',
+      subtitle:[data.title,'第 '+data.from+' 季 → 第 '+data.to+' 季',note].filter(Boolean).join(' · '),read:!!row.opened};
+    if(done)return {...item,processed:true};
+    // 失败可回到仍有效的原处理页，不能延长原截止时间或复活已移除的消息。
+    const previous=byCheck.get(actor.uid,row.adult,data.reference);
+    if(!previous||previous.removed)return item;
+    const expiresAt=previous.at+seasonCheckLifetime,time=now();
+    if(time<previous.at||time>=expiresAt)return item;
+    const result=JSON.parse(previous.payload);
+    const reviews=result.reviews?.filter(r=>r.targetId===data.targetId&&r.from===data.from&&r.to===data.to);
+    if(result.owner!==data.owner||!reviews?.length||!seasonRemaining(actor,{...result,items:[],reviews}).reviews)return item;
+    return {...item,actionLabel:'处理更新',expiresAt,...(open&&{target:{kind:'seasonCheck',job:result.id,expiresAt}})};
+  }
   function loadCheck(uid,adult,id){
     if(!number(uid)||typeof adult!=='boolean')return;
     const time=now();
@@ -252,11 +305,16 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
       if(result.adult!==adult||result.doneAt!==row.at||!seasonAccess(uid,result.owner))break;
       if(id)return result.id===id?result:undefined;
       // 全部未核实不能覆盖上次的待处理提示。已移除、已处理或已核实为空的轮次不能跨过。
-      if(result.total>0&&result.failed===result.total&&!result.items.length){
+      const any=result.items.length||result.reviews?.length;
+      if(result.total>0&&result.failed===result.total&&!any){
         failed??=result;
         continue;
       }
-      if(!failed||result.items.length&&seasonRemaining({uid,adult},result))return result;
+      if(!failed)return result;
+      if(any){
+        const remaining=seasonRemaining({uid,adult},result);
+        if(remaining.items||remaining.reviews)return result;
+      }
       break;
     }
     return failed;
@@ -304,6 +362,11 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
   function authorized(actor,through=Number.MAX_SAFE_INTEGER,id){
     const items=[],closedTopics=new Set(),closedStreams=new Set();
     for(const row of (id?one:visible).all(actor.uid,actor.uid,id||through)){
+      if(row.kind==='seasonShift'){
+        const notice=shiftMessage(actor,row,JSON.parse(row.payload),!!id);
+        if(notice)items.push(notice);
+        continue;
+      }
       const cap=access.get(row.kind);
       if(!cap||cap!=='watch'&&!(row.kind==='source'&&row.owner===actor.uid)&&!(actor.uid&&can(actor.uid,cap)===true))continue;
       if(row.adult&&!actor.adult)continue;
@@ -341,12 +404,70 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     const saved=actor.uid&&getPrefs.get(actor.uid);
     return {scope:identity,items:authorized(actor),prefs:saved?options(JSON.parse(saved.value)):defaultPrefs()};
   }
+  function savePrefs(actor,input){
+    const saved=getPrefs.get(actor.uid),previous=saved&&JSON.parse(saved.value);
+    const prefs=options(input),prior=previous?.autoCleanup;
+    // 旧页面只会提交分类、免打扰。服务端单独保留执行时间和开启时的分级范围。
+    if(input.autoCleanup===undefined&&prior)prefs.autoCleanup=options(previous).autoCleanup;
+    if(prefs.autoCleanup.enabled){
+      prefs.cleanupAdult=prior?.enabled===true?previous.cleanupAdult===true:actor.adult===true;
+      if(prior?.enabled&&prior.days===prefs.autoCleanup.days)prefs.lastCleanupAt=previous.lastCleanupAt;
+    }
+    putPrefs.run(actor.uid,JSON.stringify(prefs));
+  }
+  function cleanup(){
+    const time=now();
+    let failure;
+    for(const {uid,value} of due.all(time-dayMs)){
+      try{
+        const saved=JSON.parse(value),cutoff=time-options(saved).autoCleanup.days*dayMs;
+        atomic(()=>{
+          // 复用列表的授权与重要性判断。故障恢复、改名确认等状态不能仅根据类型推断。
+          const eligible=new Map();
+          for(const adult of saved.cleanupAdult===true?[false,true]:[false]){
+            for(const item of authorized({uid,adult})){
+              if(!item.read||!number(item.at)||item.at>=cutoff)continue;
+              // 恢复回执可能只在一个分级下可见。只要另一个视图仍标为重要，就不清理。
+              eligible.set(item.id,item.level==='info'&&eligible.get(item.id)!==false);
+            }
+          }
+          for(const [id,ok] of eligible)if(ok&&expire.run(uid,id).changes!==1)throw Error('自动清理消息状态已变化');
+          // 处理进度和个人移除标记一起提交，重启后仍按原周期执行。
+          if(markCleanup.run(time,uid,value).changes!==1)throw Error('自动清理设置已变化');
+        });
+      }catch(error){failure??=error;}
+    }
+    if(failure)throw failure;
+  }
+  function removeMany(actor,{ids,includeUnread,adult}){
+    if(typeof adult!=='boolean'||adult!==actor.adult||typeof includeUnread!=='boolean'||
+        !Array.isArray(ids)||!ids.length||ids.length>50_000)invalid();
+    const selected=new Set(ids);
+    if(selected.size!==ids.length)invalid();
+    for(const id of selected)if(!number(id))invalid();
+    // 新回执可能已经替换同一主题。把投递和权限复核放进同一事务，清单失效时一并撤回。
+    const changed=new Error('消息清单已变化');
+    try{
+      return atomic(()=>{
+        deliver();
+        const rows=authorized(actor).filter(m=>selected.has(m.id));
+        if(rows.length!==selected.size||!includeUnread&&rows.some(m=>!m.read))throw changed;
+        const at=now();
+        for(const id of selected)if(read.run(actor.uid,id,at,1).changes!==1)throw changed;
+        return {ok:true,removed:selected.size};
+      });
+    }catch(error){
+      if(error===changed)return {ok:true,changed:true};
+      throw error;
+    }
+  }
   function action(actor,request){
     const {uid}=actor;
     if(request?.scope!==scope(uid)||!uid&&request.action!=='open')throw fail('UNAUTHORIZED','消息身份已变化');
     const {action,id,through}=request;
+    if(action==='removeMany')return removeMany(actor,request);
     if(action==='prefs'){
-      putPrefs.run(uid,JSON.stringify(options(request.prefs)));return {ok:true};
+      savePrefs(actor,request.prefs);return {ok:true};
     }
     deliver();
     if(action==='all'){
@@ -366,6 +487,6 @@ export function createInbox({db,now=Date.now,can=()=>false,resolve=()=>({allowed
     }
     return {ok:true};
   }
-  return {record,list,action,deliver,atomic,seasonChecked,seasonResult,seasonPending,position:k=>getPosition.get(k)?.value,
+  return {record,list,action,deliver,cleanup,atomic,seasonChecked,seasonResult,seasonPending,seasonShiftFinished,position:k=>getPosition.get(k)?.value,
     checkpoint:(k,v)=>putPosition.run(k,String(v))};
 }

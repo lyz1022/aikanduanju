@@ -5057,6 +5057,10 @@
       if ($('inboxDialog')?.open&&inbox){
         add('inboxDialog',inbox.close);
         if(!$('inboxPrefs').hidden)add('inboxPrefs',inbox.back);
+        if(!$('inboxCleanupForm').hidden){
+          add('inboxCleanup',inbox.back);
+          if(!$('inboxCleanupPreview').hidden)add('inboxCleanupPreview',inbox.back);
+        }
       }
       if($('followCheckDialog')?.open)add('followCheckDialog',followCalendar.endScan);
       if (mobileMenuIsOpen()) {
@@ -5146,7 +5150,9 @@
       for (const el of document.querySelectorAll('.modal,.topbar,.tbmenu,#player,#settings,#pEpisodePanel,#qualityMenu,#rateMenu')) {
         observer.observe(el,{attributes:true,attributeFilter:['class']});
       }
-      if($('inboxPrefs'))observer.observe($('inboxPrefs'),{attributes:true,attributeFilter:['hidden']});
+      for(const node of [$('inboxPrefs'),$('inboxCleanupForm'),$('inboxCleanupPreview')]){
+        if(node)observer.observe(node,{attributes:true,attributeFilter:['hidden']});
+      }
       for(const node of [$('akCreateAccount'),$('akCreateTVAccount'),$('profileAvatarDialog'),$('akViewingDialog'),$('backupEnterDialog')]){
         if(node)observer.observe(node,{attributes:true,attributeFilter:['open']});
       }
@@ -6768,7 +6774,7 @@
   function rememberTail(v) {
     var left = (v.duration - v.currentTime) / v.playbackRate;
     if (left <= 0 || left > .6 || v.ended || state.epSwitching || !canAutoNext() || !autoNextAllowed() ||
-        state.mediaReadyEp !== epSeekKey() || state.iosFs || document.pictureInPictureElement === v ||
+        state.mediaReadyEp !== epSeekKey() || state.iosFs || inPlayerPip(v) ||
         document.fullscreenElement === v || v.webkitDisplayingFullscreen) return;
     if (tailFrame?.video === v && tailFrame.token === state.playToken && left > .2) return;
     var frame = swipeFrame(v,1200);
@@ -6787,7 +6793,7 @@
     hold.layer.remove();
   }
   function holdNextFrame(v,last,direction) {
-    if (state.iosFs || document.pictureInPictureElement === v || document.fullscreenElement === v ||
+    if (state.iosFs || inPlayerPip(v) || document.fullscreenElement === v ||
         v.webkitDisplayingFullscreen || $('player').classList.contains('hidden')) return;
     var frame = swipeFrame(v,1200);
     if (!frame && last?.video === v && last.token === state.playToken && last.key === state.srcEpKey)
@@ -7881,6 +7887,91 @@
       }
     } catch (e) { toast('全屏被浏览器拒绝'); }
   }
+  // 只有浏览器确认的当前视频可在后台连播。不把「已点按钮」或别的标签页当作画中画。
+  var pipRequest=null,pipFeedback;
+  function inPlayerPip(v=$('video')){
+    return !!v && (document.pictureInPictureElement===v || v.webkitPresentationMode==='picture-in-picture');
+  }
+  function pipMethod(v){
+    if(document.pictureInPictureEnabled===false || v.disablePictureInPicture ||
+       v.readyState<1 || !v.videoWidth || v.error)return '';
+    if(typeof v.requestPictureInPicture==='function' && typeof document.exitPictureInPicture==='function')return 'standard';
+    try{
+      if(typeof v.webkitSetPresentationMode==='function'&&
+         v.webkitSupportsPresentationMode?.('picture-in-picture'))return 'webkit';
+    }catch{/* 旧 WebKit 可能只在首帧解码后才允许查询。 */}
+    return '';
+  }
+  function syncPip(){
+    const button=$('btnPip'),v=$('video');
+    if(!button||!v)return;
+    const active=inPlayerPip(v);
+    button.hidden=window.AikanTV?.enabled()||(!active&&!pipMethod(v));
+    button.disabled=pipRequest?.video===v;
+    button.setAttribute('aria-pressed',String(active));
+    button.title=active?'退出画中画':'画中画';
+    button.setAttribute('aria-label',button.title);
+  }
+  function exitPip(v){
+    if(document.pictureInPictureElement===v)return document.exitPictureInPicture();
+    if(v.webkitPresentationMode==='picture-in-picture')return v.webkitSetPresentationMode('inline');
+  }
+  function dismissPip(v){
+    // 关闭播放器和切换账号时，只能退出本站当前视频的小窗。
+    if(pipRequest?.video===v)pipRequest=null;
+    try{Promise.resolve(exitPip(v)).catch(()=>{});}catch{}
+  }
+  function pipMessage(text){
+    clearTimeout(pipFeedback);
+    const hint=$('pipHint');
+    if(!hint)return;
+    hint.textContent=text;
+    if(text){
+      showPlayerUi();
+      pipFeedback=setTimeout(()=>{hint.textContent='';},2600);
+    }
+  }
+  function pipChanged(v){
+    if(v!==$('video')||$('player').classList.contains('hidden')){
+      if(inPlayerPip(v))dismissPip(v);
+      return;
+    }
+    if(inPlayerPip(v)){
+      clearNextFrame();
+      const full=document.fullscreenElement||document.webkitFullscreenElement;
+      if(full===fsBox()||full===$('player')){
+        try{Promise.resolve((document.exitFullscreen||document.webkitExitFullscreen).call(document)).catch(()=>{});}catch{}
+      }
+    }
+    syncPip();
+    if(!document.hidden)showPlayerUi();
+  }
+  async function togglePip(event){
+    event.stopPropagation();
+    const v=$('video');
+    if(!v||pipRequest||$('player').classList.contains('hidden'))return;
+    const active=inPlayerPip(v),method=pipMethod(v);
+    if(!active&&!method){syncPip();return;}
+    const op=pipRequest={video:v};
+    pipMessage('');
+    syncPip();
+    try{
+      // 在点击手势里直接请求，避免等待全屏退出或网络响应耗掉用户激活。
+      if(active)await exitPip(v);
+      else if(method==='standard')await v.requestPictureInPicture();
+      else v.webkitSetPresentationMode('picture-in-picture');
+      if(!active && (pipRequest!==op || v!==$('video') || $('player').classList.contains('hidden'))){
+        if(!pipRequest&&inPlayerPip(v))dismissPip(v);
+      }
+    }catch(error){
+      if(pipRequest!==op||v!==$('video'))return;
+      pipMessage(active?'请在小窗里点返回网页':error?.name==='InvalidStateError'?'请等视频开始播放后再试':
+        '无法开启画中画，请检查浏览器和系统权限');
+    }finally{
+      if(pipRequest===op){pipRequest=null;syncPip();}
+    }
+  }
+
   // 只在控制层可见时按设备时间对齐下一分钟，唤醒时立刻重新读钟。
   var clockTimer=null;
   function stopPlayerClock(){
@@ -7926,10 +8017,11 @@
       const element=document.fullscreenElement||document.webkitFullscreenElement;
       return !!element&&(element===fsBox()||element===$('player'))&&!state.iosFs&&!$('player').classList.contains('hidden');
     };
-    let last='',initial,observed,held=null,timer,feedback,recheck;
+    let last='',initial,observed,held=null,timer,feedback,recheck,beforePaint;
     let legacyEvent=false;
     function stopChecking(){
       clearTimeout(recheck);
+      cancelAnimationFrame(beforePaint);
       legacyEvent=false;
     }
     function hide(){
@@ -7983,11 +8075,13 @@
       button.disabled=false;
       button.dataset.lockMode=mode;
       button.setAttribute('aria-pressed','true');
-      button.setAttribute('aria-label','解除方向锁定');
-      button.title=label.textContent='解除锁定';
+      const action=mode==='player'?'解除画面锁定':'解除屏幕方向锁定';
+      button.setAttribute('aria-label',action);
+      button.title=action;
+      label.textContent='解除锁定';
       if(mode==='player'){
-        label.textContent=request.axis==='landscape'?'已锁定横屏':'已锁定竖屏';
-        feedback=setTimeout(()=>{if(held===request)label.textContent='解除锁定';},1200);
+        label.textContent='仅锁定画面';
+        feedback=setTimeout(()=>{if(held===request)label.textContent=action;},1800);
       }
       showPlayerUi();
     }
@@ -8018,7 +8112,7 @@
         if(request.usePlayer||turn)locked(request,'player');
         if(current.type===view)request.verifiedDirection=current.direction;
         orient(turn);
-        return;
+        return !current.type||current.type===view;
       }
       if(!final)return;
       // 同一个已确认的方向有时会重报错误角度。保留已核实的变换，但不能沿用到另一方向。
@@ -8074,7 +8168,19 @@
     }
     function checkRotation(event){
       clearTimeout(recheck);
+      cancelAnimationFrame(beforePaint);
       if(!inPlayer()||document.hidden||!last)return;
+      // 布局比角度先变时，尽量在下一帧绘制前补偿。仅在转向初期短暂复核，不猜测旋转方向。
+      if(held&&event){
+        const request=held;
+        let frames=6;
+        function readTurn(){
+          if(held!==request||!inPlayer()||document.hidden)return;
+          if(!compensate(request,readScreen(),viewAxis(),false)&&--frames)
+            beforePaint=requestAnimationFrame(readTurn);
+        }
+        beforePaint=requestAnimationFrame(readTurn);
+      }
       // 转向事件有时早于接口值，有时只收到尺寸变化。最多再读四次，重复信号不延长提示。
       if(event?.type==='orientationchange')legacyEvent=true;
       let delay=48;
@@ -8084,6 +8190,17 @@
         delay*=2;
       }
       probe();
+    }
+    function nativeLock(){
+      const screen=window.screen,api=screen?.orientation;
+      if(typeof api?.lock==='function'&&typeof api.unlock==='function')return api;
+      // 旧接口必须成对可用，并且明确返回成功。标准接口被拒绝后不再调用另一套接口。
+      for(const [lock,unlock] of [['lockOrientation','unlockOrientation'],['mozLockOrientation','mozUnlockOrientation'],
+          ['msLockOrientation','msUnlockOrientation']]){
+        if(typeof screen?.[lock]==='function'&&typeof screen[unlock]==='function'){
+          return {lock:axis=>screen[lock](axis),unlock:()=>screen[unlock](),legacy:true};
+        }
+      }
     }
     button.addEventListener('click',async e=>{
       e.stopPropagation();
@@ -8098,15 +8215,29 @@
       if(changed())return;
       clearTimeout(timer);
       button.disabled=true;
-      const api=window.screen?.orientation;
+      const api=nativeLock(),current=readScreen();
       const request=held={axis:last,origin:{},api:null,usePlayer:false};
-      captureAngles(request,readScreen());
-      if(typeof api?.lock!=='function'||typeof api?.unlock!=='function')return fallback(request);
+      captureAngles(request,current);
+      if(!api)return fallback(request);
       request.api=api;
+      // 单独指定横屏或竖屏仍允许翻转 180°。只在实际布局和方向一致时锁定当前正反朝向。
+      const exact=!api.legacy&&current.type===last&&last===viewAxis()&&
+        /^(landscape|portrait)-(primary|secondary)$/.test(current.direction)&&
+        (current.angle===null||request.origin.angle!=null);
       // 个别浏览器提供接口却不返回结果，不能让解锁按钮一直不可用。
       request.timeout=setTimeout(()=>fallback(request),1200);
       try{
-        await api.lock(request.axis);
+        if(api.legacy){
+          if(api.lock(request.axis)!==true){request.api=null;return fallback(request);}
+        }else if(exact){
+          try{await api.lock(current.direction);}
+          catch(error){
+            // 只在浏览器不接受精确参数时重试轴向。权限拒绝、方向改变或已退出都不重试。
+            if(!['TypeError','NotSupportedError'].includes(error?.name)||held!==request||request.usePlayer||
+                !inPlayer()||document.hidden||viewAxis()!==request.axis||readScreen().direction!==current.direction)throw error;
+            await api.lock(request.axis);
+          }
+        }else await api.lock(request.axis);
       }catch{
         if(held!==request)return;
         request.api=null;
@@ -8173,6 +8304,7 @@
   }
   function syncFullBtn() {
     rotationLock?.sync();
+    syncPip();
     var b = $('btnFull'); if (!b) return;
     setIconLabel(b, isFullscreen() ? 'minimize' : 'maximize', isFullscreen() ? '退出全屏' : '全屏');
     var box = fsBox();
@@ -9016,11 +9148,11 @@
   }
 
   // 自动切集的三重守卫（对齐糖葫芦 _autoAdvance && _foreground && !_panelOpen）：
-  // ① 连播开关；② 页面在前台；③ 没有弹层挡着（本项目没有独立剧集面板，取「任一遮罩弹层打开」为等价条件）。
+  // ① 连播开关；② 页面在前台或当前视频处于系统画中画；③ 没有弹层挡着（本项目没有独立剧集面板，取「任一遮罩弹层打开」为等价条件）。
   function autoNextAllowed() {
     if (!state.autoNext) return false;
     if ($('player').classList.contains('hidden')) return false;
-    if (document.visibilityState && document.visibilityState !== 'visible') return false;
+    if (document.visibilityState && document.visibilityState !== 'visible' && !inPlayerPip()) return false;
     var modals = document.querySelectorAll('.modal:not(.hidden)');
     if (modals && modals.length) return false;
     var epPanel = $('pEpisodePanel');
@@ -9594,8 +9726,10 @@
         fn.call(v, event);
       });
     }
-    onMedia('resize', function () { pictureView?.render(); });
-    onMedia('enterpictureinpicture',clearNextFrame);
+    onMedia('resize', function () { pictureView?.render();syncPip(); });
+    for(const name of ['enterpictureinpicture','leavepictureinpicture','webkitpresentationmodechanged'])
+      v.addEventListener(name,()=>pipChanged(v));
+    for(const name of ['loadeddata','playing','emptied','error'])onMedia(name,syncPip);
     onMedia('webkitbeginfullscreen',clearNextFrame);
     ['play','playing','timeupdate','waiting','pause','seeking','ended','error','emptied'].forEach(name=>{
       onMedia(name,()=>globalThis.aikanPlayMetrics?.media(v,name));
@@ -9603,6 +9737,7 @@
     onMedia('error', onVideoError);
     onMedia('playing', hidePlayerError);
     function metadataReady() {
+      syncPip();
       pictureView?.render();
       // 元数据已到 = 流是活的，慢提示/超时监测到此为止（真实故障由 error / hls ERROR 负责）。
       clearPlayWatchdog();
@@ -9787,7 +9922,7 @@
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     var p = $('player'); if (!p || p.classList.contains('hidden')) return;
     var t = e.target || {};
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable || t.closest?.('.qmenu') || t.id==='btnOrientationLock') return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable || t.closest?.('.qmenu') || t.id==='btnOrientationLock'||t.id==='btnPip') return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.repeat) return;
@@ -9801,7 +9936,7 @@
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     var v = $('video'), k = e.key;
     if (k !== 'Escape' && t.closest?.('.qmenu')) return;
-    if (t.id==='btnOrientationLock' && (k===' '||k==='Spacebar')) return;
+    if ((t.id==='btnOrientationLock'||t.id==='btnPip') && (k===' '||k==='Spacebar')) return;
     showPlayerUi();
     if (k === 'Escape') {
       var rateMenu = $('rateMenu');
@@ -10000,7 +10135,7 @@
     var active = $('video');
     if (next.key !== episodePlayKey(state.line,state.epIdx) || next.url !== url ||
         !!next.hls !== !!isHls || el.error || !el.readyState || state.iosFs ||
-        document.pictureInPictureElement === active || document.fullscreenElement === active) {
+        inPlayerPip(active) || pipRequest?.video === active || document.fullscreenElement === active) {
       cleanupPrefetchEl(el);
       return null;
     }
@@ -10042,7 +10177,7 @@
     clearPrefetchWarm();
     var hasToken = token !== undefined && token !== null;
     var isHls = type === 'hls' || /\.m3u8(\?|$)/i.test(String(url));
-    var reusable = state.autoNext && ctx && !state.iosFs && !state.keepPlaybackNode;
+    var reusable = state.autoNext && ctx && !state.iosFs && !state.keepPlaybackNode && !inPlayerPip();
     var mse = reusable && isHls && window.Hls && window.Hls.isSupported();
     if (isHls && !mse) {
       var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
@@ -10303,6 +10438,8 @@
   }
   function closePlayer() {
     rotationLock?.reset();
+    dismissPip($('video'));
+    pipMessage('');
     globalThis.aikanPlayMetrics?.end();
     clearNextFrame();
     pictureView?.close();
@@ -10822,7 +10959,7 @@
     loadMore();
   });
   if ($('btnOffline')) $('btnOffline').addEventListener('click', function () { openOffline(); });
-  var playDevices=window.createPlayDevices?.({$,owner:tasteOwner,login:userToken,adult:confirmedAdultDisplay,api,postJson,putJson,merge:mergeServerHistory,toast});
+  var playDevices=window.createPlayDevices?.({$,inPlayerPip,owner:tasteOwner,login:userToken,adult:confirmedAdultDisplay,api,postJson,putJson,merge:mergeServerHistory,toast});
   var viewingPlayer=window.createViewingPlayer?.({$,owner:tasteOwner,login:userToken,postJson,
     sampleNow:w=>{if(watch===w)sampleWatch($('video'),'timeupdate');},
     limited:()=>!!globalThis.aikanFamily?.timeLimited?.(),stop:message=>{closePlayer();toast(message);}});
@@ -11030,6 +11167,7 @@
     if ((!w || !w.contains(e.target)) && (!m || !m.contains(e.target))) closeQualityMenu();
   });
   var rotationLock=bindRotationLock();
+  $('btnPip')?.addEventListener('click',togglePip);
   $('btnFull').addEventListener('click', function () { toggleFullscreen(true); });
   $('btnHistory').addEventListener('click', openHistory);
   $('btnHistClose').addEventListener('click', closeHistory);
@@ -11449,7 +11587,7 @@
   window.addEventListener('focus', checkVersionAndReload);
   // 启动先问 /health：服务端设了 TOKEN 而本地没有口令时，先把口令框弹出来，
   // 否则首页会刷成一屏「服务访问口令不正确」，用户既不知道要填什么、也无处可填。
-  window.aikanFamily=window.createFamilyUI?.({$,api,post:postJson,token:userToken,setToken:setUserToken,
+  window.aikanFamily=window.createFamilyUI?.({$,inPlayerPip,api,post:postJson,token:userToken,setToken:setUserToken,
     reload:reloadForIdentity,login:()=>openAuth('login'),viewer:tasteOwner,toast,adult:confirmedAdultDisplay});
   const authenticated=accountGate?.active;
   if(authenticated)applySiteAccess(accountGate.health);

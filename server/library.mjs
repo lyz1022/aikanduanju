@@ -256,14 +256,14 @@ export async function retireLink(root,file,expected,keep,verifyIsolated) {
 }
 
 // 先用同卷硬链接排他创建新文件，持久化新路径成功后才移除旧文件。目标存在或跨卷均安全拒绝。
-export async function moveSeason(tasks, all, lib, root, commit, {episodeFiles=[],verifyEpisode,afterCommit}={}) {
+export async function moveSeason(tasks, all, lib, root, commit, {episodeFiles=[],verifyEpisode,afterCommit,numberPlan}={}) {
   const dir = seasonDir(lib);
   await checkPath(root, dir);
   for (const t of tasks) await checkPath(root, t.dir);
   const created = new Map(), moved = new Map();
   const sidecars=new Map(episodeFiles.map(r=>[r.file,r]));
   const conflict=()=>{throw fail("BAD_INPUT","目标已有同名文件，未覆盖");};
-  let retained=0;
+  let retained=0,prepared=0;
   async function remember(file,record) {
     const st=await exactStat(file);
     const current=await fs.lstat(file);
@@ -301,7 +301,13 @@ export async function moveSeason(tasks, all, lib, root, commit, {episodeFiles=[]
     if (moved.get(from)?.to===to) return;
     if (moved.has(from) || from!==to && await exists(to)) conflict();
     const stamp=await remember(from,record);
+    numberPlan?.checkStage(from,to,stamp);
     if (from===to) return;
+    if(numberPlan && from.endsWith(".nfo")){
+      const next=await numberPlan.regenerate(from,to,created);
+      moved.set(from,{stamp,regenerated:true});
+      return next;
+    }
     try { await fs.link(from, to); }
     catch (e) { if(e.code==="EEXIST") conflict(); throw e; }
     moved.set(from, {stamp,to});
@@ -315,14 +321,19 @@ export async function moveSeason(tasks, all, lib, root, commit, {episodeFiles=[]
     const source=from.replace(/\.mp4$/i,".nfo"),destination=to.replace(/\.mp4$/i,".nfo");
     if (await exists(destination)) conflict();
     const row=sidecars.get(source);
-    // 只有已核实且剧名、季号未变的旁挂文件可以原样搬移。手工文件留在原处。
-    if (row && t.library?.seriesName===lib.seriesName && t.library.season===lib.season)
+    // 已核实的旁挂文件在原季可原样搬移，明确确认改季时才按清单重建 XML。
+    if (row && t.library?.seriesName===lib.seriesName && (numberPlan || t.library.season===lib.season))
       await stage(source,destination,row);
-    else if (await exists(source)) retained++;
+    else if (await exists(source)) {
+      if(numberPlan)conflict();
+      retained++;
+    }
+    numberPlan?.progress("正在准备新季文件，已完成 "+(++prepared)+" / "+numberPlan.total+" 集");
   }
   try {
     // 已清空的目录必须由本次排他创建，不能在计划和执行之间接管别人新建的目录。
-    if (released) {
+    if(numberPlan)await numberPlan.beforeMove();
+    if (released || numberPlan) {
       try { await fs.mkdir(dir); made=dir; }
       catch (e) { if (e.code==="EEXIST") conflict(); throw e; }
     } else made=await fs.mkdir(dir, {recursive:true});
@@ -360,6 +371,10 @@ export async function moveSeason(tasks, all, lib, root, commit, {episodeFiles=[]
         const nested = parent !== oldGroup;
         const seasonFile = nested || numbered;
         const dst = path.join(nested ? dir : lib.seriesDir, numbered ? "season" + pad(lib.season) + "-poster.jpg" : name);
+        if(numberPlan && nested && name==="season.nfo"){
+          metadata.push({...m,...await stage(m.path,dst,m)});
+          continue;
+        }
         // 季目录改为平铺时，只保留系列目录内的标准季海报。季号变化后的 NFO 在提交后按新季号生成。
         if (nested && (!lib.seasonFolders || (name === "season.nfo" && t.library.season !== lib.season))) {
           if (matchesFile(await fs.lstat(m.path), m)) moved.set(m.path,{stamp:await remember(m.path,m)});
@@ -415,8 +430,14 @@ export async function moveSeason(tasks, all, lib, root, commit, {episodeFiles=[]
   }
   // 已提交之后不能将目标文件作为未提交的临时链接撤回。
   if (afterCommit) retained+=await afterCommit();
-  for (const [old,{stamp,to}] of moved) {
-    if (!transfers.some(m => m.path === old) && !await retireLink(root,old,stamp,to).catch(()=>false)) retained++;
+  // 先核退新旧身份独立的 NFO。撤下视频链接后原季目录在部分挂载上可能换号。
+  const retire=numberPlan?[...moved].sort((a,b)=>Number(!!b[1].regenerated)-Number(!!a[1].regenerated)):moved;
+  let checked=0;
+  for (const [old,{stamp,to,regenerated}] of retire) {
+    const verify=regenerated?held=>numberPlan.retireNfo(old,held):undefined;
+    if(regenerated && !await numberPlan.retireNfo(old).catch(()=>false))retained++;
+    else if (!transfers.some(m => m.path === old) && !await retireLink(root,old,stamp,to,verify).catch(()=>false)) retained++;
+    numberPlan?.progress("正在清理已确认的原路径，已检查 "+(++checked)+" / "+moved.size+" 份");
   }
   if (dir !== prev[0].dir) await removeEmpty(prev[0]);
   return retained;

@@ -18,7 +18,8 @@ const blocked=new Set(),tasks=[];
 const local={source,seriesId:'12',title:'甲的剧',seriesName:'甲的剧',season:1,groupId:'a',
   ready:1,total:1,bytes:50,episodes:[{id:'ep148',number:148,status:'ready',name:'第 148 集',bytes:50,file:'/fixture.mp4'}]};
 const admins=new Set();
-const inbox=createNoticeCenter({db,sources,downloads:{shelfTasks:()=>tasks,noticeAttention:e=>e.reason==='episodes'},
+let offset=0;
+const inbox=createNoticeCenter({db,sources,now:()=>Date.now()+offset,downloads:{shelfTasks:()=>tasks,noticeAttention:e=>e.reason==='episodes'},
   can:uid=>admins.has(uid),allowed:(_,e)=>!blocked.has(e.seriesId)});
 function completed(seriesId,title,owner,adult=false){
   tasks.push({source,seriesId,title,adult,library:{season:1},episodes:[{epId:'ep148',number:148,status:'done',file:'fixture.mp4',bytes:50}]});
@@ -154,6 +155,80 @@ try{
   await box.getByText('暂无重要消息',{exact:true}).waitFor();
   await hide('#accountDot');
   assert.doesNotMatch(await box.textContent(),/转码空间|下载失败/);
+  // 两个账号都能收到同一批全家消息。使用真实表单、HTTP 和 SQLite 只移除当前账号选中的那些。
+  await close();
+  for(let i=0;i<12;i++)completed(String(110+i),'清理样片'+i);
+  const otherBefore=inbox.list(2,false).items;
+  const adminBefore=inbox.list(1,false).items;
+  const originals=db.prepare('SELECT count(*) AS n FROM inbox_event').get().n;
+  await menu('btnInbox');
+  await box.getByText('清理样片11',{exact:true}).waitFor();
+  await page.fill('#inboxQuery','清理样片');
+  await page.click('#inboxCleanup');
+  await page.selectOption('#inboxCleanupAge','all');
+  await page.check('#inboxCleanupUnread');
+  await page.click('#inboxCleanupReview');
+  await box.getByText('将清理 12 条',{exact:true}).waitFor();
+  completed('200','清理样片（刚收到）');
+  await page.click('#inboxCleanupConfirm');
+  await box.getByText('已清理 12 条消息',{exact:true}).waitFor();
+  await box.getByText('清理样片（刚收到）',{exact:true}).waitFor();
+  assert.deepEqual(await box.locator('#inboxList li strong').allTextContents(),['清理样片（刚收到）']);
+  assert.deepEqual(actions.filter(([,a])=>a==='removeMany'),[['u1','removeMany']]);
+  assert.deepEqual(inbox.list(1,false).items.slice(1),adminBefore.filter(r=>!r.title.startsWith('清理样片')));
+  assert.deepEqual(inbox.list(2,false).items.slice(1),otherBefore);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM inbox_event').get().n,originals+1);
+  console.log('PASS',engine.name(),'真实 HTTP 跨页批量清理仅影响本账号，保留原始事件、确认后到达的消息和另一账号状态');
+  await close();
+  completed('201','自动清理样本');
+  admins.add(1);
+  inbox.inbox.record({...space,incident:'new',sequence:3,version:'3'});
+  await menu('btnInbox');
+  for(const title of ['自动清理样本','下载任务']){
+    const entry=box.locator('#inboxList li').filter({has:page.getByText(title,{exact:true})}).first();
+    await entry.getByLabel('标为已读').click();
+    await entry.locator('.inbox-new').waitFor({state:'hidden'});
+  }
+  await page.click('#inboxPrefsToggle');
+  const auto=box.getByRole('switch',{name:'自动清理已读消息'}),days=box.getByLabel('已读消息保留天数');
+  assert.equal(await auto.getAttribute('aria-checked'),'false');
+  assert(!await days.isVisible());
+  await auto.click();
+  assert.equal(await days.inputValue(),'30');
+  assert.match(await box.innerText(),/每天按接收时间清理/);
+  if(process.env.INBOX_SCREENSHOTS){
+    const viewport=page.viewportSize();
+    for(const [width,height] of [[390,844],[1440,900]]){
+      await page.setViewportSize({width,height});
+      await page.mouse.move(1,1);
+      await box.screenshot({path:join(process.env.INBOX_SCREENSHOTS,'inbox-auto-'+engine.name()+'-'+width+'.png'),animations:'disabled'});
+    }
+    await page.setViewportSize(viewport);
+  }
+  await days.fill('7');
+  await page.click('#inboxSave');await hide('#inboxPrefs');
+  assert.deepEqual(inbox.list(1).prefs.autoCleanup,{enabled:true,days:7});
+  assert.deepEqual(inbox.list(2).prefs.autoCleanup,{enabled:false,days:30});
+  const before=inbox.list(1).items,other=inbox.list(2);
+  assert(before.some(m=>m.read&&m.level==='error'));
+  assert(before.some(m=>!m.read&&m.level==='info'));
+  assert(before.some(m=>m.read&&m.title==='自动清理样本'));
+  await browser.close();browser=null;
+  offset=8*86400000;
+  await inbox.flush();
+  assert.deepEqual(inbox.list(1).items,before.filter(m=>!m.read||m.level!=='info'));
+  assert.deepEqual(inbox.list(2),other);
+  await launch();
+  await page.locator('#btnAccount').filter({hasText:names[0]}).waitFor({state:'attached'});
+  await menu('btnInbox');
+  await box.getByText('清理样片（刚收到）',{exact:true}).waitFor();
+  assert.doesNotMatch(await box.innerText(),/自动清理样本/);
+  await page.click('#inboxPrefsToggle');
+  assert.equal(await page.getAttribute('#inboxAutoCleanup','aria-checked'),'true');
+  assert.equal(await page.inputValue('#inboxRetentionDays'),'7');
+  await page.click('#inboxAutoCleanup');await page.click('#inboxSave');await hide('#inboxPrefs');
+  assert.deepEqual(inbox.list(1).prefs.autoCleanup,{enabled:false,days:7});
+  console.log('PASS',engine.name(),'网页开启，关闭浏览器后服务端清理，重开保留天数并可关闭，重要、未读和其他账号均保留');
   assert.deepEqual(errors,[]);
   console.log('PASS',engine.name(),'真实 HTTP 重要消息、桌面头像分级、恢复消警、撤权同步');
   console.log('PASS',engine.name(),'关浏览器后积压、100 次重复回执、访客本机偏好、两账号切换重登、真实分级开关、旧链接撤权、补回后定位第 148 集');

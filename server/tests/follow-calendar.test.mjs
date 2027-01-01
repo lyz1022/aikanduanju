@@ -63,6 +63,7 @@ test('追剧月历不猜首播时间，账号隔离、月级待定、改期及�
   assert.deepEqual(found.filter(i=>i.kind==='released').map(i=>[i.season,i.targetId,i.dateBasis,i.date]),
     [[2,next,'firstPlayable','2026-12-26']]);
   assert.equal(found.find(i=>i.season===1&&i.kind==='detected').added,2);
+  assert.equal(found.find(i=>i.kind==='released').scheduledText,'预计2028年1月5日上线');
   assert.deepEqual(await a.list(member),[]);
   assert.equal((await a.req(child,'me/follows/calendar')).status,403);
   const before=a.db.prepare('SELECT total_changes() AS n').get().n;
@@ -381,8 +382,8 @@ test('日历脚本沿用网络优先的静态路径，旧版缓存必须重新�
   const script=await a.req(null,'/follow-calendar.js',undefined,{'if-none-match':'"older-calendar"'});
   assert.equal(script.status,200);
   assert.equal(script.headers.get('cache-control'),'no-cache');
-  assert.match(script.text,/首次发现可播/);
-  assert.match(script.text,/firstPlayable/);
+  assert.match(script.text,/scheduledText/);
+  assert.doesNotMatch(script.text,/首次发现可播|非官方首播时间/);
   const etag=script.headers.get('etag');
   assert(etag);
   assert.equal((await a.req(null,'/follow-calendar.js',undefined,{'if-none-match':etag})).status,304);
@@ -439,4 +440,47 @@ test('过往可播季回传旧预约时不再预告、不重新授权，较早�
   const expected=result.items.filter(r=>r.kind==='expected');
   assert.deepEqual(expected.map(r=>[r.season,r.otherSeason]),[[19,'other']]);
   assert(!JSON.stringify(expected).includes(next));
+});
+
+test('预约改期后上线保持最后一次预约原文，不用发现日期补写，后续检查和暂不可播不丢失',async t=>{
+  const a=await setupTest(t),{trusted}=a.actors;
+  await a.req(trusted,'me/follows',{source,id,title:'预约原文'});
+  const started=a.users.listFollows(trusted.id)[0].at;
+  const observe=status=>a.log.observe({kind:'follow',owner:trusted.id,source,id,started,verified:3,
+    rows:[{id,season:1,episodes:3,playable:true},{id:next,season:2,episodes:status?0:3,playable:!status,status}]});
+  const released=async()=> (await a.list()).find(row=>row.kind==='released');
+  observe('预计1月5日上线');
+  a.setTime(a.at+3600000);
+  observe('预计1月1日上线');
+  a.setTime(Date.UTC(2027,0,2));
+  observe('');
+  assert.equal((await released()).date,'2027-01-02');
+  for(const state of ['', '暂不可播放','']){
+    observe(state);
+    const r=await released();
+    assert.equal(r.scheduledText,'预计1月1日上线');
+    assert(!r.change&&!r.previousText&&!r.releaseText&&!r.scheduledAt);
+  }
+});
+
+test('从同系列同季合并可信预约文案，不向其他系列或无预约的剧推测日期',()=>{
+  const now=Date.UTC(2027,0,2),other='1000000102';
+  const follows=[id,other].map((v,i)=>({source,id:v,title:'预约日期',at:i+1}));
+  const label='预计1月上线';
+  function view({firstId=id,reserved=true,scheduledText=label,season=3}={},reverse=false){
+    const db={exec(){},prepare(){return {get(kind,owner,s,series){
+      const first=series===id;
+      const meta=first?{reserved,scheduledText,scheduledAt:now-86400000}:{};
+      return {started:first?1:2,updated:first?101:102,info:JSON.stringify({firstId:first?firstId:id,season:first?1:2,updates:[],
+        next:[{id:next,season:first?season:3,available:true,detected:'2027-01-01',publishedAt:now-43200000,...meta}]})};
+    }}}};
+    return createFollowCalendar({db,now:()=>now}).list({uid:1,subscriptionUid:1,
+      follows:reverse?[...follows].reverse():follows,subscriptions:[],local:[],permit:()=>true,rated:r=>r,adult:false})
+      .items.find(r=>r.kind==='released');
+  }
+  for(const reverse of [true,false]){
+    assert.equal(view({},reverse).scheduledText,label);
+    for(const extra of [{firstId:other},{season:4},{reserved:false},{scheduledText:'预计2月30日上线'},{scheduledText:'已上线'}])
+      assert.equal(view(extra,reverse).scheduledText,undefined);
+  }
 });
